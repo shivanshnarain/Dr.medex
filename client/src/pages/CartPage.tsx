@@ -96,10 +96,10 @@ export const CartPage: React.FC = () => {
           {/* Checkout button directly below */}
           <button
             type="button"
-            onClick={() => navigate("/checkout?initiateLocation=1", { state: { fromCheckoutIntent: true } })}
-            className="w-full py-3.5 bg-[#7AA05A] hover:bg-[#688a4c] active:bg-[#5b7a42] text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all active:scale-[0.99] cursor-pointer"
+            onClick={() => navigate("/checkout?step=2&initiateLocation=1", { state: { fromCheckoutIntent: true } })}
+            className="w-full py-3.5 bg-[#7AA05A] hover:bg-[#688a4c] active:bg-[#5b7a42] text-white rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xs transition-all active:scale-[0.99] cursor-pointer"
           >
-            <span>Checkout</span>
+            <span>Proceed to Checkout</span>
             <ArrowRight size={16} />
           </button>
         </div>

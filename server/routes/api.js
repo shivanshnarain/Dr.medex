@@ -17,6 +17,7 @@ const locationService = require("../services/locationService");
 const notificationService = require("../services/notificationService");
 const emailService = require("../services/emailService");
 const razorpayService = require("../services/razorpayService");
+const paymentEligibilityService = require("../services/paymentEligibilityService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -475,6 +476,106 @@ router.get("/track/:orderId", (req, res) => {
   });
 });
 
+// PAYMENT PROVIDER ELIGIBILITY & 15-MINUTE CHECKOUT SESSION ENDPOINTS
+router.get("/payment/eligibility", (req, res) => {
+  try {
+    const { shippingCountryCode, billingCountryCode, currency } = req.query;
+    const eligibility = paymentEligibilityService.evaluateEligibility({
+      shippingCountryCode,
+      billingCountryCode,
+      requestedCurrency: currency || "INR"
+    });
+    res.json({ success: true, ...eligibility });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/checkout/session", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const shipCountry = String(
+      body.shippingAddress?.countryCode || body.customer?.countryCode || body.countryCode || ""
+    ).trim().toUpperCase();
+    const billCountry = String(
+      body.billingSameAsShipping === false
+        ? (body.billingAddress?.countryCode || shipCountry)
+        : shipCountry
+    ).trim().toUpperCase();
+    const reqCurrency = String(body.currency || "INR").trim().toUpperCase();
+
+    if (!shipCountry) {
+      return res.status(400).json({ success: false, message: "Delivery country is required." });
+    }
+
+    const eligibility = paymentEligibilityService.evaluateEligibility({
+      shippingCountryCode: shipCountry,
+      billingCountryCode: billCountry,
+      requestedCurrency: reqCurrency
+    });
+
+    const order = await orderService.createOrRetrieveCheckoutSession(body);
+
+    res.json({
+      success: true,
+      orderNumber: order.orderNumber,
+      checkoutSessionId: order.checkoutSessionId,
+      createdAt: order.createdAt,
+      paymentExpiresAt: order.paymentExpiresAt,
+      serverNow: new Date().toISOString(),
+      pricing: order.pricing,
+      eligibility,
+      order
+    });
+  } catch (err) {
+    const statusCode = err.code === "PAYMENT_SESSION_EXPIRED" ? 410 : 400;
+    res.status(statusCode).json({
+      success: false,
+      expired: err.code === "PAYMENT_SESSION_EXPIRED",
+      code: err.code || "CHECKOUT_SESSION_ERROR",
+      orderNumber: err.orderNumber || null,
+      message: err.message
+    });
+  }
+});
+
+router.get("/checkout/session/:orderNumber", async (req, res) => {
+  try {
+    const order = await orderService.getOrder(req.params.orderNumber);
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Checkout session order not found." });
+    }
+
+    const isPaid = order.payment?.status === "PAID";
+    let expired = !isPaid && orderService.isOrderSessionExpired(order);
+    if (expired && order.payment?.status === "PENDING") {
+      await orderService.markOrderAsExpired(order.orderNumber).catch(() => {});
+    }
+
+    const eligibility = paymentEligibilityService.evaluateEligibility({
+      shippingCountryCode: order.shippingAddress?.countryCode || order.customer?.countryCode,
+      billingCountryCode: order.billingAddress?.countryCode || order.shippingAddress?.countryCode,
+      requestedCurrency: order.pricing?.displayCurrency || order.pricing?.currency || "INR"
+    });
+
+    res.json({
+      success: true,
+      orderNumber: order.orderNumber,
+      checkoutSessionId: order.checkoutSessionId || null,
+      createdAt: order.createdAt,
+      paymentExpiresAt: order.paymentExpiresAt || null,
+      serverNow: new Date().toISOString(),
+      expired,
+      paymentStatus: order.payment?.status || "PENDING",
+      pricing: order.pricing,
+      eligibility,
+      order
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // PAYPAL PAYMENT GATEWAY ENDPOINTS
 router.get("/payment/paypal/config", (req, res) => {
   const pub = paypalService.getPublicConfig();
@@ -493,27 +594,31 @@ router.get("/payment/paypal/config", (req, res) => {
 
 router.post("/payment/paypal/create-order", async (req, res) => {
   let pendingOrder = null;
+  const createdFreshOrder = !req.body?.orderNumber;
   try {
-    // Country Routing: Indian domestic customers MUST pay via Razorpay (INR)
+    // Evaluate full PayPal eligibility (merchant country, restrictions, gateway config)
     const customerCountry = String(
       req.body?.shippingAddress?.countryCode ||
       req.body?.customer?.countryCode ||
       req.body?.countryCode ||
       ""
     ).trim().toUpperCase();
+    const billingCountry = String(
+      req.body?.billingSameAsShipping === false
+        ? (req.body?.billingAddress?.countryCode || customerCountry)
+        : customerCountry
+    ).trim().toUpperCase();
 
-    if (customerCountry === "IN") {
+    const eligibility = paymentEligibilityService.evaluateEligibility({
+      shippingCountryCode: customerCountry || "US",
+      billingCountryCode: billingCountry || customerCountry || "US",
+      requestedCurrency: req.body?.currency || "USD"
+    });
+
+    if (!eligibility.providers.PAYPAL.eligible) {
       return res.status(400).json({
         success: false,
-        message: "Domestic orders within India must be processed via Razorpay (INR) in accordance with Indian payment gateway regulations."
-      });
-    }
-
-    const PAYPAL_RESTRICTED_COUNTRIES = ["CU", "IR", "KP", "SY", "RU", "BY", "SD", "SS", "AF"];
-    if (PAYPAL_RESTRICTED_COUNTRIES.includes(customerCountry)) {
-      return res.status(400).json({
-        success: false,
-        message: `PayPal is unavailable for orders to ${customerCountry} due to international payment service restrictions. Please use International Credit / Debit Card.`
+        message: eligibility.providers.PAYPAL.reason || "PayPal is unavailable for this transaction."
       });
     }
 
@@ -528,7 +633,34 @@ router.post("/payment/paypal/create-order", async (req, res) => {
       origin = "https://drmedex.vercel.app";
     }
 
-    pendingOrder = await orderService.createPendingOrder(req.body);
+    // Reuse active checkout session order if supplied (prevents duplicate orders & enforces 15m expiry)
+    if (req.body?.orderNumber || req.body?.checkoutSessionId) {
+      if (req.body?.orderNumber) {
+        const existingOrder = await orderService.getOrder(req.body.orderNumber);
+        if (!existingOrder) {
+          return res.status(404).json({ success: false, message: "Pending order not found." });
+        }
+        if (existingOrder.payment?.status === "PAID") {
+          return res.status(400).json({ success: false, message: "Order is already paid." });
+        }
+        if (orderService.isOrderSessionExpired(existingOrder)) {
+          await orderService.markOrderAsExpired(existingOrder.orderNumber);
+          return res.status(410).json({
+            success: false,
+            expired: true,
+            message: "Your 15-minute payment session has expired. Please refresh your payment session."
+          });
+        }
+      }
+      pendingOrder = await orderService.createOrRetrieveCheckoutSession({
+        ...req.body,
+        paymentProvider: "PAYPAL",
+        paymentMethod: "PayPal Express Checkout"
+      });
+    } else {
+      pendingOrder = await orderService.createPendingOrder(req.body);
+    }
+
     const returnUrl = `${origin}/checkout?paypal_return=1&orderNumber=${encodeURIComponent(pendingOrder.orderNumber)}`;
     const cancelUrl = `${origin}/checkout?paypal_cancel=1&orderNumber=${encodeURIComponent(pendingOrder.orderNumber)}`;
 
@@ -557,16 +689,22 @@ router.post("/payment/paypal/create-order", async (req, res) => {
       orderNumber: pendingOrder.orderNumber,
       currency: pendingOrder.pricing.currency,
       amount: pendingOrder.pricing.grandTotal,
+      paymentExpiresAt: pendingOrder.paymentExpiresAt || null,
       mode: paypalService.getMode(),
       approvalUrl,
       pendingOrder
     });
   } catch (err) {
     console.error("[PayPal API] Create Order Error:", err.message);
-    if (pendingOrder && pendingOrder.orderNumber) {
+    if (createdFreshOrder && pendingOrder && pendingOrder.orderNumber) {
       await orderService.markOrderAsFailed(pendingOrder.orderNumber, `PayPal Create Failed: ${err.message}`).catch(() => {});
     }
-    const statusCode = err.code === "SANDBOX_BLOCKED_IN_PRODUCTION" || err.code === "LIVE_BLOCKED_IN_NON_PRODUCTION" ? 503 : 400;
+    const statusCode =
+      err.code === "SANDBOX_BLOCKED_IN_PRODUCTION" || err.code === "LIVE_BLOCKED_IN_NON_PRODUCTION"
+        ? 503
+        : err.code === "PAYMENT_SESSION_EXPIRED"
+        ? 410
+        : 400;
     res.status(statusCode).json({ success: false, message: err.message });
   }
 });
@@ -1128,18 +1266,71 @@ router.get("/payment/razorpay/config", (req, res) => {
 // Server-side order creation using trusted server-calculated total
 router.post("/payment/razorpay/create-order", async (req, res) => {
   try {
+    const customerCountry = String(
+      req.body?.shippingAddress?.countryCode ||
+      req.body?.customer?.countryCode ||
+      req.body?.countryCode ||
+      "IN"
+    ).trim().toUpperCase();
+    const billingCountry = String(
+      req.body?.billingSameAsShipping === false
+        ? (req.body?.billingAddress?.countryCode || customerCountry)
+        : customerCountry
+    ).trim().toUpperCase();
+
+    const eligibility = paymentEligibilityService.evaluateEligibility({
+      shippingCountryCode: customerCountry,
+      billingCountryCode: billingCountry,
+      requestedCurrency: req.body?.currency || "INR"
+    });
+
+    if (!eligibility.providers.RAZORPAY.eligible) {
+      return res.status(400).json({
+        success: false,
+        message: eligibility.providers.RAZORPAY.reason || "Razorpay is unavailable for this transaction."
+      });
+    }
+
     const payload = {
       ...req.body,
       paymentMethod: "Razorpay Secure (Cards, UPI, NetBanking)",
       paymentProvider: "RAZORPAY"
     };
-    const pendingOrder = await orderService.createPendingOrder(payload);
+
+    let pendingOrder = null;
+    if (req.body?.orderNumber || req.body?.checkoutSessionId) {
+      if (req.body?.orderNumber) {
+        const existingOrder = await orderService.getOrder(req.body.orderNumber);
+        if (!existingOrder) {
+          return res.status(404).json({ success: false, message: "Pending order not found." });
+        }
+        if (existingOrder.payment?.status === "PAID") {
+          return res.status(400).json({ success: false, message: "Order is already paid." });
+        }
+        if (orderService.isOrderSessionExpired(existingOrder)) {
+          await orderService.markOrderAsExpired(existingOrder.orderNumber);
+          return res.status(410).json({
+            success: false,
+            expired: true,
+            message: "Your 15-minute payment session has expired. Please refresh your payment session."
+          });
+        }
+      }
+      pendingOrder = await orderService.createOrRetrieveCheckoutSession(payload);
+    } else {
+      pendingOrder = await orderService.createPendingOrder(payload);
+    }
+
     pendingOrder.payment.provider = "RAZORPAY";
     pendingOrder.payment.method = "Razorpay Secure (Cards, UPI, NetBanking)";
 
-    // Calculate trusted amount in paise (subunits of INR)
-    const totalINR = pendingOrder.pricing.grandTotalINR || pendingOrder.pricing.grandTotal;
-    const amountInSubunits = Math.round(Number(totalINR) * 100);
+    // Calculate trusted amount in subunits (paise for INR; cents for USD etc. if international enabled)
+    const chargeCurrency = eligibility.providers.RAZORPAY.currency || "INR";
+    const chargeAmount =
+      chargeCurrency === "INR"
+        ? (pendingOrder.pricing.grandTotalINR || pendingOrder.pricing.grandTotal)
+        : currencyService.convertPrice(pendingOrder.pricing.grandTotalINR, chargeCurrency);
+    const amountInSubunits = Math.round(Number(chargeAmount) * 100);
 
     if (!amountInSubunits || amountInSubunits <= 0) {
       return res.status(400).json({ success: false, message: "Invalid calculated order total." });
@@ -1148,7 +1339,7 @@ router.post("/payment/razorpay/create-order", async (req, res) => {
     // Call Razorpay Orders REST API
     const rzpOrder = await razorpayService.createRazorpayOrder({
       amountInSubunits,
-      currency: "INR",
+      currency: chargeCurrency,
       receipt: pendingOrder.orderNumber,
       notes: {
         orderNumber: pendingOrder.orderNumber,
@@ -1165,13 +1356,15 @@ router.post("/payment/razorpay/create-order", async (req, res) => {
       keyId: razorpayService.getApiKeyId(),
       orderNumber: pendingOrder.orderNumber,
       amount: amountInSubunits,
-      currency: "INR",
+      currency: chargeCurrency,
       razorpayOrderId: rzpOrder.id,
+      paymentExpiresAt: pendingOrder.paymentExpiresAt || null,
       order: pendingOrder
     });
   } catch (err) {
     console.error("[Razorpay API] Create Order Error:", err.message);
-    res.status(400).json({ success: false, message: err.message });
+    const statusCode = err.code === "PAYMENT_SESSION_EXPIRED" ? 410 : 400;
+    res.status(statusCode).json({ success: false, message: err.message });
   }
 });
 

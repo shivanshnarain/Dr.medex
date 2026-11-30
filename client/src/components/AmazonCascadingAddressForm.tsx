@@ -57,6 +57,25 @@ interface AmazonCascadingAddressFormProps {
   locationNotice?: string | null;
   onDismissLocationNotice?: () => void;
   step?: 1 | 2;
+  deliveryInstructions?: string;
+  onDeliveryInstructionsChange?: (val: string) => void;
+  saveAddressToAccount?: boolean;
+  onSaveAddressChange?: (val: boolean) => void;
+  topSlot?: React.ReactNode;
+}
+
+function getCountryTaxPlaceholder(countryCode?: string): string {
+  const code = (countryCode || "").toUpperCase();
+  if (code === "IN") return "e.g. 15-digit GSTIN (Optional)";
+  if (code === "US") return "e.g. EIN or Federal Tax ID (Optional)";
+  if (code === "GB") return "e.g. UK VAT Registration Number (Optional)";
+  if (["DE", "FR", "IT", "ES", "NL", "BE", "AT", "PL", "SE", "IE", "PT", "DK", "FI", "GR", "CZ", "RO"].includes(code)) {
+    return "e.g. EU VAT Identification Number (Optional)";
+  }
+  if (code === "AE" || code === "SA") return "e.g. TRN / VAT Registration Number (Optional)";
+  if (code === "AU") return "e.g. ABN / GST Number (Optional)";
+  if (code === "CA") return "e.g. BN / GST-HST Number (Optional)";
+  return "Institutional / Business Tax ID (Optional)";
 }
 
 export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProps> = ({
@@ -67,7 +86,12 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
   onDetectLocation,
   locationNotice,
   onDismissLocationNotice,
-  step
+  step,
+  deliveryInstructions,
+  onDeliveryInstructionsChange,
+  saveAddressToAccount,
+  onSaveAddressChange,
+  topSlot
 }) => {
   const allCountries = useMemo(() => getAllCountries(), []);
 
@@ -423,13 +447,13 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-7 shadow-xs">
+    <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs">
       {/* ADDRESS CARD HEADING WITH EXPLICIT "USE MY CURRENT LOCATION" CTA */}
-      <div className="pb-3 mb-4 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2">
+      <div className="pb-3 mb-4 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
-          <MapPin size={18} className="text-[#2D5A4A]" />
-          <h2 className="text-sm font-extrabold text-[#2D5A4A] uppercase tracking-wider">
-            DELIVERY ADDRESS
+          <MapPin size={19} className="text-[#2D5A4A]" />
+          <h2 className="text-lg sm:text-xl font-extrabold text-[#171717] tracking-tight">
+            Delivery Address
           </h2>
         </div>
 
@@ -438,18 +462,20 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             type="button"
             onClick={onDetectLocation}
             disabled={isGeolocating}
-            className="flex items-center gap-1.5 text-xs font-bold text-[#2D5A4A] hover:text-[#0D4C3C] bg-[#F4F7F2] hover:bg-[#EBF3E8] px-3 py-1.5 rounded-lg border border-[#7AA05A]/30 transition-all disabled:opacity-50 cursor-pointer shadow-2xs"
+            className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#2D5A4A] hover:text-[#0D4C3C] bg-[#F4F7F2] hover:bg-[#EBF3E8] px-3 py-1.5 rounded-lg border border-[#7AA05A]/30 transition-all disabled:opacity-50 cursor-pointer shadow-2xs"
             title="Detect delivery location using GPS / Network"
           >
             {isGeolocating ? (
-              <Loader2 size={13} className="animate-spin text-[#7AA05A]" />
+              <Loader2 size={14} className="animate-spin text-[#7AA05A]" />
             ) : (
-              <MapPin size={13} className="text-[#7AA05A]" />
+              <MapPin size={14} className="text-[#7AA05A]" />
             )}
-            <span>{isGeolocating ? "Detecting location..." : "Use my current location"}</span>
+            <span>{isGeolocating ? "Detecting location..." : "Use My Current Location"}</span>
           </button>
         )}
       </div>
+
+      {topSlot}
 
       {/* Geolocation Notice Banner */}
       {(!step || step === 2) && locationNotice && (
@@ -584,7 +610,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
               >
                 <div className="flex items-center gap-2.5 truncate">
                   <span className="text-lg leading-none">{activeCountry.flag}</span>
-                  <span className="font-bold text-sm text-[#171717] truncate">{activeCountry.name}</span>
+                  <span className="font-semibold text-[15px] text-[#171717] truncate">{activeCountry.name}</span>
                   <span className="text-2xs font-mono text-neutral-400">({activeCountry.code})</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -744,7 +770,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                       onClick={() => setIsStateOpen(!isStateOpen)}
                       className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[#171717] font-medium hover:border-neutral-400 focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all text-left cursor-pointer"
                     >
-                      <span className={data.state ? "font-semibold text-[#171717]" : "text-neutral-400"}>
+                      <span className={data.state ? "font-semibold text-[15px] text-[#171717]" : "text-[13px] text-neutral-400"}>
                         {data.state || `Select ${activeCountry.stateLabel || "state/province"}...`}
                       </span>
                       <ChevronDown size={15} className={`text-neutral-400 transition-transform ${isStateOpen ? "rotate-180" : ""}`} />
@@ -886,7 +912,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                     onClick={() => setIsCityOpen(!isCityOpen)}
                     className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[#171717] font-medium hover:border-neutral-400 focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all text-left cursor-pointer"
                   >
-                    <span className={data.city ? "font-semibold text-[#171717]" : "text-neutral-400"}>
+                    <span className={data.city ? "font-semibold text-[15px] text-[#171717]" : "text-[13px] text-neutral-400"}>
                       {data.city || (data.state ? `Select city in ${data.state}...` : `Select city in ${activeCountry.name}...`)}
                     </span>
                     <ChevronDown size={15} className={`text-neutral-400 transition-transform ${isCityOpen ? "rotate-180" : ""}`} />
@@ -1123,7 +1149,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
               )}
             </div>
 
-            {/* 10. Apartment / Suite / Building (Optional) */}
+            {/* 10. Apartment / Suite / Department (Optional) */}
             <div>
               <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                 Apartment / Suite / Department <span className="text-neutral-400 font-normal">(Optional)</span>
@@ -1132,7 +1158,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                 type="text"
                 value={data.additionalAddress || ""}
                 onChange={(e) => onChange({ additionalAddress: e.target.value })}
-                placeholder="Floor, suite, building, surgical wing, reception..."
+                placeholder="Floor, suite, building, department, reception…"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
               />
             </div>
@@ -1146,10 +1172,40 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                 type="text"
                 value={data.taxId || ""}
                 onChange={(e) => onChange({ taxId: e.target.value })}
-                placeholder="e.g. GSTIN, EU VAT, EIN, Tax ID (Optional)"
+                placeholder={getCountryTaxPlaceholder(activeCountry.code)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400 uppercase"
               />
             </div>
+
+            {/* 9. Delivery Instructions (Optional) */}
+            {onDeliveryInstructionsChange && (
+              <div>
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
+                  Delivery Instructions <span className="text-neutral-400 font-normal">(Optional)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={deliveryInstructions || ""}
+                  onChange={(e) => onDeliveryInstructionsChange(e.target.value)}
+                  placeholder="Loading dock access, hospital receiving hours, contact extension…"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400 resize-none"
+                />
+              </div>
+            )}
+
+            {onSaveAddressChange && (
+              <div className="pt-1">
+                <label className="flex items-center gap-2 cursor-pointer select-none text-xs sm:text-[13px] text-[#171717]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(saveAddressToAccount)}
+                    onChange={(e) => onSaveAddressChange(e.target.checked)}
+                    className="w-4 h-4 rounded text-[#7AA05A] focus:ring-[#7AA05A] accent-[#7AA05A]"
+                  />
+                  <span>Save this delivery address to my account for future orders</span>
+                </label>
+              </div>
+            )}
           </>
         )}
 

@@ -194,7 +194,7 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1.5 px-3 py-2.5 bg-neutral-50 border-r border-neutral-200 rounded-l-xl hover:bg-neutral-100 transition-colors text-neutral-800 text-xs font-semibold focus:outline-none shrink-0 cursor-pointer"
+        className="flex items-center gap-1.5 px-3 py-2.5 bg-neutral-50 border-r border-neutral-200 rounded-l-xl hover:bg-neutral-100 transition-colors text-neutral-800 text-sm font-semibold focus:outline-none shrink-0 cursor-pointer"
         title={`Selected: ${selectedFlag} ${selectedCountryCode} (${selectedDialCode})`}
       >
         <span className="text-base leading-none">{selectedFlag}</span>
@@ -210,7 +210,7 @@ export const InternationalPhoneInput: React.FC<InternationalPhoneInputProps> = (
         onChange={handleNumberChange}
         placeholder={placeholder}
         required={required}
-        className="w-full px-3.5 py-2.5 text-[16px] sm:text-xs text-[#171717] font-medium placeholder-neutral-400 rounded-r-xl focus:outline-none bg-transparent"
+        className="w-full px-3.5 py-2.5 text-[16px] sm:text-[15px] text-[#171717] font-medium placeholder:text-[13px] placeholder:text-neutral-400 rounded-r-xl focus:outline-none bg-transparent"
       />
 
       {/* Dropdown Menu for All 195 Countries */}

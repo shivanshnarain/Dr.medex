@@ -12,6 +12,8 @@ export interface CartItemCardProps {
   onRemove?: (productId: string) => void;
   onItemClick?: () => void;
   showStepper?: boolean; // defaults to true
+  showUnitPrice?: boolean; // show unit price separately on full cart step
+  showBrand?: boolean;
   compact?: boolean;
 }
 
@@ -24,6 +26,8 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
   onRemove,
   onItemClick,
   showStepper = true,
+  showUnitPrice = false,
+  showBrand = false,
   compact = false
 }) => {
   const { formatPrice } = useCurrency();
@@ -95,11 +99,27 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
           </div>
         </div>
 
-        {/* Quantity-adjusted Price (NO per-unit multiplication line) */}
+        {/* Brand + Quantity-adjusted Price */}
+        {showBrand && (
+          <div className="mt-1 text-2xs font-bold uppercase tracking-wider text-neutral-500">
+            Brand:{" "}
+            <span className="text-[#2D5A4A]">
+              {product.brand || "DR.MEDEX"}
+            </span>
+          </div>
+        )}
+
         <div className="mt-1.5 flex items-baseline justify-between gap-2 flex-wrap">
-          <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] font-sans">
-            {formatPrice(lineTotalPrice)}
-          </span>
+          <div className="flex items-baseline gap-2.5 flex-wrap">
+            <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] font-sans">
+              {formatPrice(lineTotalPrice)}
+            </span>
+            {showUnitPrice && (
+              <span className="text-xs text-neutral-500 font-medium">
+                Unit price: <span className="text-neutral-700 font-semibold">{formatPrice(product.basePrice || 0)}</span>
+              </span>
+            )}
+          </div>
 
           {!showStepper && (
             <span className="text-2xs text-neutral-500 font-medium">
