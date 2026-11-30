@@ -496,26 +496,23 @@ export const CheckoutPage: React.FC = () => {
         const res = await fetch(`/api/location/reverse-geocode?lat=${lat}&lng=${lng}&acc=${accuracy}&_t=${Date.now()}`);
         if (currentReqId !== locationRequestIdRef.current) return;
 
-        if (!res.ok) {
-          let errDetail = `HTTP ${res.status}`;
+        let data: any = null;
+        if (res.ok) {
           try {
-            const j = await res.json();
-            if (j?.message) errDetail = j.message;
+            data = await res.json();
           } catch {}
-          throw new Error(errDetail);
         }
 
-        const data = await res.json();
         if (currentReqId !== locationRequestIdRef.current) return;
 
-        if (data.success) {
+        if (data && (data.success || data.fallback)) {
           handleLocationDetected(data);
         } else {
-          throw new Error(data.message || "Could not resolve street address");
+          throw new Error("Unable to automatically detect full street address. Please enter or review your address manually below.");
         }
       } catch (err: any) {
         if (currentReqId !== locationRequestIdRef.current) return;
-        setLocationNotice(`Unable to resolve location (${err.message || "Service unavailable"}). Please enter your delivery address manually below.`);
+        setLocationNotice(err.message || "Location detection unavailable. Please enter your delivery address manually below.");
       } finally {
         if (currentReqId === locationRequestIdRef.current) setIsGeolocating(false);
       }
@@ -885,13 +882,27 @@ export const CheckoutPage: React.FC = () => {
         body: JSON.stringify(payload)
       });
 
-      const data = await res.json();
-      if (res.status === 410 && data.expired) {
+      let data: any = null;
+      try {
+        const text = await res.text();
+        try {
+          data = JSON.parse(text);
+        } catch {
+          if (!res.ok) {
+            throw new Error(`Payment service temporarily unavailable (${res.status}). Please try again or choose another payment method.`);
+          }
+          throw new Error("Invalid response received from payment server.");
+        }
+      } catch (parseErr: any) {
+        throw new Error(parseErr.message || "Failed to process payment gateway initialization.");
+      }
+
+      if (res.status === 410 && data?.expired) {
         setRemainingSeconds(0);
         throw new Error("Your 15-minute payment session has expired. Please refresh your payment session.");
       }
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Could not initialize Razorpay checkout.");
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || "Could not initialize Razorpay checkout.");
       }
 
       if (!window.Razorpay) {
@@ -905,17 +916,21 @@ export const CheckoutPage: React.FC = () => {
         });
       }
 
+      const cleanPhone = (phone || "").replace(/\D/g, "").slice(-10);
+      const cleanEmail = (email || "").trim().toLowerCase();
+      const cleanName = (fullName || "").trim();
+
       const options = {
-        key: data.keyId,
-        amount: data.amount,
-        currency: data.currency || "INR",
-        order_id: data.razorpayOrderId,
+        key: String(data.keyId || "").trim(),
+        amount: Math.round(Number(data.amount || 0)),
+        currency: String(data.currency || "INR").trim().toUpperCase(),
+        order_id: String(data.razorpayOrderId || "").trim(),
         name: "DR.MEDEX Global Surgical",
         description: `Order #${data.orderNumber} - Certified Medical Equipment`,
         prefill: {
-          name: fullName.trim(),
-          email: email.trim(),
-          contact: phone.trim()
+          name: cleanName || undefined,
+          email: cleanEmail || undefined,
+          contact: cleanPhone.length >= 10 ? cleanPhone : undefined
         },
         theme: { color: "#2D5A4A" },
         handler: async (response: any) => {
@@ -956,24 +971,29 @@ export const CheckoutPage: React.FC = () => {
         }
       };
 
-      const rzp = new window.Razorpay(options);
-      rzp.on("payment.failed", (response: any) => {
-        setIsRazorpayLoading(false);
-        const reason = response.error?.description || response.error?.reason || "Payment could not be completed.";
-        setErrorMessage(`Payment Failed: ${reason}`);
-        fetch("/api/payment/razorpay/failure", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            orderNumber: data.orderNumber,
-            razorpayOrderId: data.razorpayOrderId,
-            razorpayPaymentId: response.error?.metadata?.payment_id,
-            error: response.error
-          })
-        }).catch(() => {});
-      });
+      try {
+        const rzp = new window.Razorpay(options);
+        rzp.on("payment.failed", (response: any) => {
+          setIsRazorpayLoading(false);
+          const reason = response.error?.description || response.error?.reason || "Payment could not be completed.";
+          setErrorMessage(`Payment Failed: ${reason}`);
+          fetch("/api/payment/razorpay/failure", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              orderNumber: data.orderNumber,
+              razorpayOrderId: data.razorpayOrderId,
+              razorpayPaymentId: response.error?.metadata?.payment_id,
+              error: response.error
+            })
+          }).catch(() => {});
+        });
 
-      rzp.open();
+        rzp.open();
+      } catch (sdkErr: any) {
+        console.error("[Razorpay SDK] Error opening checkout modal:", sdkErr);
+        throw new Error("Unable to open Razorpay payment gateway. Please try again or select another payment method.");
+      }
     } catch (err: any) {
       setIsRazorpayLoading(false);
       setErrorMessage(err.message || "Failed to open Razorpay payment gateway.");
@@ -1000,13 +1020,27 @@ export const CheckoutPage: React.FC = () => {
         body: JSON.stringify(payload)
       });
 
-      const data = await res.json();
-      if (res.status === 410 && data.expired) {
+      let data: any = null;
+      try {
+        const text = await res.text();
+        try {
+          data = JSON.parse(text);
+        } catch {
+          if (!res.ok) {
+            throw new Error(`PayPal service temporarily unavailable (${res.status}). Please try again.`);
+          }
+          throw new Error("Invalid response received from payment server.");
+        }
+      } catch (parseErr: any) {
+        throw new Error(parseErr.message || "Failed to initialize PayPal.");
+      }
+
+      if (res.status === 410 && data?.expired) {
         setRemainingSeconds(0);
         throw new Error("Your 15-minute payment session has expired. Please refresh your payment session.");
       }
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Failed to initialize PayPal checkout.");
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || "Failed to initialize PayPal checkout.");
       }
 
       const checkoutBase = data.mode === "live" ? "https://www.paypal.com" : "https://www.sandbox.paypal.com";

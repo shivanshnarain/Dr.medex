@@ -14,6 +14,7 @@ const shiprocketService = require("./shiprocketService");
 
 const ORDERS_COLLECTION = "orders";
 const ADDRESSES_COLLECTION = "customer_addresses";
+const PAYMENT_SESSION_TTL_MS = 15 * 60 * 1000; // 15-minute payment session lifetime
 
 let indexesEnsured = false;
 
@@ -23,9 +24,11 @@ async function ensureIndexes() {
     const client = await getClient();
     const db = client.db(process.env.MONGODB_DB || "drmedex");
     await db.collection(ORDERS_COLLECTION).createIndex({ orderNumber: 1 }, { unique: true });
+    await db.collection(ORDERS_COLLECTION).createIndex({ checkoutSessionId: 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ customerId: 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ "customer.email": 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ "payment.paypalOrderId": 1 });
+    await db.collection(ORDERS_COLLECTION).createIndex({ "payment.razorpayOrderId": 1 });
     await db.collection(ADDRESSES_COLLECTION).createIndex({ userId: 1 });
     indexesEnsured = true;
   } catch (err) {
@@ -128,13 +131,15 @@ function validateAndCalculateOrder(payload) {
     ? (payload.shippingMethod.costUSD / usdRate)
     : 0;
 
-  // 5. Grand total in INR
-  const grandTotalINR = Math.max(0, totalBaseINR - discountINR + shippingINR);
+  // 5. Tax & Grand total in INR
+  const taxINR = 0; // Applicable statutory tax/GST included in catalog pricing
+  const grandTotalINR = Math.max(0, totalBaseINR - discountINR + shippingINR + taxINR);
 
   // 6. Final amounts in payment currency
   const subtotalPayment = currencyService.convertPrice(totalBaseINR, paymentCurrency);
   const discountPayment = currencyService.convertPrice(discountINR, paymentCurrency);
   const shippingPayment = currencyService.convertPrice(shippingINR, paymentCurrency);
+  const taxPayment = currencyService.convertPrice(taxINR, paymentCurrency);
   const grandTotalPayment = currencyService.convertPrice(grandTotalINR, paymentCurrency);
 
   return {
@@ -143,10 +148,12 @@ function validateAndCalculateOrder(payload) {
       baseSubtotalINR: totalBaseINR,
       discountINR,
       shippingINR,
+      taxINR,
       grandTotalINR,
       subtotal: subtotalPayment,
       discount: discountPayment,
       shipping: shippingPayment,
+      tax: taxPayment,
       grandTotal: grandTotalPayment,
       currency: paymentCurrency,
       displayCurrency: requestedCurrency,
@@ -174,7 +181,10 @@ async function createPendingOrder(payload) {
   const { items, pricing } = validateAndCalculateOrder(payload);
 
   const orderNumber = generateOrderNumber();
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const paymentExpiresAt = new Date(nowMs + PAYMENT_SESSION_TTL_MS).toISOString();
+  const checkoutSessionId = payload.checkoutSessionId ? String(payload.checkoutSessionId).trim() : `sess-${orderNumber}-${nowMs}`;
 
   const customer = {
     firstName: payload.customer?.firstName || "",
@@ -224,6 +234,8 @@ async function createPendingOrder(payload) {
   const orderRecord = {
     id: orderNumber,
     orderNumber,
+    checkoutSessionId,
+    paymentExpiresAt,
     customerId: payload.customerId || null,
     customer,
     shippingAddress,
@@ -291,6 +303,189 @@ async function createPendingOrder(payload) {
   // strictly after verified payment capture completion in markOrderAsPaid()
 
   return orderRecord;
+}
+
+/**
+ * Check whether an order's 15-minute payment session has expired
+ */
+function isOrderSessionExpired(order) {
+  if (!order) return false;
+  if (order.payment?.status === "PAID" || order.payment?.status === "PARTIALLY_REFUNDED" || order.payment?.status === "REFUNDED") {
+    return false;
+  }
+  if (order.payment?.status === "EXPIRED") return true;
+  if (!order.paymentExpiresAt) return false;
+  const expiryMs = new Date(order.paymentExpiresAt).getTime();
+  return Number.isFinite(expiryMs) && Date.now() >= expiryMs;
+}
+
+/**
+ * Retrieve active pending order by checkoutSessionId
+ */
+async function getOrderBySessionId(checkoutSessionId) {
+  if (!checkoutSessionId) return null;
+  const cleanSessionId = String(checkoutSessionId).trim();
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    const doc = await db.collection(ORDERS_COLLECTION).findOne(
+      { checkoutSessionId: cleanSessionId },
+      { sort: { createdAt: -1 } }
+    );
+    if (doc) return doc;
+  } catch (err) {}
+
+  return store.getOrders().find((o) => o.checkoutSessionId === cleanSessionId) || null;
+}
+
+/**
+ * Mark an unpaid order as EXPIRED / CANCELLED when its 15-minute session elapses
+ */
+async function markOrderAsExpired(orderNumber, reason = "Payment session expired after 15 minutes") {
+  if (!orderNumber) return null;
+  const now = new Date().toISOString();
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(ORDERS_COLLECTION).updateOne(
+      { orderNumber, "payment.status": { $nin: ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"] } },
+      {
+        $set: {
+          "payment.status": "EXPIRED",
+          "payment.failureReason": reason,
+          orderStatus: "CANCELLED",
+          status: "CANCELLED",
+          updatedAt: now
+        }
+      }
+    );
+  } catch (err) {}
+
+  const order = store.getOrderById(orderNumber);
+  if (order && order.payment && order.payment.status !== "PAID") {
+    order.payment.status = "EXPIRED";
+    order.payment.failureReason = reason;
+    order.orderStatus = "CANCELLED";
+    order.status = "CANCELLED";
+    order.updatedAt = now;
+  }
+  return order || null;
+}
+
+/**
+ * Create or retrieve a non-expired PENDING order for an active checkout session.
+ * Prevents duplicate pending orders when users retry or return to payment methods,
+ * and enforces server-side 15-minute session expiry without resetting timer prematurely.
+ */
+async function createOrRetrieveCheckoutSession(payload) {
+  await ensureIndexes();
+  await currencyService.syncLiveRates().catch(() => {});
+
+  // Validate stock & calculate trusted server-side pricing
+  const { items, pricing } = validateAndCalculateOrder(payload);
+  const cleanSessionId = payload.checkoutSessionId ? String(payload.checkoutSessionId).trim() : null;
+  const refreshExpired = Boolean(payload.refreshExpired);
+
+  let existing = null;
+  if (payload.orderNumber) {
+    existing = await getOrder(payload.orderNumber);
+  }
+  if (!existing && cleanSessionId) {
+    existing = await getOrderBySessionId(cleanSessionId);
+  }
+
+  if (existing && existing.payment?.status === "EXPIRED" && !refreshExpired) {
+    const expiredErr = new Error("Your previous payment session has expired. Please refresh your payment session to continue.");
+    expiredErr.code = "PAYMENT_SESSION_EXPIRED";
+    expiredErr.orderNumber = existing.orderNumber;
+    throw expiredErr;
+  }
+
+  // Only reuse if existing order is still PENDING and has not been cancelled/paid
+  if (existing && existing.payment?.status === "PENDING" && existing.orderStatus === "PENDING") {
+    if (!isOrderSessionExpired(existing)) {
+      const now = new Date().toISOString();
+      const amountChanged =
+        Math.abs(Number(existing.pricing?.grandTotalINR || 0) - Number(pricing.grandTotalINR || 0)) > 0.01 ||
+        String(existing.pricing?.currency || "") !== String(pricing.currency || "");
+
+      const updatedCustomer = {
+        ...existing.customer,
+        firstName: payload.customer?.firstName ?? existing.customer?.firstName ?? "",
+        lastName: payload.customer?.lastName ?? existing.customer?.lastName ?? "",
+        fullName: payload.customer?.fullName || existing.customer?.fullName || "Customer",
+        email: payload.customer?.email || existing.customer?.email || "",
+        phone: payload.customer?.phone || existing.customer?.phone || "",
+        countryCode: payload.shippingAddress?.countryCode || payload.customer?.countryCode || existing.customer?.countryCode || "IN"
+      };
+
+      const updatedShipping = {
+        ...existing.shippingAddress,
+        fullName: payload.shippingAddress?.fullName || updatedCustomer.fullName,
+        phone: payload.shippingAddress?.phone || updatedCustomer.phone,
+        addressLine1: payload.shippingAddress?.addressLine1 ?? existing.shippingAddress?.addressLine1 ?? "",
+        addressLine2: payload.shippingAddress?.addressLine2 ?? existing.shippingAddress?.addressLine2 ?? "",
+        city: payload.shippingAddress?.city ?? existing.shippingAddress?.city ?? "",
+        state: payload.shippingAddress?.state ?? existing.shippingAddress?.state ?? "",
+        postalCode: payload.shippingAddress?.postalCode ?? existing.shippingAddress?.postalCode ?? "",
+        country: payload.shippingAddress?.country ?? existing.shippingAddress?.country ?? "",
+        countryCode: payload.shippingAddress?.countryCode ?? existing.shippingAddress?.countryCode ?? "IN"
+      };
+
+      const updatedPayment = {
+        ...existing.payment,
+        amount: pricing.grandTotal,
+        currency: pricing.currency,
+        // If cart or currency changed, clear stale gateway order IDs so next gateway launch generates accurate amount
+        ...(amountChanged ? { paypalOrderId: null, razorpayOrderId: null } : {})
+      };
+
+      const updatePatch = {
+        customer: updatedCustomer,
+        shippingAddress: updatedShipping,
+        billingAddress: payload.billingSameAsShipping !== false ? { ...updatedShipping } : (payload.billingAddress || existing.billingAddress),
+        deliveryInstructions: payload.deliveryInstructions !== undefined ? payload.deliveryInstructions : existing.deliveryInstructions,
+        items,
+        pricing,
+        payment: updatedPayment,
+        updatedAt: now
+      };
+
+      try {
+        const client = await getClient();
+        const db = client.db(process.env.MONGODB_DB || "drmedex");
+        await db.collection(ORDERS_COLLECTION).updateOne(
+          { orderNumber: existing.orderNumber, "payment.status": "PENDING" },
+          { $set: updatePatch }
+        );
+      } catch (err) {}
+
+      const updatedOrder = { ...existing, ...updatePatch };
+      const storeIdx = store.getOrders().findIndex((o) => o.orderNumber === existing.orderNumber);
+      if (storeIdx !== -1) store.getOrders()[storeIdx] = updatedOrder;
+
+      return updatedOrder;
+    }
+
+    // Session expired
+    if (!refreshExpired) {
+      await markOrderAsExpired(existing.orderNumber);
+      const expiredErr = new Error("Your previous payment session has expired. Please refresh your payment session to continue.");
+      expiredErr.code = "PAYMENT_SESSION_EXPIRED";
+      expiredErr.orderNumber = existing.orderNumber;
+      throw expiredErr;
+    }
+
+    // Explicit refresh of expired session -> close old expired record and issue fresh order + 15m timer
+    await markOrderAsExpired(existing.orderNumber, "Replaced by refreshed payment session");
+  }
+
+  return await createPendingOrder({
+    ...payload,
+    checkoutSessionId: refreshExpired
+      ? `sess-refresh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      : cleanSessionId || undefined
+  });
 }
 
 /**
@@ -915,7 +1110,9 @@ async function getOrder(orderId) {
       $or: [
         { orderNumber: clean },
         { id: clean },
-        { "payment.paypalOrderId": orderId }
+        { "payment.paypalOrderId": orderId },
+        { "payment.razorpayOrderId": orderId },
+        { checkoutSessionId: orderId }
       ]
     });
     if (doc) return doc;
@@ -1268,8 +1465,13 @@ async function resendInvoiceEmail(orderNumber) {
 }
 
 module.exports = {
+  PAYMENT_SESSION_TTL_MS,
   validateAndCalculateOrder,
   createPendingOrder,
+  createOrRetrieveCheckoutSession,
+  isOrderSessionExpired,
+  markOrderAsExpired,
+  getOrderBySessionId,
   attachPayPalOrderId,
   attachRazorpayOrderId,
   getOrderByRazorpayOrderId,

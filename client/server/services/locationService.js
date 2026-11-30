@@ -456,10 +456,14 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
   // Tier 3: BigDataCloud High-Speed Client Reverse Geocoder
   if (!rawResult) {
     try {
-      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`;
+      const bdcUrl = `https://api-bdc.io/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(bdcUrl, { signal: controller.signal });
+      let res = await fetch(bdcUrl, { signal: controller.signal });
+      if (!res.ok) {
+        // Secondary BDC endpoint fallback
+        res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`, { signal: controller.signal });
+      }
       clearTimeout(timeout);
 
       if (res.ok) {
@@ -481,12 +485,70 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
         provider = "bigdatacloud";
       }
     } catch (bdcErr) {
-      // All remote providers failed
+      // Fallback to Tier 4 Photon
+    }
+  }
+
+  // Tier 4: Photon OpenStreetMap Reverse Geocoder (High availability fallback)
+  if (!rawResult) {
+    try {
+      const photonUrl = `https://photon.komoot.io/reverse?lat=${latitude}&lon=${longitude}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(photonUrl, {
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "DR.MEDEX-Medical-Global/1.0 (procurement@drmedex.com)",
+          "Accept": "application/json"
+        }
+      });
+      clearTimeout(timeout);
+
+      if (res.ok) {
+        const pData = await res.json();
+        const feature = pData?.features?.[0];
+        const props = feature?.properties || {};
+
+        if (props.countrycode || props.country) {
+          const street = [props.housenumber, props.street || props.name].filter(Boolean).join(" ");
+          rawResult = {
+            streetAddress: street || "",
+            district: props.district || props.county || "",
+            city: props.city || props.town || props.name || "",
+            state: props.state || "",
+            stateCode: (props.statecode || "").toUpperCase(),
+            postalCode: props.postcode || "",
+            country: props.country || "",
+            countryCode: (props.countrycode || "").toUpperCase(),
+            formattedAddress: [street, props.city, props.state, props.country].filter(Boolean).join(", ")
+          };
+          provider = "photon_osm";
+        }
+      }
+    } catch (photonErr) {
+      // Remote providers exhausted
     }
   }
 
   if (!rawResult) {
-    throw new Error("Unable to resolve coordinates to an address location. Please enter your address manually.");
+    // If coordinates are valid and fall within India's geographic bounding box, gracefully resolve country
+    if (latitude >= 8.0 && latitude <= 37.6 && longitude >= 68.7 && longitude <= 97.25) {
+      const inCountry = worldwide195.find((c) => c.code === "IN");
+      rawResult = {
+        streetAddress: "",
+        district: "",
+        city: "",
+        state: "",
+        stateCode: "",
+        postalCode: "",
+        country: inCountry ? inCountry.name : "India",
+        countryCode: "IN",
+        formattedAddress: inCountry ? inCountry.name : "India"
+      };
+      provider = "geographic_bounding_box";
+    } else {
+      throw new Error("Unable to resolve coordinates to an address location. Please enter your address manually.");
+    }
   }
 
   // 1. Authoritative Sovereign Country Matching (195 Sovereign Countries)

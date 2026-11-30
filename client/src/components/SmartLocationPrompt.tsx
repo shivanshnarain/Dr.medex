@@ -70,25 +70,22 @@ export const SmartLocationPrompt: React.FC<SmartLocationPromptProps> = ({
         const res = await fetch(`/api/location/reverse-geocode?lat=${lat}&lng=${lng}&acc=${accuracy}&_t=${Date.now()}`);
         if (currentReqId !== requestIdRef.current) return;
 
-        if (!res.ok) {
-          let detail = `HTTP ${res.status}`;
+        let data: any = null;
+        if (res.ok) {
           try {
-            const errBody = await res.json();
-            if (errBody && errBody.message) detail = errBody.message;
-          } catch (e) {}
-          throw new Error(`Reverse geocoding error (${detail})`);
+            data = await res.json();
+          } catch {}
         }
 
-        const data = await res.json();
         if (currentReqId !== requestIdRef.current) return;
 
-        if (!data.success) {
-          throw new Error(data.message || "Failed to resolve your regional address.");
+        if (!data || (!data.success && !data.fallback)) {
+          throw new Error("Unable to resolve address from coordinates automatically. You can enter your delivery address manually below.");
         }
 
         const resolvedCity = data.city || data.district || "";
         const detectedSummary = [resolvedCity, data.state, data.country].filter(Boolean).join(", ");
-        setSuccessLocation(detectedSummary || "Regional Address Located");
+        setSuccessLocation(detectedSummary || "Regional Location Located");
 
         // Small pause to allow user to see success state before closing
         setTimeout(() => {
@@ -99,7 +96,7 @@ export const SmartLocationPrompt: React.FC<SmartLocationPromptProps> = ({
         }, 500);
       } catch (err: any) {
         if (currentReqId !== requestIdRef.current) return;
-        console.warn("[SmartLocationPrompt] Geocode error:", err);
+        console.warn("[SmartLocationPrompt] Geocode notice:", err);
         setErrorMessage(err.message || "Could not resolve your regional address. You can enter your delivery address manually below.");
         setIsDetecting(false);
       }

@@ -373,7 +373,25 @@ router.get("/location/reverse-geocode", async (req, res) => {
     const result = await locationService.reverseGeocode(lat, lng, acc);
     res.json(result);
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    console.warn("[location/reverse-geocode] Geocode resolution warning:", err.message);
+    const parsedLat = parseFloat(req.query.lat);
+    const parsedLng = parseFloat(req.query.lng);
+    const parsedAcc = req.query.acc ? parseFloat(req.query.acc) : null;
+    let countryFallback = null;
+    if (parsedLat >= 8.0 && parsedLat <= 37.6 && parsedLng >= 68.7 && parsedLng <= 97.25) {
+      countryFallback = locationService.getCountry("IN");
+    }
+    res.status(200).json({
+      success: false,
+      fallback: true,
+      latitude: parsedLat,
+      longitude: parsedLng,
+      accuracy: parsedAcc,
+      country: countryFallback ? countryFallback.name : "",
+      countryCode: countryFallback ? countryFallback.code : "",
+      countryData: countryFallback || null,
+      message: "Location detected. Please enter your address details below."
+    });
   }
 });
 
