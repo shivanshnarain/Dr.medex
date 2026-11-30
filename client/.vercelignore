@@ -1,16 +1,42 @@
 # Vercel Deployment Optimization Ignore File
+# Excludes non-runtime files from Deployment Storage and Functions Storage bundles
+
+# Entire duplicate client/server directory
+client/server
+client/server/**
+
+# Backups and historical dumps
 server/data/backups
+server/data/backups/**
 server/data/*.backup*
 *.backup*
-client/server/data/backups
+
+# Large non-runtime scraper dumps & audit reports
+server/data/physiotherapy_scraped_products.json
+server/data/extracted_products.json
+server/data/price_sync_report.json
+server/data/reference_catalogue_audit.json
+server/data/physio_category_audit.json
+server/data/crawled_urls.json
+server/services/*.py
+
+# Test suites and development artifacts
 server/tests
-client/server/tests
+server/tests/**
 test_suite.js
 *.test.js
 *.spec.js
+
+# Internal scripts and services not invoked in production
 scripts
+scripts/**
+server/scripts
+server/scripts/**
 laravel-storage-service
+laravel-storage-service/**
 *.md
+
+# Git and OS metadata
 .git
 .github
 .DS_Store

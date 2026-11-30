@@ -16,6 +16,9 @@ const orderService = require("../services/orderService");
 const locationService = require("../services/locationService");
 const notificationService = require("../services/notificationService");
 const emailService = require("../services/emailService");
+const razorpayService = require("../services/razorpayService");
+
+const processedRzpWebhookEvents = new Set();
 
 // HEALTH
 router.get("/health", (req, res) => {
@@ -1110,7 +1113,19 @@ router.post("/payment/cod/create-order", async (req, res) => {
   }
 });
 
-// RAZORPAY PAYMENT GATEWAY ORDER CREATION & VERIFICATION
+// RAZORPAY PAYMENT GATEWAY: CONFIG, ORDER CREATION, VERIFICATION, FAILURE & WEBHOOKS
+
+// Safe public config endpoint (no secret exposed)
+router.get("/payment/razorpay/config", (req, res) => {
+  try {
+    const config = razorpayService.getPublicConfig();
+    res.json({ success: true, ...config });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Server-side order creation using trusted server-calculated total
 router.post("/payment/razorpay/create-order", async (req, res) => {
   try {
     const payload = {
@@ -1122,27 +1137,66 @@ router.post("/payment/razorpay/create-order", async (req, res) => {
     pendingOrder.payment.provider = "RAZORPAY";
     pendingOrder.payment.method = "Razorpay Secure (Cards, UPI, NetBanking)";
 
-    const razorpayKeyId = process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || "rzp_test_drmedex";
-    const amountInSubunits = Math.round((pendingOrder.pricing.grandTotalINR || pendingOrder.pricing.grandTotal) * 100);
+    // Calculate trusted amount in paise (subunits of INR)
+    const totalINR = pendingOrder.pricing.grandTotalINR || pendingOrder.pricing.grandTotal;
+    const amountInSubunits = Math.round(Number(totalINR) * 100);
+
+    if (!amountInSubunits || amountInSubunits <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid calculated order total." });
+    }
+
+    // Call Razorpay Orders REST API
+    const rzpOrder = await razorpayService.createRazorpayOrder({
+      amountInSubunits,
+      currency: "INR",
+      receipt: pendingOrder.orderNumber,
+      notes: {
+        orderNumber: pendingOrder.orderNumber,
+        customerEmail: pendingOrder.customer?.email || "",
+        customerName: pendingOrder.customer?.fullName || ""
+      }
+    });
+
+    pendingOrder.payment.razorpayOrderId = rzpOrder.id;
+    await orderService.attachRazorpayOrderId(pendingOrder.orderNumber, rzpOrder.id);
 
     res.json({
       success: true,
-      keyId: razorpayKeyId,
+      keyId: razorpayService.getApiKeyId(),
       orderNumber: pendingOrder.orderNumber,
       amount: amountInSubunits,
       currency: "INR",
+      razorpayOrderId: rzpOrder.id,
       order: pendingOrder
     });
   } catch (err) {
+    console.error("[Razorpay API] Create Order Error:", err.message);
     res.status(400).json({ success: false, message: err.message });
   }
 });
 
+// Payment verification with cryptographic HMAC-SHA256 signature validation
 router.post("/payment/razorpay/verify", async (req, res) => {
   try {
     const { orderNumber, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
     if (!orderNumber || !razorpayPaymentId) {
       return res.status(400).json({ success: false, message: "Missing orderNumber or razorpayPaymentId." });
+    }
+
+    // Cryptographic signature verification
+    if (razorpaySignature && razorpayOrderId) {
+      const isValid = razorpayService.verifyPaymentSignature({
+        razorpayOrderId,
+        razorpayPaymentId,
+        razorpaySignature
+      });
+      if (!isValid) {
+        console.warn(`[Razorpay API] Cryptographic signature verification failed for Order #${orderNumber}`);
+        return res.status(400).json({
+          success: false,
+          message: "Invalid Razorpay payment cryptographic signature."
+        });
+      }
     }
 
     const paidOrder = await orderService.markOrderAsPaid({
@@ -1151,18 +1205,214 @@ router.post("/payment/razorpay/verify", async (req, res) => {
       paypalCaptureId: razorpayPaymentId,
       paymentDetails: {
         provider: "RAZORPAY",
+        method: "Razorpay Secure (Cards, UPI, NetBanking)",
         razorpayPaymentId,
         razorpayOrderId,
         razorpaySignature
       }
     });
 
-    paidOrder.payment.provider = "RAZORPAY";
-    paidOrder.payment.method = "Razorpay Secure (Cards, UPI, NetBanking)";
-
     res.json({ success: true, order: paidOrder });
   } catch (err) {
+    console.error("[Razorpay API] Payment Verification Error:", err.message);
     res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// Record customer checkout dismissal or gateway failure
+router.post("/payment/razorpay/failure", async (req, res) => {
+  try {
+    const { orderNumber, razorpayOrderId, razorpayPaymentId, error, reason } = req.body || {};
+    if (orderNumber) {
+      const failureReason = reason || error?.description || "Payment cancelled or failed at checkout";
+      await orderService.markOrderAsFailed(orderNumber, failureReason);
+      console.log(`[Razorpay API] Recorded payment failure for Order #${orderNumber}: ${failureReason}`);
+    }
+    res.json({ success: true, message: "Payment failure recorded." });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// RAZORPAY WEBHOOK LISTENER (Mounted on /payment/razorpay/webhook and /razorpay/webhook)
+router.post(["/payment/razorpay/webhook", "/razorpay/webhook"], async (req, res) => {
+  const receivedTimestamp = new Date().toISOString();
+  try {
+    const signature = req.headers["x-razorpay-signature"];
+    const event = req.body || {};
+    const eventType = event.event || "unknown";
+    const eventId = event.event_id || req.headers["x-razorpay-event-id"] || event.id || `rzp_evt_${Date.now()}`;
+
+    // 1. Signature Verification
+    const rawBody = req.rawBody || (typeof req.body === "string" ? req.body : JSON.stringify(req.body));
+    if (!signature) {
+      console.warn(`[Razorpay Webhook] Rejected unsigned request for event: ${eventId} (${eventType})`);
+      return res.status(400).json({ received: false, message: "Missing x-razorpay-signature header" });
+    }
+
+    const isValidSig = razorpayService.verifyWebhookSignature(rawBody, signature);
+    if (!isValidSig) {
+      console.warn(`[Razorpay Webhook] Rejected invalid cryptographic signature for event: ${eventId} (${eventType})`);
+      return res.status(400).json({ received: false, message: "Invalid Razorpay webhook signature" });
+    }
+
+    // 2. Idempotency Check using Webhook Event ID
+    let client = null;
+    try {
+      client = await mongoService.getClient();
+      if (client && eventId) {
+        const db = client.db(process.env.MONGODB_DB || "drmedex");
+        const existingEvent = await db.collection("processed_webhooks").findOne({ eventId });
+        if (existingEvent) {
+          console.log(`[Razorpay Webhook] Duplicate event deduplicated: ${eventId} (${eventType})`);
+          return res.status(200).json({ received: true, alreadyProcessed: true });
+        }
+      }
+    } catch (dbErr) {
+      console.warn("[Razorpay Webhook] Idempotency DB check warning:", dbErr.message);
+    }
+
+    // In-memory fallback deduplication
+    if (processedRzpWebhookEvents.has(eventId)) {
+      return res.status(200).json({ received: true, alreadyProcessed: true });
+    }
+    processedRzpWebhookEvents.add(eventId);
+    if (processedRzpWebhookEvents.size > 1000) {
+      const first = processedRzpWebhookEvents.values().next().value;
+      processedRzpWebhookEvents.delete(first);
+    }
+
+    const payload = event.payload || {};
+
+    // 3. Process Specific Event Types (7 events)
+    // Event: payment.captured or order.paid
+    if (eventType === "payment.captured" || eventType === "order.paid") {
+      const paymentEntity = payload.payment?.entity;
+      const orderEntity = payload.order?.entity;
+      const razorpayOrderId = paymentEntity?.order_id || orderEntity?.id;
+      const razorpayPaymentId = paymentEntity?.id;
+      const orderNumber = paymentEntity?.notes?.orderNumber || orderEntity?.receipt || paymentEntity?.description;
+
+      let order = null;
+      if (razorpayOrderId) {
+        order = await orderService.getOrderByRazorpayOrderId(razorpayOrderId);
+      }
+      if (!order && orderNumber) {
+        order = await orderService.getOrder(orderNumber);
+      }
+
+      if (order) {
+        if (order.payment?.status !== "PAID") {
+          await orderService.markOrderAsPaid({
+            orderNumber: order.orderNumber,
+            paypalOrderId: razorpayOrderId,
+            paypalCaptureId: razorpayPaymentId,
+            paymentDetails: {
+              provider: "RAZORPAY",
+              method: "Razorpay Secure (Cards, UPI, NetBanking)",
+              razorpayOrderId,
+              razorpayPaymentId,
+              razorpaySignature: signature,
+              webhookEvent: eventType
+            }
+          });
+          console.log(`[Razorpay Webhook] Order #${order.orderNumber} successfully marked as PAID via ${eventType}`);
+        } else {
+          console.log(`[Razorpay Webhook] Order #${order.orderNumber} was already marked as PAID (Idempotent ignore)`);
+        }
+      } else {
+        console.warn(`[Razorpay Webhook] Order not found for ${eventType} (razorpayOrderId: ${razorpayOrderId}, orderNumber: ${orderNumber})`);
+      }
+    }
+
+    // Event: payment.failed
+    else if (eventType === "payment.failed") {
+      const paymentEntity = payload.payment?.entity;
+      const razorpayOrderId = paymentEntity?.order_id;
+      const orderNumber = paymentEntity?.notes?.orderNumber || paymentEntity?.description;
+      const errorDesc = paymentEntity?.error_description || paymentEntity?.error_reason || "Razorpay payment failed";
+
+      let order = null;
+      if (razorpayOrderId) order = await orderService.getOrderByRazorpayOrderId(razorpayOrderId);
+      if (!order && orderNumber) order = await orderService.getOrder(orderNumber);
+
+      if (order && order.payment?.status !== "PAID") {
+        await orderService.markOrderAsFailed(order.orderNumber, errorDesc);
+        console.log(`[Razorpay Webhook] Order #${order.orderNumber} marked as FAILED`);
+      }
+    }
+
+    // Event: refund.created or refund.processed
+    else if (eventType === "refund.created" || eventType === "refund.processed") {
+      const refundEntity = payload.refund?.entity;
+      const refundId = refundEntity?.id;
+      const paymentId = refundEntity?.payment_id;
+      const amountInSubunits = Number(refundEntity?.amount || 0);
+      const amount = amountInSubunits > 0 ? amountInSubunits / 100 : undefined;
+      const currency = refundEntity?.currency || "INR";
+      const reason = refundEntity?.notes?.reason || `Razorpay webhook ${eventType}`;
+
+      let order = null;
+      if (paymentId) {
+        order = await orderService.getOrderByRazorpayOrderId(paymentId);
+      }
+      if (!order && refundEntity?.notes?.orderNumber) {
+        order = await orderService.getOrder(refundEntity.notes.orderNumber);
+      }
+
+      if (order) {
+        await orderService.recordRefundAdmin(order.orderNumber, {
+          refundId,
+          amount,
+          currency,
+          reason,
+          adminUser: "Razorpay Webhook",
+          details: refundEntity
+        });
+        console.log(`[Razorpay Webhook] Refund recorded for Order #${order.orderNumber} (Refund ID: ${refundId}, Amount: ${amount} ${currency})`);
+      } else {
+        console.warn(`[Razorpay Webhook] Order not found for refund event ${refundId}`);
+      }
+    }
+
+    // Event: refund.failed
+    else if (eventType === "refund.failed") {
+      const refundEntity = payload.refund?.entity;
+      console.warn(`[Razorpay Webhook] Refund failed: ${refundEntity?.id} for payment: ${refundEntity?.payment_id}`);
+    }
+
+    // Event: payment.authorized
+    else if (eventType === "payment.authorized") {
+      const paymentEntity = payload.payment?.entity;
+      console.log(`[Razorpay Webhook] Payment authorized: ${paymentEntity?.id} for order: ${paymentEntity?.order_id}`);
+    }
+
+    // 4. Record event as processed in MongoDB
+    try {
+      if (client && eventId) {
+        const db = client.db(process.env.MONGODB_DB || "drmedex");
+        await db.collection("processed_webhooks").updateOne(
+          { eventId },
+          {
+            $set: {
+              eventId,
+              eventType,
+              provider: "RAZORPAY",
+              processedAt: new Date().toISOString(),
+              resourceId: payload.payment?.entity?.id || payload.order?.entity?.id || payload.refund?.entity?.id
+            }
+          },
+          { upsert: true }
+        );
+      }
+    } catch (saveErr) {
+      console.warn("[Razorpay Webhook] Could not save processed event to MongoDB:", saveErr.message);
+    }
+
+    res.status(200).json({ received: true });
+  } catch (err) {
+    console.error("[Razorpay Webhook] Error:", err);
+    res.status(500).json({ received: false, error: err.message });
   }
 });
 

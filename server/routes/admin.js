@@ -22,6 +22,7 @@ const shiprocketService = require("../services/shiprocketService");
 const paypalService = require("../services/paypalService");
 const emailService = require("../services/emailService");
 const paypalTestRunner = require("../services/paypalTestRunner");
+const razorpayService = require("../services/razorpayService");
 
 /**
  * Authentication Middleware
@@ -315,14 +316,6 @@ router.post("/orders/:id/refund", requireAdmin, async (req, res) => {
       });
     }
 
-    const captureId = order.payment.paypalCaptureId;
-    if (!captureId) {
-      return res.status(400).json({
-        success: false,
-        message: `Order #${orderId} does not have a valid PayPal capture ID.`
-      });
-    }
-
     const grandTotal = Number(order.pricing?.grandTotal || 0);
     const existingRefundAmount = Number(order.payment?.refundAmount || 0);
     const remainingRefundable = Math.max(0, grandTotal - existingRefundAmount);
@@ -347,19 +340,55 @@ router.post("/orders/:id/refund", requireAdmin, async (req, res) => {
       }
     }
 
-    // Call PayPal capture refund API with idempotency key
-    const requestId = `refund-${order.orderNumber}-${Date.now()}`;
-    const refundResult = await paypalService.refundCapture({
-      captureId,
-      amount: refundAmount,
-      currency: order.pricing?.currency || "USD",
-      note: reason || `Admin refund for DR.MEDEX Order #${order.orderNumber}`,
-      requestId
-    });
+    const isRazorpay = order.payment?.provider === "RAZORPAY" || Boolean(order.payment?.razorpayPaymentId);
+    let refundId;
+    let actualRefundAmount;
+    let actualCurrency;
 
-    const refundId = refundResult?.id || `REFUND-${Date.now()}`;
-    const actualRefundAmount = refundResult?.amount?.value ? Number(refundResult.amount.value) : (refundAmount || grandTotal);
-    const actualCurrency = refundResult?.amount?.currency_code || order.pricing?.currency || "USD";
+    if (isRazorpay) {
+      const paymentId = order.payment.razorpayPaymentId || order.payment.transactionId;
+      if (!paymentId) {
+        return res.status(400).json({
+          success: false,
+          message: `Order #${orderId} does not have a valid Razorpay payment ID.`
+        });
+      }
+      const amountInSubunits = refundAmount ? Math.round(refundAmount * 100) : (remainingRefundable ? Math.round(remainingRefundable * 100) : null);
+      const refundResult = await razorpayService.refundPayment({
+        paymentId,
+        amountInSubunits,
+        notes: {
+          orderNumber: order.orderNumber,
+          reason: reason || `Admin refund for DR.MEDEX Order #${order.orderNumber}`,
+          adminUser
+        }
+      });
+      refundId = refundResult?.id || `rfnd_${Date.now()}`;
+      actualRefundAmount = refundResult?.amount ? (refundResult.amount / 100) : (refundAmount || remainingRefundable);
+      actualCurrency = refundResult?.currency || order.pricing?.currency || "INR";
+    } else {
+      const captureId = order.payment.paypalCaptureId;
+      if (!captureId) {
+        return res.status(400).json({
+          success: false,
+          message: `Order #${orderId} does not have a valid PayPal capture ID.`
+        });
+      }
+
+      // Call PayPal capture refund API with idempotency key
+      const requestId = `refund-${order.orderNumber}-${Date.now()}`;
+      const refundResult = await paypalService.refundCapture({
+        captureId,
+        amount: refundAmount,
+        currency: order.pricing?.currency || "USD",
+        note: reason || `Admin refund for DR.MEDEX Order #${order.orderNumber}`,
+        requestId
+      });
+
+      refundId = refundResult?.id || `REFUND-${Date.now()}`;
+      actualRefundAmount = refundResult?.amount?.value ? Number(refundResult.amount.value) : (refundAmount || grandTotal);
+      actualCurrency = refundResult?.amount?.currency_code || order.pricing?.currency || "USD";
+    }
 
     // Record refund in order management and audit trail
     const updatedOrder = await orderService.recordRefundAdmin(order.orderNumber, {

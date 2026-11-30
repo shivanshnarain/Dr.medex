@@ -1212,6 +1212,7 @@ export const CheckoutPage: React.FC = () => {
     if (!validateStep1() || !validateStep2()) {
       return;
     }
+    if (isRazorpayLoading) return; // Prevent duplicate rapid clicks
     setIsRazorpayLoading(true);
     setErrorMessage("");
 
@@ -1227,6 +1228,8 @@ export const CheckoutPage: React.FC = () => {
       if (!res.ok || !data.success) {
         throw new Error(data.message || "Could not initialize Razorpay checkout.");
       }
+
+      sessionStorage.setItem("drmedex_pending_order_number", data.orderNumber);
 
       // Load Razorpay Checkout SDK if missing
       if (!window.Razorpay) {
@@ -1244,6 +1247,7 @@ export const CheckoutPage: React.FC = () => {
         key: data.keyId,
         amount: data.amount,
         currency: data.currency || "INR",
+        order_id: data.razorpayOrderId,
         name: "DR.MEDEX Global Surgical",
         description: `Order #${data.orderNumber} - Certified Medical Equipment`,
         prefill: {
@@ -1262,7 +1266,7 @@ export const CheckoutPage: React.FC = () => {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 orderNumber: data.orderNumber,
-                razorpayOrderId: response.razorpay_order_id,
+                razorpayOrderId: response.razorpay_order_id || data.razorpayOrderId,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature
               })
@@ -1287,11 +1291,37 @@ export const CheckoutPage: React.FC = () => {
         modal: {
           ondismiss: () => {
             setIsRazorpayLoading(false);
+            fetch("/api/payment/razorpay/failure", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                orderNumber: data.orderNumber,
+                razorpayOrderId: data.razorpayOrderId,
+                reason: "Customer dismissed checkout modal"
+              })
+            }).catch(() => {});
           }
         }
       };
 
       const rzp = new window.Razorpay(options);
+
+      rzp.on("payment.failed", function (response: any) {
+        setIsRazorpayLoading(false);
+        const reason = response.error?.description || response.error?.reason || "Payment transaction could not be completed.";
+        setErrorMessage(`Payment Failed: ${reason}`);
+        fetch("/api/payment/razorpay/failure", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderNumber: data.orderNumber,
+            razorpayOrderId: data.razorpayOrderId,
+            razorpayPaymentId: response.error?.metadata?.payment_id,
+            error: response.error
+          })
+        }).catch(() => {});
+      });
+
       rzp.open();
     } catch (err: any) {
       setIsRazorpayLoading(false);

@@ -214,6 +214,13 @@ async function createPendingOrder(payload) {
         countryCode: payload.billingAddress?.countryCode || shippingAddress.countryCode
       };
 
+  const isRazorpayProvider = payload.paymentProvider === "RAZORPAY" ||
+                             payload.provider === "RAZORPAY" ||
+                             payload.paymentMethod === "Razorpay Secure (Cards, UPI, NetBanking)" ||
+                             payload.shippingAddress?.countryCode === "IN";
+  const defaultProvider = isRazorpayProvider ? "RAZORPAY" : "PAYPAL";
+  const defaultMethod = isRazorpayProvider ? "Razorpay Secure (Cards, UPI, NetBanking)" : "PayPal International";
+
   const orderRecord = {
     id: orderNumber,
     orderNumber,
@@ -233,11 +240,14 @@ async function createPendingOrder(payload) {
       trackingUrl: "https://www.dhl.com/en/express/tracking.html"
     },
     payment: {
-      provider: "PAYPAL",
-      method: "PayPal International",
+      provider: payload.paymentProvider || payload.provider || defaultProvider,
+      method: payload.paymentMethod || defaultMethod,
       status: "PENDING",
       paypalOrderId: null,
       paypalCaptureId: null,
+      razorpayOrderId: payload.razorpayOrderId || null,
+      razorpayPaymentId: null,
+      razorpaySignature: null,
       amount: pricing.grandTotal,
       currency: pricing.currency,
       createdAt: now
@@ -248,8 +258,8 @@ async function createPendingOrder(payload) {
     createdAt: now,
     updatedAt: now,
     trackingTimeline: [
-      { stage: "ORDER_PLACED", title: "Order Initialized", timestamp: now, completed: true, details: "Checkout details submitted. Awaiting PayPal payment." },
-      { stage: "PAYMENT_CONFIRMED", title: "Payment Confirmed", timestamp: null, completed: false, details: "Verified payment via PayPal Gateway." },
+      { stage: "ORDER_PLACED", title: "Order Initialized", timestamp: now, completed: true, details: isRazorpayProvider ? "Checkout details submitted. Awaiting Razorpay payment." : "Checkout details submitted. Awaiting PayPal payment." },
+      { stage: "PAYMENT_CONFIRMED", title: "Payment Confirmed", timestamp: null, completed: false, details: isRazorpayProvider ? "Verified payment via Razorpay Gateway." : "Verified payment via PayPal Gateway." },
       { stage: "PROCESSING", title: "Calibration & Processing", timestamp: null, completed: false, details: "Equipment pending biomedical inspection." },
       { stage: "QC_INSPECTED", title: "9-Stage Quality Passed", timestamp: null, completed: false, details: "Burn-in testing and electrical leakage audit." },
       { stage: "PACKED", title: "Export Crate Packed", timestamp: null, completed: false, details: "High-density foam protective crating." },
@@ -323,14 +333,30 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
   }
 
   // 2. Update order status and payment record
+  const isRazorpay = (paymentDetails?.provider === "RAZORPAY") ||
+                     (order.payment?.provider === "RAZORPAY") ||
+                     Boolean(paymentDetails?.razorpayPaymentId) ||
+                     Boolean(order.payment?.razorpayOrderId);
+  const provider = isRazorpay ? "RAZORPAY" : (paymentDetails?.provider || order.payment?.provider || "PAYPAL");
+  const method = isRazorpay ? (paymentDetails?.method || "Razorpay Secure (Cards, UPI, NetBanking)") : (paymentDetails?.method || order.payment?.method || "PayPal International");
+  const razorpayOrderId = paymentDetails?.razorpayOrderId || order.payment?.razorpayOrderId || null;
+  const razorpayPaymentId = paymentDetails?.razorpayPaymentId || order.payment?.razorpayPaymentId || (isRazorpay ? (paypalCaptureId || paypalOrderId) : null);
+  const razorpaySignature = paymentDetails?.razorpaySignature || order.payment?.razorpaySignature || null;
+  const transactionId = isRazorpay
+    ? (razorpayPaymentId || razorpayOrderId || order.orderNumber)
+    : (paypalCaptureId || paypalOrderId || order.orderNumber);
+
   order.payment = {
     ...order.payment,
-    provider: "PAYPAL",
-    method: "PayPal International",
+    provider,
+    method,
     status: "PAID",
-    paypalOrderId: paypalOrderId || order.payment.paypalOrderId,
-    paypalCaptureId: paypalCaptureId || null,
-    transactionId: paypalCaptureId || paypalOrderId || order.orderNumber,
+    paypalOrderId: isRazorpay ? (order.payment?.paypalOrderId || null) : (paypalOrderId || order.payment?.paypalOrderId || null),
+    paypalCaptureId: isRazorpay ? (order.payment?.paypalCaptureId || null) : (paypalCaptureId || null),
+    razorpayOrderId,
+    razorpayPaymentId,
+    razorpaySignature,
+    transactionId,
     paidAt: now,
     details: paymentDetails || null
   };
@@ -349,7 +375,9 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
       if (st.stage === "PAYMENT_CONFIRMED") {
         st.completed = true;
         st.timestamp = now;
-        st.details = `Payment verified successfully via PayPal (Capture ID: ${paypalCaptureId || "N/A"}).`;
+        st.details = isRazorpay
+          ? `Payment verified successfully via Razorpay (Payment ID: ${razorpayPaymentId || "N/A"}).`
+          : `Payment verified successfully via PayPal (Capture ID: ${paypalCaptureId || "N/A"}).`;
       }
     });
   }
@@ -472,6 +500,60 @@ async function attachPayPalOrderId(orderNumber, paypalOrderId) {
     order.payment.paypalOrderId = paypalOrderId;
     order.updatedAt = now;
   }
+}
+
+/**
+ * Attach Razorpay Order ID to a pending order immediately upon creation
+ */
+async function attachRazorpayOrderId(orderNumber, razorpayOrderId) {
+  if (!orderNumber || !razorpayOrderId) return;
+  const now = new Date().toISOString();
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(ORDERS_COLLECTION).updateOne(
+      { orderNumber },
+      {
+        $set: {
+          "payment.razorpayOrderId": razorpayOrderId,
+          "payment.provider": "RAZORPAY",
+          updatedAt: now
+        }
+      }
+    );
+  } catch (err) {}
+
+  const order = store.getOrderById(orderNumber);
+  if (order && order.payment) {
+    order.payment.razorpayOrderId = razorpayOrderId;
+    order.payment.provider = "RAZORPAY";
+    order.updatedAt = now;
+  }
+}
+
+/**
+ * Look up order by Razorpay Order ID or Razorpay Payment ID
+ */
+async function getOrderByRazorpayOrderId(razorpayOrderId) {
+  if (!razorpayOrderId) return null;
+  try {
+    const client = await getClient();
+    if (client) {
+      const db = client.db(process.env.MONGODB_DB || "drmedex");
+      const order = await db.collection(ORDERS_COLLECTION).findOne({
+        $or: [
+          { "payment.razorpayOrderId": razorpayOrderId },
+          { "payment.razorpayPaymentId": razorpayOrderId }
+        ]
+      });
+      if (order) return order;
+    }
+  } catch (err) {}
+
+  return store.getOrders().find(o =>
+    o.payment?.razorpayOrderId === razorpayOrderId ||
+    o.payment?.razorpayPaymentId === razorpayOrderId
+  ) || null;
 }
 
 /**
@@ -1189,6 +1271,8 @@ module.exports = {
   validateAndCalculateOrder,
   createPendingOrder,
   attachPayPalOrderId,
+  attachRazorpayOrderId,
+  getOrderByRazorpayOrderId,
   markOrderAsPaid,
   markOrderAsFailed,
   markOrderAsCancelled,
