@@ -2855,25 +2855,13 @@ export const CheckoutPage: React.FC = () => {
                 </div>
 
                 {/* Step 2 Action Buttons */}
-                <div className="flex items-center justify-between pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentStep(1);
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
-                    className="text-xs font-bold text-neutral-600 hover:text-[#2D5A4A] flex items-center gap-1.5 cursor-pointer py-2 px-3 rounded-lg hover:bg-neutral-100 transition-colors"
-                  >
-                    <ArrowLeft size={14} />
-                    <span>Back to Step 1</span>
-                  </button>
-
+                <div className="flex items-center justify-end pt-2">
                   <button
                     type="button"
                     onClick={handleContinueToStep3}
                     className="w-full sm:w-auto px-8 py-3.5 bg-[#7AA05A] hover:bg-[#688a4c] text-white font-bold rounded-xl text-sm transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <span>Continue to Step 3</span>
+                    <span>Continue</span>
                     <ArrowRight size={16} />
                   </button>
                 </div>
@@ -2913,18 +2901,76 @@ export const CheckoutPage: React.FC = () => {
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <img src="/images/razorpay-mark.png" alt="Razorpay" className="h-6 w-auto object-contain" />
-                          <span className="font-extrabold text-sm text-[#0C2340]">Razorpay Secure</span>
-                          <span className="text-[10px] font-bold bg-[#7AA05A] text-white px-2 py-0.5 rounded-full uppercase tracking-wider">
-                            Domestic Indian Gateway
-                          </span>
+                          <span className="font-extrabold text-sm text-[#0C2340] whitespace-nowrap">Razorpay Secure</span>
                         </div>
                         <span className="w-4 h-4 rounded-full border-2 border-[#2D5A4A] bg-[#2D5A4A] flex items-center justify-center">
                           <span className="w-1.5 h-1.5 rounded-full bg-white" />
                         </span>
                       </div>
                       <p className="text-2xs text-neutral-600 mt-1 leading-relaxed">
-                        Domestic Indian orders are processed in INR via UPI (Google Pay, PhonePe, Paytm), RuPay, Debit/Credit Cards, and Net Banking.
+                        Domestic Indian orders are processed securely in INR with instant confirmation.
                       </p>
+
+                      {/* Authentic Visual Payment Logos */}
+                      <div className="mt-3 pt-3 border-t border-[#7AA05A]/20 flex flex-wrap items-center gap-2">
+                        {/* Google Pay */}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-neutral-200 rounded-md shadow-2xs shrink-0" title="Google Pay">
+                          <svg className="h-3.5 w-auto" viewBox="0 0 24 24">
+                            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
+                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.34 24 12 24z"/>
+                            <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"/>
+                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
+                          </svg>
+                          <span className="text-[11px] font-bold text-neutral-700 tracking-tight">Pay</span>
+                        </span>
+
+                        {/* PhonePe */}
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#5f259f] text-white rounded-md shadow-2xs shrink-0" title="PhonePe">
+                          <span className="w-3.5 h-3.5 rounded-full bg-white text-[#5f259f] font-black text-[10px] flex items-center justify-center leading-none">पे</span>
+                          <span className="text-[11px] font-extrabold text-white tracking-tight">PhonePe</span>
+                        </span>
+
+                        {/* Paytm */}
+                        <span className="inline-flex items-center px-2.5 py-1 bg-white border border-neutral-200 rounded-md shadow-2xs shrink-0" title="Paytm">
+                          <span className="text-[11px] font-black text-[#002e6e] tracking-tight">Pay<span className="text-[#00b9f5]">tm</span></span>
+                        </span>
+
+                        {/* RuPay */}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-neutral-200 rounded-md shadow-2xs shrink-0" title="RuPay">
+                          <svg className="h-3 w-auto" viewBox="0 0 24 16" fill="none">
+                            <path d="M2 13L9 3H14L7 13H2Z" fill="#0072bc"/>
+                            <path d="M10 13L17 3H22L15 13H10Z" fill="#f37021"/>
+                          </svg>
+                          <span className="text-[11px] font-black text-[#0072bc] tracking-tight">Ru<span className="text-[#09793a]">Pay</span></span>
+                        </span>
+
+                        {/* Visa */}
+                        <span className="inline-flex items-center px-2.5 py-1 bg-white border border-neutral-200 rounded-md shadow-2xs shrink-0" title="Visa">
+                          <span className="text-[12px] font-black italic tracking-wider text-[#1a1f71]">VISA</span>
+                        </span>
+
+                        {/* Mastercard */}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-neutral-200 rounded-md shadow-2xs shrink-0" title="Mastercard">
+                          <svg className="h-3.5 w-auto" viewBox="0 0 28 18" fill="none">
+                            <circle cx="10" cy="9" r="8" fill="#EB001B"/>
+                            <circle cx="18" cy="9" r="8" fill="#F79E1B" fillOpacity="0.85"/>
+                          </svg>
+                          <span className="text-[10px] font-bold text-neutral-700 tracking-tight hidden sm:inline">mastercard</span>
+                        </span>
+
+                        {/* Net Banking */}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#F4F7F2] border border-[#7AA05A]/30 text-[#2D5A4A] rounded-md shadow-2xs shrink-0" title="Net Banking">
+                          <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="3" y1="21" x2="21" y2="21"/>
+                            <line x1="6" y1="18" x2="6" y2="11"/>
+                            <line x1="10" y1="18" x2="10" y2="11"/>
+                            <line x1="14" y1="18" x2="14" y2="11"/>
+                            <line x1="18" y1="18" x2="18" y2="11"/>
+                            <polygon points="12 2 20 7 4 7"/>
+                          </svg>
+                          <span className="text-[11px] font-bold tracking-tight">Net Banking</span>
+                        </span>
+                      </div>
                     </div>
                   ) : PAYPAL_RESTRICTED_COUNTRIES.includes((countryCode || "").toUpperCase()) ? (
                     <div className="space-y-3">
@@ -3084,11 +3130,11 @@ export const CheckoutPage: React.FC = () => {
 
                 {/* RAZORPAY GATEWAY CONTAINER */}
                 {selectedPaymentMethod === "RAZORPAY" && (
-                  <div className="bg-white rounded-2xl border border-neutral-200 p-5 sm:p-7 shadow-xs space-y-5">
+                  <div className="bg-white rounded-2xl border border-neutral-200 p-5 sm:p-7 shadow-xs space-y-4">
                     <div className="flex items-center gap-2 pb-3 border-b border-neutral-200">
                       <img src="/images/razorpay-logo.png" alt="Razorpay" className="h-6 w-auto object-contain" />
-                      <h2 className="text-sm font-extrabold text-[#171717] tracking-wider">
-                        Razorpay
+                      <h2 className="text-sm font-extrabold text-[#171717] tracking-wider whitespace-nowrap">
+                        Razorpay Secure
                       </h2>
                     </div>
 
@@ -3099,29 +3145,6 @@ export const CheckoutPage: React.FC = () => {
                           ₹{grandTotalINR.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </div>
-                    </div>
-
-                    <div className="space-y-2 text-xs text-neutral-600">
-                      <div className="font-bold text-[#171717]">Accepted Payment Methods:</div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-2xs">
-                        <div className="p-2 rounded-lg bg-neutral-50 border border-neutral-200 text-center font-medium">
-                          UPI (GPay, PhonePe)
-                        </div>
-                        <div className="p-2 rounded-lg bg-neutral-50 border border-neutral-200 text-center font-medium">
-                          Credit &amp; Debit Cards
-                        </div>
-                        <div className="p-2 rounded-lg bg-neutral-50 border border-neutral-200 text-center font-medium">
-                          NetBanking (50+ Banks)
-                        </div>
-                        <div className="p-2 rounded-lg bg-neutral-50 border border-neutral-200 text-center font-medium">
-                          Corporate Cards
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-3xs text-neutral-400 justify-center">
-                      <ShieldCheck size={13} className="text-[#7AA05A]" />
-                      <span>256-bit Bank Grade Encryption • ISO/IEC 27001 Certified</span>
                     </div>
                   </div>
                 )}

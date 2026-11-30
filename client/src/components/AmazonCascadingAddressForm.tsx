@@ -598,15 +598,25 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                 </div>
               </button>
 
-              {/* Responsive Dropdown / Mobile Sheet */}
+              {/* Responsive Centered Modal */}
               {isCountryOpen && (
-                <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end sm:static sm:z-50 sm:bg-transparent sm:backdrop-blur-none sm:block">
-                  <div className="bg-white w-full rounded-t-3xl sm:rounded-xl max-h-[85vh] sm:max-h-80 flex flex-col shadow-2xl sm:shadow-xl sm:border sm:border-neutral-200 sm:absolute sm:top-full sm:left-0 sm:right-0 sm:mt-1.5 animate-in slide-in-from-bottom sm:slide-in-from-top-1 duration-200">
-                    {/* Mobile Sheet Header */}
-                    <div className="sm:hidden px-4 pt-3 pb-2 flex items-center justify-between border-b border-neutral-100">
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+                  {/* Full-screen blurred backdrop overlay */}
+                  <div
+                    className="fixed inset-0 bg-black/50 backdrop-blur-md transition-opacity"
+                    onClick={() => {
+                      setIsCountryOpen(false);
+                      setCountrySearch("");
+                    }}
+                  />
+
+                  {/* Centered Modal Card */}
+                  <div className="relative z-10 bg-white w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[80vh] border border-neutral-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                    {/* Modal Header */}
+                    <div className="px-4 py-3.5 flex items-center justify-between border-b border-neutral-100 bg-white shrink-0">
                       <div>
-                        <div className="w-10 h-1 bg-neutral-300 rounded-full mx-auto mb-2" />
-                        <h3 className="font-bold text-sm text-[#171717]">Select Country</h3>
+                        <h3 className="font-bold text-sm sm:text-base text-[#171717]">Select Country / Region</h3>
+                        <p className="text-3xs text-neutral-500">195 countries & procurement regions</p>
                       </div>
                       <button
                         type="button"
@@ -614,28 +624,30 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                           setIsCountryOpen(false);
                           setCountrySearch("");
                         }}
-                        className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-100 cursor-pointer"
+                        className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-100 cursor-pointer transition-colors"
+                        aria-label="Close modal"
                       >
                         <X size={18} />
                       </button>
                     </div>
 
-                    <div className="p-3 border-b border-neutral-100 bg-white sticky top-0 z-10">
+                    {/* Top Search Bar */}
+                    <div className="p-3 border-b border-neutral-100 bg-neutral-50/50 shrink-0">
                       <div className="relative">
-                        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
                         <input
                           type="text"
                           value={countrySearch}
                           onChange={(e) => setCountrySearch(e.target.value)}
                           placeholder="Search country, calling code (+91, +1), or ISO..."
-                          className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:border-[#7AA05A] text-neutral-800"
-                          autoFocus
+                          className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-white border border-neutral-200 rounded-xl focus:outline-none focus:border-[#7AA05A] text-neutral-800"
                         />
                         {countrySearch && (
                           <button
                             type="button"
                             onClick={() => setCountrySearch("")}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1 cursor-pointer"
+                            aria-label="Clear search"
                           >
                             <X size={14} />
                           </button>
@@ -738,15 +750,25 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                       <ChevronDown size={15} className={`text-neutral-400 transition-transform ${isStateOpen ? "rotate-180" : ""}`} />
                     </button>
 
-                    {/* Responsive Dropdown / Mobile Sheet */}
+                    {/* Responsive Centered Modal */}
                     {isStateOpen && (
-                      <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end sm:static sm:z-40 sm:bg-transparent sm:backdrop-blur-none sm:block">
-                        <div className="bg-white w-full rounded-t-3xl sm:rounded-xl max-h-[85vh] sm:max-h-72 flex flex-col shadow-2xl sm:shadow-xl sm:border sm:border-neutral-200 sm:absolute sm:top-full sm:left-0 sm:right-0 sm:mt-1.5 animate-in slide-in-from-bottom sm:slide-in-from-top-1 duration-200">
-                          {/* Mobile Sheet Header */}
-                          <div className="sm:hidden px-4 pt-3 pb-2 flex items-center justify-between border-b border-neutral-100">
+                      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+                        {/* Full-screen blurred backdrop overlay */}
+                        <div
+                          className="fixed inset-0 bg-black/50 backdrop-blur-md transition-opacity"
+                          onClick={() => {
+                            setIsStateOpen(false);
+                            setStateSearch("");
+                          }}
+                        />
+
+                        {/* Centered Modal Card */}
+                        <div className="relative z-10 bg-white w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[80vh] border border-neutral-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                          {/* Modal Header */}
+                          <div className="px-4 py-3.5 flex items-center justify-between border-b border-neutral-100 bg-white shrink-0">
                             <div>
-                              <div className="w-10 h-1 bg-neutral-300 rounded-full mx-auto mb-2" />
-                              <h3 className="font-bold text-sm text-[#171717]">Select {activeCountry.stateLabel || "State"}</h3>
+                              <h3 className="font-bold text-sm sm:text-base text-[#171717]">Select {activeCountry.stateLabel || "State / Province"}</h3>
+                              <p className="text-3xs text-neutral-500">{subdivisions.length} subdivisions in {activeCountry.name}</p>
                             </div>
                             <button
                               type="button"
@@ -754,28 +776,30 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                                 setIsStateOpen(false);
                                 setStateSearch("");
                               }}
-                              className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-100 cursor-pointer"
+                              className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-100 cursor-pointer transition-colors"
+                              aria-label="Close modal"
                             >
                               <X size={18} />
                             </button>
                           </div>
 
-                          <div className="p-3 border-b border-neutral-100 bg-white sticky top-0 z-10">
+                          {/* Top Search Bar */}
+                          <div className="p-3 border-b border-neutral-100 bg-neutral-50/50 shrink-0">
                             <div className="relative">
-                              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
                               <input
                                 type="text"
                                 value={stateSearch}
                                 onChange={(e) => setStateSearch(e.target.value)}
                                 placeholder={`Search in ${subdivisions.length} subdivisions...`}
-                                className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:border-[#7AA05A] text-neutral-800"
-                                autoFocus
+                                className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-white border border-neutral-200 rounded-xl focus:outline-none focus:border-[#7AA05A] text-neutral-800"
                               />
                               {stateSearch && (
                                 <button
                                   type="button"
                                   onClick={() => setStateSearch("")}
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1"
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1 cursor-pointer"
+                                  aria-label="Clear search"
                                 >
                                   <X size={14} />
                                 </button>
@@ -868,15 +892,25 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                     <ChevronDown size={15} className={`text-neutral-400 transition-transform ${isCityOpen ? "rotate-180" : ""}`} />
                   </button>
 
-                  {/* Responsive Dropdown / Mobile Sheet */}
+                  {/* Responsive Centered Modal */}
                   {isCityOpen && (
-                    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end sm:static sm:z-40 sm:bg-transparent sm:backdrop-blur-none sm:block">
-                      <div className="bg-white w-full rounded-t-3xl sm:rounded-xl max-h-[85vh] sm:max-h-72 flex flex-col shadow-2xl sm:shadow-xl sm:border sm:border-neutral-200 sm:absolute sm:top-full sm:left-0 sm:right-0 sm:mt-1.5 animate-in slide-in-from-bottom sm:slide-in-from-top-1 duration-200">
-                        {/* Mobile Sheet Header */}
-                        <div className="sm:hidden px-4 pt-3 pb-2 flex items-center justify-between border-b border-neutral-100">
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+                      {/* Full-screen blurred backdrop overlay */}
+                      <div
+                        className="fixed inset-0 bg-black/50 backdrop-blur-md transition-opacity"
+                        onClick={() => {
+                          setIsCityOpen(false);
+                          setCitySearch("");
+                        }}
+                      />
+
+                      {/* Centered Modal Card */}
+                      <div className="relative z-10 bg-white w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[80vh] border border-neutral-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                        {/* Modal Header */}
+                        <div className="px-4 py-3.5 flex items-center justify-between border-b border-neutral-100 bg-white shrink-0">
                           <div>
-                            <div className="w-10 h-1 bg-neutral-300 rounded-full mx-auto mb-2" />
-                            <h3 className="font-bold text-sm text-[#171717]">Select City / Locality</h3>
+                            <h3 className="font-bold text-sm sm:text-base text-[#171717]">Select City / Locality</h3>
+                            <p className="text-3xs text-neutral-500">{cities.length} localities in {data.state || activeCountry.name}</p>
                           </div>
                           <button
                             type="button"
@@ -884,28 +918,30 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                               setIsCityOpen(false);
                               setCitySearch("");
                             }}
-                            className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-100 cursor-pointer"
+                            className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-100 cursor-pointer transition-colors"
+                            aria-label="Close modal"
                           >
                             <X size={18} />
                           </button>
                         </div>
 
-                        <div className="p-3 border-b border-neutral-100 bg-white sticky top-0 z-10">
+                        {/* Top Search Bar */}
+                        <div className="p-3 border-b border-neutral-100 bg-neutral-50/50 shrink-0">
                           <div className="relative">
-                            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
                             <input
                               type="text"
                               value={citySearch}
                               onChange={(e) => setCitySearch(e.target.value)}
                               placeholder={`Search in ${cities.length} localities...`}
-                              className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:border-[#7AA05A] text-neutral-800"
-                              autoFocus
+                              className="w-full pl-9 pr-8 py-2 text-[16px] sm:text-xs bg-white border border-neutral-200 rounded-xl focus:outline-none focus:border-[#7AA05A] text-neutral-800"
                             />
                             {citySearch && (
                               <button
                                 type="button"
                                 onClick={() => setCitySearch("")}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1"
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1 cursor-pointer"
+                                aria-label="Clear search"
                               >
                                 <X size={14} />
                               </button>
