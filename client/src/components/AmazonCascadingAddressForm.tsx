@@ -498,7 +498,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 1. First Name * & 2. Last Name * */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-bold text-[#171717] mb-1.5">
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                   First Name <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
@@ -508,14 +508,14 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                     value={data.firstName || ""}
                     onChange={(e) => handleFirstNameChange(e.target.value)}
                     placeholder="Enter first name"
-                    className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                    className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                   <User size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-[#171717] mb-1.5">
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                   Last Name <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -524,14 +524,14 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                   value={data.lastName || ""}
                   onChange={(e) => handleLastNameChange(e.target.value)}
                   placeholder="Enter last name"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
                 />
               </div>
             </div>
 
             {/* 3. Email Address * */}
             <div>
-              <label className="block font-bold text-[#171717] mb-1.5">
+              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                 Email Address <span className="text-red-500">*</span>
               </label>
               <div className="relative">
@@ -541,7 +541,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                   value={data.email || ""}
                   onChange={(e) => onChange({ email: e.target.value })}
                   placeholder="Enter your email address (personal or institutional)"
-                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
                 />
                 <Mail size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
               </div>
@@ -549,7 +549,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
 
             {/* 4. Phone Number * (Country Flag Selector, Calling Code Selector, Phone Number Input) */}
             <div>
-              <label className="block font-bold text-[#171717] mb-1.5">
+              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                 Phone Number <span className="text-red-500">*</span>
               </label>
               <InternationalPhoneInput
@@ -573,7 +573,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
 
             {/* 5. Country * (195 Sovereign Countries Dropdown / Mobile Sheet) */}
             <div className="relative" ref={countryDropdownRef}>
-              <label className="block font-bold text-[#171717] mb-1.5">
+              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                 Country / Region <span className="text-red-500">*</span>
               </label>
 
@@ -728,7 +728,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 6. State / Province / Region * */}
             {activeCountry.hasStates !== false && (
               <div className="relative" ref={stateDropdownRef}>
-                <label className="block font-bold text-[#171717] mb-1.5">
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                   {activeCountry.stateLabel || "State / Province / Region"} <span className="text-red-500">*</span>
                 </label>
 
@@ -851,7 +851,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                     value={data.state || ""}
                     onChange={(e) => onChange({ state: e.target.value, stateCode: "" })}
                     placeholder={`Enter ${activeCountry.stateLabel || "state or region"}`}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 )}
               </div>
@@ -860,7 +860,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 7. City / Locality * */}
             <div className="relative" ref={cityDropdownRef}>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-bold text-[#171717]">
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
                   City / Locality <span className="text-red-500">*</span>
                 </label>
                 {cities.length > 0 && (
@@ -996,7 +996,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                   value={data.city || ""}
                   onChange={(e) => onChange({ city: e.target.value })}
                   placeholder="Enter your city / locality"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
                 />
               )}
             </div>
@@ -1004,7 +1004,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 8. ZIP / Postal Code (with Suggestion Pills & Validation) */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-bold text-[#171717]">
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
                   {activeCountry.postalLabel || "Postal Code"}{" "}
                   {activeCountry.hasPostalCode ? (
                     <span className="text-red-500">*</span>
@@ -1026,7 +1026,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                   value={data.postalCode || ""}
                   onChange={(e) => handlePostalChange(e.target.value)}
                   placeholder={activeCountry.postalPlaceholder}
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none transition-all placeholder:text-neutral-400 ${
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none transition-all placeholder:text-[13px] placeholder:text-neutral-400 ${
                     postalError
                       ? "border-red-400 bg-red-50/20 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
                       : "border-neutral-300 bg-white focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
@@ -1068,7 +1068,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 9. Full Address * (with Country-Aware Autocomplete & Manual Entry) */}
             <div className="relative" ref={addressAutocompleteRef}>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-bold text-[#171717]">
+                <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
                   Full Delivery Address <span className="text-red-500">*</span>
                 </label>
                 {isSearchingAddress && (
@@ -1088,7 +1088,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                     if (addressSuggestions.length > 0) setShowAddressSuggestions(true);
                   }}
                   placeholder="Building number, street name, surgical wing or medical center"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
                 />
               </div>
 
@@ -1125,29 +1125,29 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
 
             {/* 10. Apartment / Suite / Building (Optional) */}
             <div>
-              <label className="block font-bold text-[#171717] mb-1.5">
+              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                 Apartment / Suite / Department <span className="text-neutral-400 font-normal">(Optional)</span>
               </label>
               <input
                 type="text"
                 value={data.additionalAddress || ""}
                 onChange={(e) => onChange({ additionalAddress: e.target.value })}
-                placeholder="Floor, suite, building, surgical wing, receiving dock"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-xs text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400"
+                placeholder="Floor, suite, building, surgical wing, reception..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
               />
             </div>
 
             {/* Optional Tax ID (VAT / GST) */}
-            <div className="pt-2 border-t border-neutral-100">
-              <label className="block font-semibold text-[#171717] mb-1 text-3xs">
+            <div>
+              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                 VAT / GST / Tax ID <span className="text-neutral-400 font-normal">(Optional)</span>
               </label>
               <input
                 type="text"
                 value={data.taxId || ""}
                 onChange={(e) => onChange({ taxId: e.target.value })}
-                placeholder="e.g. GSTIN, EU VAT, EIN (Optional)"
-                className="w-full sm:w-1/2 px-3 py-2 rounded-lg border border-neutral-200 bg-white text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] uppercase"
+                placeholder="e.g. GSTIN, EU VAT, EIN, Tax ID (Optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400 uppercase"
               />
             </div>
           </>

@@ -33,7 +33,9 @@ import {
   EyeOff,
   KeyRound,
   Phone,
-  RefreshCw
+  RefreshCw,
+  ShoppingBag,
+  ChevronDown
 } from "lucide-react";
 import { useCart } from "../context/CartContext";
 import { useCurrency } from "../context/CurrencyContext";
@@ -137,6 +139,7 @@ export const CheckoutPage: React.FC = () => {
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [isCartExpanded, setIsCartExpanded] = useState(false);
 
   // Step 1 Customer Authentication & Mode State (Exclusively Sign In or Sign Up - No Guest)
   const [authTab, setAuthTab] = useState<"signin" | "signup">("signin");
@@ -1964,12 +1967,12 @@ export const CheckoutPage: React.FC = () => {
   }
 
   return (
-    <div className={`w-full bg-[#FFFFFF] min-h-screen py-8 sm:py-12 ${currentStep === 3 ? "pb-36 sm:pb-44" : ""}`}>
+    <div className={`w-full bg-[#FFFFFF] min-h-screen pt-3 sm:pt-6 pb-12 sm:pb-16 ${currentStep === 3 ? "pb-36 sm:pb-44" : ""}`}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* SIMPLIFIED CHECKOUT HEADER (PART 5) */}
-        <div className="mb-6">
-          <div className="pb-4 border-b border-neutral-200 flex items-center justify-between">
+        <div className="mb-4 sm:mb-6">
+          <div className="pb-3 border-b border-neutral-200 flex items-center justify-between">
             <h1 className="text-2xl sm:text-3xl font-black text-[#2D5A4A] tracking-tight">
               Checkout
             </h1>
@@ -1983,7 +1986,7 @@ export const CheckoutPage: React.FC = () => {
                   setCurrentStep((prev) => (prev === 3 ? 2 : 1));
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 font-bold text-xs transition-colors cursor-pointer shadow-2xs"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer shadow-2xs"
                 title="Go to previous checkout step"
               >
                 <ArrowLeft size={14} />
@@ -1993,7 +1996,7 @@ export const CheckoutPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate("/cart")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 font-bold text-xs transition-colors cursor-pointer shadow-2xs"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer shadow-2xs"
                 title="Return to shopping cart"
               >
                 <ArrowLeft size={14} />
@@ -2003,7 +2006,7 @@ export const CheckoutPage: React.FC = () => {
           </div>
 
           {/* THREE-STEP HORIZONTAL PROGRESS INDICATOR WITH ARROWS */}
-          <div className="mt-4 bg-white rounded-2xl border border-neutral-200 p-2.5 sm:p-4 shadow-xs">
+          <div className="mt-3 bg-white rounded-2xl border border-neutral-200 p-2.5 sm:p-4 shadow-xs">
             <div className="flex items-center justify-between max-w-3xl mx-auto w-full">
               {/* Step 1: Customer Details */}
               <button
@@ -2258,7 +2261,7 @@ export const CheckoutPage: React.FC = () => {
 
                         <div className="space-y-3">
                           <div>
-                            <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                            <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                               Registered Email Address <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
@@ -2269,14 +2272,14 @@ export const CheckoutPage: React.FC = () => {
                                 onChange={(e) => setAuthEmail(e.target.value)}
                                 placeholder="Enter your email"
                                 required
-                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                             </div>
                           </div>
 
                           <div>
-                            <div className="flex items-center justify-between mb-1">
-                              <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700">
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
                                 Password <span className="text-red-500">*</span>
                               </label>
                               <button
@@ -2286,7 +2289,7 @@ export const CheckoutPage: React.FC = () => {
                                   setForgotPasswordEmail(authEmail);
                                   setForgotPasswordFeedback(null);
                                 }}
-                                className="text-2xs font-bold text-[#7AA05A] hover:underline cursor-pointer"
+                                className="text-xs font-bold text-[#7AA05A] hover:underline cursor-pointer"
                               >
                                 Forgot Password?
                               </button>
@@ -2299,7 +2302,7 @@ export const CheckoutPage: React.FC = () => {
                                 onChange={(e) => setAuthPassword(e.target.value)}
                                 placeholder="Enter your password"
                                 required
-                                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                               <button
                                 type="button"
@@ -2365,7 +2368,7 @@ export const CheckoutPage: React.FC = () => {
                         )}
 
                         <div>
-                          <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                          <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                             Registered Account Email <span className="text-red-500">*</span>
                           </label>
                           <div className="relative">
@@ -2376,7 +2379,7 @@ export const CheckoutPage: React.FC = () => {
                               onChange={(e) => setForgotPasswordEmail(e.target.value)}
                               placeholder="Enter your email"
                               required
-                              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                             />
                           </div>
                         </div>
@@ -2435,7 +2438,7 @@ export const CheckoutPage: React.FC = () => {
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div className="sm:col-span-2">
-                            <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                            <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                               Name <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
@@ -2446,13 +2449,13 @@ export const CheckoutPage: React.FC = () => {
                                 onChange={(e) => setAuthFullName(e.target.value)}
                                 placeholder="Enter your name"
                                 required
-                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                             </div>
                           </div>
 
                           <div>
-                            <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                            <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                               Email Address <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
@@ -2463,13 +2466,13 @@ export const CheckoutPage: React.FC = () => {
                                 onChange={(e) => setAuthEmail(e.target.value)}
                                 placeholder="Enter your email"
                                 required
-                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                             </div>
                           </div>
 
                           <div>
-                            <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                            <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                               Phone Number <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
@@ -2480,13 +2483,13 @@ export const CheckoutPage: React.FC = () => {
                                 onChange={(e) => setAuthPhone(e.target.value)}
                                 placeholder="Enter your phone number"
                                 required
-                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                             </div>
                           </div>
 
                           <div>
-                            <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                            <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                               Password (min 6 characters) <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
@@ -2498,7 +2501,7 @@ export const CheckoutPage: React.FC = () => {
                                 placeholder="Enter your password"
                                 required
                                 minLength={6}
-                                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                               <button
                                 type="button"
@@ -2511,7 +2514,7 @@ export const CheckoutPage: React.FC = () => {
                           </div>
 
                           <div>
-                            <label className="block text-2xs font-extrabold uppercase tracking-wider text-neutral-700 mb-1">
+                            <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                               Confirm Password <span className="text-red-500">*</span>
                             </label>
                             <div className="relative">
@@ -2523,7 +2526,7 @@ export const CheckoutPage: React.FC = () => {
                                 placeholder="Confirm your password"
                                 required
                                 minLength={6}
-                                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
+                                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                               />
                               <button
                                 type="button"
@@ -2582,32 +2585,32 @@ export const CheckoutPage: React.FC = () => {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-3xs font-extrabold uppercase tracking-wider text-neutral-600 mb-1">Customer Name *</label>
+                        <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Customer Name *</label>
                         <input
                           type="text"
                           value={editFullName}
                           onChange={(e) => setEditFullName(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs font-medium focus:outline-none focus:border-[#7AA05A]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                           placeholder="Enter your name"
                         />
                       </div>
                       <div>
-                        <label className="block text-3xs font-extrabold uppercase tracking-wider text-neutral-600 mb-1">Email ID *</label>
+                        <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Email ID *</label>
                         <input
                           type="email"
                           value={editEmail}
                           onChange={(e) => setEditEmail(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs font-medium focus:outline-none focus:border-[#7AA05A]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                           placeholder="Enter your email ID"
                         />
                       </div>
                       <div>
-                        <label className="block text-3xs font-extrabold uppercase tracking-wider text-neutral-600 mb-1">Phone Number *</label>
+                        <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Phone Number *</label>
                         <input
                           type="tel"
                           value={editPhone}
                           onChange={(e) => setEditPhone(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs font-medium focus:outline-none focus:border-[#7AA05A]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                           placeholder="Enter your phone number"
                         />
                       </div>
@@ -2831,7 +2834,7 @@ export const CheckoutPage: React.FC = () => {
 
                 {/* 4. DELIVERY INSTRUCTIONS (OPTIONAL) */}
                 <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 shadow-xs space-y-2">
-                  <label className="block font-bold text-xs text-[#171717]">
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
                     Delivery Instructions <span className="text-neutral-400 font-normal">(Optional)</span>
                   </label>
                   <textarea
@@ -2839,15 +2842,15 @@ export const CheckoutPage: React.FC = () => {
                     value={deliveryInstructions}
                     onChange={(e) => setDeliveryInstructions(e.target.value)}
                     placeholder="Any special delivery instructions? (Optional)"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-neutral-400 text-[16px] sm:text-xs resize-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400 text-[16px] sm:text-[15px] resize-none"
                   />
                   <div className="pt-1">
-                    <label className="flex items-center gap-2 cursor-pointer select-none text-2xs text-[#171717]">
+                    <label className="flex items-center gap-2 cursor-pointer select-none text-xs sm:text-[13px] text-[#171717]">
                       <input
                         type="checkbox"
                         checked={saveAddressToAccount}
                         onChange={(e) => setSaveAddressToAccount(e.target.checked)}
-                        className="w-3.5 h-3.5 rounded text-[#7AA05A] focus:ring-[#7AA05A] accent-[#7AA05A]"
+                        className="w-4 h-4 rounded text-[#7AA05A] focus:ring-[#7AA05A] accent-[#7AA05A]"
                       />
                       <span>Save this delivery address to my account for future orders</span>
                     </label>
@@ -2873,7 +2876,57 @@ export const CheckoutPage: React.FC = () => {
                ======================================================== */}
             {currentStep === 3 && (
               <div className="space-y-6 animate-in fade-in duration-200">
-                {/* PAYMENT METHOD SELECTION */}
+                {/* 1. DEDICATED VIEW CART SECTION (BEFORE PAYMENT METHOD) */}
+                <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => setIsCartExpanded(!isCartExpanded)}
+                    className="w-full p-4 sm:p-5 flex items-center justify-between hover:bg-neutral-50 transition-colors text-left cursor-pointer"
+                    aria-expanded={isCartExpanded}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#F4F7F2] text-[#2D5A4A] flex items-center justify-center shrink-0">
+                        <ShoppingBag size={18} />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm sm:text-base text-[#171717]">View Cart</span>
+                          <span className="text-2xs font-extrabold bg-[#7AA05A]/15 text-[#2D5A4A] px-2 py-0.5 rounded-full">
+                            {items.length} {items.length === 1 ? "item" : "items"}
+                          </span>
+                        </div>
+                        <p className="text-2xs sm:text-xs text-neutral-500 mt-0.5">
+                          {isCartExpanded ? "Tap to collapse cart items" : "Tap to view and edit order items"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 sm:gap-3">
+                      <span className="font-mono font-black text-sm sm:text-base text-[#111111]">
+                        {formatPrice(grandTotalINR)}
+                      </span>
+                      <div className="w-7 h-7 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-600 transition-transform duration-200">
+                        <ChevronDown size={16} className={`transition-transform duration-200 ${isCartExpanded ? "rotate-180" : ""}`} />
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Expanded Cart Items List (In Normal Page Flow - NO nested scroll container) */}
+                  {isCartExpanded && (
+                    <div className="border-t border-neutral-200 p-4 sm:p-5 space-y-3 bg-[#FCFDFC] divide-y divide-neutral-100">
+                      {items.map((it, idx) => (
+                        <div key={it.product.id} className={idx > 0 ? "pt-3" : ""}>
+                          <CartItemCard
+                            item={it}
+                            onUpdateQuantity={updateQuantity}
+                            onRemove={removeFromCart}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. PAYMENT METHOD SELECTION */}
                 <div className="bg-white rounded-2xl border border-neutral-200 p-5 sm:p-7 shadow-xs space-y-4">
                   <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
                     <div className="flex items-center gap-2">
@@ -2889,10 +2942,10 @@ export const CheckoutPage: React.FC = () => {
                         setCurrentStep(2);
                         window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
-                      className="text-xs font-bold text-neutral-600 hover:text-[#2D5A4A] flex items-center gap-1.5 cursor-pointer py-1 px-2.5 rounded-lg hover:bg-neutral-100 transition-colors"
+                      className="text-xs sm:text-sm font-bold text-neutral-600 hover:text-[#2D5A4A] flex items-center gap-1.5 cursor-pointer py-1 px-2.5 rounded-lg hover:bg-neutral-100 transition-colors"
                     >
                       <ArrowLeft size={14} />
-                      <span>Back to Step 2</span>
+                      <span>Back</span>
                     </button>
                   </div>
 
@@ -2901,14 +2954,14 @@ export const CheckoutPage: React.FC = () => {
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <img src="/images/razorpay-mark.png" alt="Razorpay" className="h-6 w-auto object-contain" />
-                          <span className="font-extrabold text-sm text-[#0C2340] whitespace-nowrap">Razorpay Secure</span>
+                          <span className="font-extrabold text-sm text-[#0C2340] whitespace-nowrap">Razorpay</span>
                         </div>
                         <span className="w-4 h-4 rounded-full border-2 border-[#2D5A4A] bg-[#2D5A4A] flex items-center justify-center">
                           <span className="w-1.5 h-1.5 rounded-full bg-white" />
                         </span>
                       </div>
-                      <p className="text-2xs text-neutral-600 mt-1 leading-relaxed">
-                        Domestic Indian orders are processed securely in INR with instant confirmation.
+                      <p className="text-2xs sm:text-xs text-neutral-600 mt-1 leading-relaxed">
+                        Secure payments for domestic orders in INR.
                       </p>
 
                       {/* Authentic Visual Payment Logos */}
@@ -3134,7 +3187,7 @@ export const CheckoutPage: React.FC = () => {
                     <div className="flex items-center gap-2 pb-3 border-b border-neutral-200">
                       <img src="/images/razorpay-logo.png" alt="Razorpay" className="h-6 w-auto object-contain" />
                       <h2 className="text-sm font-extrabold text-[#171717] tracking-wider whitespace-nowrap">
-                        Razorpay Secure
+                        Razorpay
                       </h2>
                     </div>
 
@@ -3157,31 +3210,46 @@ export const CheckoutPage: React.FC = () => {
              ======================================================== */}
           <div className="lg:col-span-5 space-y-4">
             <div className="space-y-4 sticky top-24">
-              <div className="flex items-center justify-between pb-2 border-b border-dotted border-[#7AA05A]/40">
-                <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">
-                  Items ({items.length})
-                </span>
-                <Link to="/cart" className="text-2xs font-bold text-[#7AA05A] hover:underline">
-                  Edit Cart
-                </Link>
-              </div>
+              {/* Show items list in right column ONLY on Steps 1 & 2 to avoid duplicate cart on Step 3 */}
+              {currentStep !== 3 && (
+                <>
+                  <div className="flex items-center justify-between pb-2 border-b border-dotted border-[#7AA05A]/40">
+                    <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">
+                      Items ({items.length})
+                    </span>
+                    <Link to="/cart" className="text-2xs font-bold text-[#7AA05A] hover:underline">
+                      Edit Cart
+                    </Link>
+                  </div>
 
-              {/* Items List */}
-              <div className="max-h-80 overflow-y-auto pr-1 space-y-1">
-                {items.map((it, idx) => (
-                  <React.Fragment key={it.product.id}>
-                    {idx > 0 && <div className="border-b border-dotted border-[#7AA05A]/40 my-2" />}
-                    <CartItemCard
-                      item={it}
-                      onUpdateQuantity={updateQuantity}
-                      onRemove={removeFromCart}
-                    />
-                  </React.Fragment>
-                ))}
-              </div>
+                  {/* Items List */}
+                  <div className="max-h-80 overflow-y-auto pr-1 space-y-1">
+                    {items.map((it, idx) => (
+                      <React.Fragment key={it.product.id}>
+                        {idx > 0 && <div className="border-b border-dotted border-[#7AA05A]/40 my-2" />}
+                        <CartItemCard
+                          item={it}
+                          onUpdateQuantity={updateQuantity}
+                          onRemove={removeFromCart}
+                        />
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </>
+              )}
 
               {/* Financial Breakdown */}
-              <div className="pt-3 border-t border-dotted border-[#7AA05A]/40 space-y-2.5 text-xs">
+              <div className={`${currentStep === 3 ? "" : "pt-3 border-t border-dotted border-[#7AA05A]/40"} space-y-2.5 text-xs sm:text-sm`}>
+                {currentStep === 3 && (
+                  <div className="flex items-center justify-between pb-2 border-b border-dotted border-[#7AA05A]/40">
+                    <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">
+                      Order Summary
+                    </span>
+                    <span className="text-2xs font-bold text-neutral-400">
+                      {items.length} {items.length === 1 ? "item" : "items"}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-neutral-600">
                   <span>Subtotal</span>
                   <span className="font-bold text-[#171717]">{formatPrice(subtotalINR)}</span>
@@ -3261,46 +3329,46 @@ export const CheckoutPage: React.FC = () => {
                 className="space-y-3.5 text-xs"
               >
                 <div>
-                  <label className="block font-bold text-[#171717] mb-1">Full Name *</label>
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Full Name *</label>
                   <input
                     type="text"
                     name="fullName"
                     required
                     defaultValue={editingAddress?.fullName || fullName}
                     placeholder="Enter your full name"
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-[#171717] mb-1">Hospital / Clinic / Organization</label>
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Hospital / Clinic / Organization</label>
                   <input
                     type="text"
                     name="companyName"
                     defaultValue={editingAddress?.companyName || companyName}
                     placeholder="Enter hospital or organization name"
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-[#171717] mb-1">Phone Number *</label>
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Phone Number *</label>
                   <input
                     type="text"
                     name="phone"
                     required
                     defaultValue={editingAddress?.phone || phone}
                     placeholder="Enter your phone number"
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-[#171717] mb-1">Country *</label>
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Country *</label>
                   <select
                     name="countryCode"
                     defaultValue={editingAddress?.countryCode || countryCode}
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 bg-white font-medium text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white font-medium text-[16px] sm:text-[15px] text-[#171717] focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
                   >
                     {countriesList.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -3311,48 +3379,48 @@ export const CheckoutPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block font-bold text-[#171717] mb-1">Street Address Line 1 *</label>
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Street Address Line 1 *</label>
                   <input
                     type="text"
                     name="addressLine1"
                     required
                     defaultValue={editingAddress?.addressLine1 || addressLine1}
                     placeholder="Building, street, suite number"
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-[#171717] mb-1">Address Line 2 (Optional)</label>
+                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Address Line 2 (Optional)</label>
                   <input
                     type="text"
                     name="addressLine2"
                     defaultValue={editingAddress?.addressLine2 || addressLine2}
                     placeholder="Department, floor, loading dock"
-                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-[#171717] mb-1">City *</label>
+                    <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">City *</label>
                     <input
                       type="text"
                       name="city"
                       required
                       defaultValue={editingAddress?.city || city}
                       placeholder="Enter city"
-                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-[#171717] mb-1">Postal Code</label>
+                    <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">Postal Code</label>
                     <input
                       type="text"
                       name="postalCode"
                       defaultValue={editingAddress?.postalCode || postalCode}
                       placeholder="Enter postal code"
-                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-[16px] sm:text-xs text-[#171717] focus:outline-none focus:border-[#7AA05A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 placeholder:text-[13px] placeholder:text-neutral-400"
                     />
                   </div>
                 </div>
