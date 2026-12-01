@@ -1780,6 +1780,60 @@ router.delete("/customer/addresses/:addressId", async (req, res) => {
   }
 });
 
+// CUSTOMER PROFILE & AVATAR / COUNTRY PREFERENCE PERSISTENCE (MongoDB Atlas)
+router.get("/customer/profile", async (req, res) => {
+  try {
+    const customerId = req.query.customerId || req.query.userId || req.headers["x-user-id"];
+    const email = req.query.email;
+    if (!customerId && !email) {
+      return res.json({ success: true, profile: null });
+    }
+    const profile = await orderService.getCustomerProfile(customerId, email);
+    res.json({ success: true, profile });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+async function handleUpsertCustomerProfile(req, res) {
+  try {
+    const {
+      customerId,
+      userId,
+      email,
+      fullName,
+      phone,
+      avatarId,
+      preferredCountryCode,
+      preferredCurrency,
+      locationDetected
+    } = req.body || {};
+
+    const cleanId = customerId || userId;
+    if (!cleanId && !email) {
+      return res.status(400).json({ success: false, message: "Customer ID or email is required." });
+    }
+
+    const profile = await orderService.upsertCustomerProfile({
+      customerId: cleanId,
+      email,
+      fullName,
+      phone,
+      avatarId,
+      preferredCountryCode,
+      preferredCurrency,
+      locationDetected
+    });
+    res.json({ success: true, profile });
+  } catch (err) {
+    const isValidation = String(err.message || "").includes("Invalid") || String(err.message || "").includes("required");
+    res.status(isValidation ? 400 : 500).json({ success: false, message: err.message });
+  }
+}
+
+router.put("/customer/profile", handleUpsertCustomerProfile);
+router.post("/customer/profile", handleUpsertCustomerProfile);
+
 // CUSTOMER ORDER HISTORY
 router.get("/customer/orders", async (req, res) => {
   try {
@@ -2372,10 +2426,15 @@ router.post("/auth/login", async (req, res) => {
     // If the customer has an updated/reset password in recovery store
     const isValidCustomer = passwordRecoveryService.verifyCredentials(cleanEmail, cleanPassword);
     if (isValidCustomer) {
+      const baseCustomerId = `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`;
+      const savedProfile = await orderService.getCustomerProfile(baseCustomerId, cleanEmail).catch(() => null);
       const customerUser = {
-        id: `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`,
+        id: savedProfile?.customerId || baseCustomerId,
         email: cleanEmail,
-        fullName: cleanEmail.split("@")[0] || "Customer",
+        fullName: savedProfile?.fullName || cleanEmail.split("@")[0] || "Customer",
+        phone: savedProfile?.phone || "",
+        avatarId: savedProfile?.avatarId || "avatar-01",
+        countryCode: savedProfile?.preferredCountryCode || undefined,
         role: "buyer"
       };
 
@@ -2399,10 +2458,15 @@ router.post("/auth/login", async (req, res) => {
     // Standard valid customer authentication (min 6 characters password requirement)
     // NOTE: This ONLY applies to non-admin accounts. Admin accounts are strictly validated above.
     if (cleanPassword.length >= 6) {
+      const baseCustomerId = `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`;
+      const savedProfile = await orderService.getCustomerProfile(baseCustomerId, cleanEmail).catch(() => null);
       const customerUser = {
-        id: `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`,
+        id: savedProfile?.customerId || baseCustomerId,
         email: cleanEmail,
-        fullName: cleanEmail.split("@")[0] || "Customer",
+        fullName: savedProfile?.fullName || cleanEmail.split("@")[0] || "Customer",
+        phone: savedProfile?.phone || "",
+        avatarId: savedProfile?.avatarId || "avatar-01",
+        countryCode: savedProfile?.preferredCountryCode || undefined,
         role: "buyer"
       };
 

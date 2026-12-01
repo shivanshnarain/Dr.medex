@@ -209,8 +209,11 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
     throw new Error("Order must contain at least one item.");
   }
 
-  // 1. Resolve requested currency vs PayPal supported currency
-  let requestedCurrency = (payload.currency || "INR").toUpperCase();
+  // 1. Resolve requested currency strictly from payload or destination country
+  const countriesList = require("../data/countries");
+  const shipCountryCode = String(payload.shippingAddress?.countryCode || payload.countryCode || "").trim().toUpperCase();
+  const matchedCountry = countriesList.find((c) => c.code === shipCountryCode);
+  let requestedCurrency = (payload.currency || matchedCountry?.currency || "INR").toUpperCase();
   let paymentCurrency = requestedCurrency;
   let currencyConversionRate = 1;
 
@@ -1695,6 +1698,99 @@ async function resendInvoiceEmail(orderNumber) {
   return { ...result, recipient: order.customer?.email || result?.recipient };
 }
 
+const CUSTOMER_PROFILES_COLLECTION = "customer_profiles";
+const inMemoryCustomerProfiles = new Map();
+
+function isValidAvatarId(avatarId) {
+  return typeof avatarId === "string" && /^avatar-(0[1-9]|1[0-9]|2[0-5])$/.test(avatarId.trim());
+}
+
+async function getCustomerProfile(customerId, email) {
+  const cleanId = customerId ? String(customerId).trim() : "";
+  const cleanEmail = email ? String(email).trim().toLowerCase() : "";
+  if (!cleanId && !cleanEmail) return null;
+
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    const query = cleanId && cleanEmail
+      ? { $or: [{ customerId: cleanId }, { email: cleanEmail }] }
+      : cleanId
+      ? { customerId: cleanId }
+      : { email: cleanEmail };
+    const doc = await db.collection(CUSTOMER_PROFILES_COLLECTION).findOne(query);
+    if (doc) {
+      return {
+        customerId: doc.customerId || cleanId,
+        email: doc.email || cleanEmail,
+        fullName: doc.fullName || "",
+        phone: doc.phone || "",
+        avatarId: isValidAvatarId(doc.avatarId) ? doc.avatarId : "avatar-01",
+        preferredCountryCode: doc.preferredCountryCode || "",
+        preferredCurrency: doc.preferredCurrency || "",
+        updatedAt: doc.updatedAt || null
+      };
+    }
+  } catch (err) {
+    // Graceful fallback to in-memory map when MongoDB is unavailable
+  }
+
+  return (
+    inMemoryCustomerProfiles.get(cleanId) ||
+    inMemoryCustomerProfiles.get(cleanEmail) ||
+    null
+  );
+}
+
+async function upsertCustomerProfile(updates = {}) {
+  const cleanId = updates.customerId ? String(updates.customerId).trim() : "";
+  const cleanEmail = updates.email ? String(updates.email).trim().toLowerCase() : "";
+  if (!cleanId && !cleanEmail) {
+    throw new Error("Customer identifier (customerId or email) is required.");
+  }
+  if (updates.avatarId !== undefined && updates.avatarId !== null && updates.avatarId !== "" && !isValidAvatarId(updates.avatarId)) {
+    throw new Error("Invalid avatar selection. Choose between avatar-01 and avatar-25.");
+  }
+
+  const existing = (await getCustomerProfile(cleanId, cleanEmail)) || {};
+  const now = new Date().toISOString();
+  const profile = {
+    customerId: cleanId || existing.customerId || `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`,
+    email: cleanEmail || existing.email || "",
+    fullName: updates.fullName !== undefined ? String(updates.fullName).trim().slice(0, 120) : (existing.fullName || ""),
+    phone: updates.phone !== undefined ? String(updates.phone).trim().slice(0, 40) : (existing.phone || ""),
+    avatarId: isValidAvatarId(updates.avatarId)
+      ? updates.avatarId.trim()
+      : (isValidAvatarId(existing.avatarId) ? existing.avatarId : "avatar-01"),
+    preferredCountryCode: updates.preferredCountryCode !== undefined
+      ? String(updates.preferredCountryCode).trim().toUpperCase().slice(0, 5)
+      : (existing.preferredCountryCode || ""),
+    preferredCurrency: updates.preferredCurrency !== undefined
+      ? String(updates.preferredCurrency).trim().toUpperCase().slice(0, 5)
+      : (existing.preferredCurrency || ""),
+    locationDetected: updates.locationDetected !== undefined ? Boolean(updates.locationDetected) : Boolean(existing.locationDetected),
+    updatedAt: now
+  };
+
+  if (profile.customerId) inMemoryCustomerProfiles.set(profile.customerId, profile);
+  if (profile.email) inMemoryCustomerProfiles.set(profile.email, profile);
+
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    const filter = profile.customerId ? { customerId: profile.customerId } : { email: profile.email };
+    await db.collection(CUSTOMER_PROFILES_COLLECTION).updateOne(
+      filter,
+      { $set: profile },
+      { upsert: true }
+    );
+  } catch (err) {
+    // Graceful fallback when MongoDB is unavailable
+  }
+
+  return profile;
+}
+
 module.exports = {
   PAYMENT_SESSION_TTL_MS,
   DEFAULT_DELIVERY_CHARGE_CONFIG,
@@ -1724,6 +1820,9 @@ module.exports = {
   getCustomerAddresses,
   saveCustomerAddress,
   deleteCustomerAddress,
+  isValidAvatarId,
+  getCustomerProfile,
+  upsertCustomerProfile,
   getAllOrdersAdmin,
   updateOrderStatusAdmin,
   updatePaymentStatusAdmin,

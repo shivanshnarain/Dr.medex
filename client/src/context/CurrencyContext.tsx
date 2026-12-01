@@ -9,7 +9,7 @@ interface CurrencyContextType {
   exchangeRateSource: string;
   exchangeRates: Record<string, number>;
   countries: Country[];
-  setCountry: (countryCode: string) => void;
+  setCountry: (countryCode: string, options?: { locationDetected?: boolean }) => void;
   setCurrencyManually: (currencyCode: string) => void;
   convertPrice: (inrAmount: number) => number;
   formatPrice: (inrAmount: number, options?: { forceDecimals?: boolean }) => string;
@@ -311,7 +311,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     initData();
   }, []);
 
-  const setCountry = (countryCode: string) => {
+  const setCountry = (countryCode: string, options?: { locationDetected?: boolean }) => {
     const selected = resolveCountryByCode(countryCode, countries);
     setCurrentCountryState(selected);
     setCurrentCurrencyState(selected.currency);
@@ -325,6 +325,27 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           parsedDraft.countryCode = selected.code;
           parsedDraft.country = selected.name;
           localStorage.setItem("drmedex_guest_checkout_v4", JSON.stringify(parsedDraft));
+        }
+      }
+
+      const rawCustomer = localStorage.getItem("drmedex_customer_profile");
+      if (rawCustomer) {
+        const parsedUser = JSON.parse(rawCustomer);
+        if (parsedUser && (parsedUser.id || parsedUser.email)) {
+          parsedUser.countryCode = selected.code;
+          parsedUser.country = selected.name;
+          localStorage.setItem("drmedex_customer_profile", JSON.stringify(parsedUser));
+          fetch("/api/customer/profile", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              customerId: parsedUser.id,
+              email: parsedUser.email,
+              preferredCountryCode: selected.code,
+              preferredCurrency: selected.currency,
+              ...(options?.locationDetected !== undefined ? { locationDetected: options.locationDetected } : {})
+            })
+          }).catch(() => {});
         }
       }
     } catch (err) {

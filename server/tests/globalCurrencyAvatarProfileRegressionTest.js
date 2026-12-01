@@ -180,8 +180,55 @@ async function runTests() {
     assert.ok(src.includes("setCountry(selected.code)"));
   });
 
+  await test("Backend customer profile persistence saves & restores avatarId, phone, fullName & preferredCountryCode", async () => {
+    const testId = `usr-test-${Date.now()}`;
+    const saved = await orderService.upsertCustomerProfile({
+      customerId: testId,
+      email: "dr.smith@nhs.uk",
+      fullName: "Dr. Oliver Smith",
+      phone: "+44 7700 900077",
+      avatarId: "avatar-14",
+      preferredCountryCode: "GB",
+      preferredCurrency: "GBP",
+      locationDetected: true
+    });
+    assert.strictEqual(saved.avatarId, "avatar-14");
+    assert.strictEqual(saved.preferredCountryCode, "GB");
+    assert.strictEqual(saved.preferredCurrency, "GBP");
+
+    const loaded = await orderService.getCustomerProfile(testId, "dr.smith@nhs.uk");
+    assert.ok(loaded, "Expected profile to load");
+    assert.strictEqual(loaded.avatarId, "avatar-14");
+    assert.strictEqual(loaded.fullName, "Dr. Oliver Smith");
+    assert.strictEqual(loaded.preferredCountryCode, "GB");
+
+    let rejected = false;
+    try {
+      await orderService.upsertCustomerProfile({
+        customerId: testId,
+        avatarId: "avatar-99"
+      });
+    } catch {
+      rejected = true;
+    }
+    assert.ok(rejected, "Invalid avatarId above avatar-25 must be rejected");
+  });
+
+  await test("Order calculation derives GBP from GB shipping country even when payload currency omitted", async () => {
+    const db = require("../data/db.json");
+    const sampleProduct = db.products.find((p) => p.basePrice > 0);
+    const calc = orderService.validateAndCalculateOrder({
+      items: [{ productId: sampleProduct.id, quantity: 1 }],
+      shippingMethod: "STANDARD_AIR",
+      shippingAddress: { countryCode: "GB", country: "United Kingdom" }
+    });
+    assert.strictEqual(calc.pricing.displayCurrency, "GBP");
+    assert.strictEqual(calc.pricing.currency, "GBP");
+  });
+
   console.log(`\n📊 Summary: ${passed} passed, ${failed} failed.`);
   if (failed > 0) process.exit(1);
+  process.exit(0);
 }
 
 runTests().catch((err) => {

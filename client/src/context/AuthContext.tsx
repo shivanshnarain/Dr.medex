@@ -189,6 +189,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user]);
 
+  // Hydrate avatarId, phone, fullName & country preference from MongoDB customer profile on mount / user switch
+  useEffect(() => {
+    if (!user?.id && !user?.email) return;
+    let active = true;
+    const params = new URLSearchParams();
+    if (user.id) params.set("customerId", user.id);
+    if (user.email) params.set("email", user.email);
+
+    fetch(`/api/customer/profile?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success || !data.profile) return;
+        const dbProf = data.profile;
+        setUser((prev) => {
+          if (!prev) return prev;
+          const nextAvatar = dbProf.avatarId || prev.avatarId || "avatar-01";
+          const nextName = prev.fullName || dbProf.fullName || prev.fullName;
+          const nextPhone = prev.phone || dbProf.phone || "";
+          const nextCountry = dbProf.preferredCountryCode || prev.countryCode;
+          if (
+            nextAvatar === prev.avatarId &&
+            nextName === prev.fullName &&
+            nextPhone === prev.phone &&
+            nextCountry === prev.countryCode
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            avatarId: nextAvatar,
+            fullName: nextName,
+            phone: nextPhone,
+            countryCode: nextCountry
+          };
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.email]);
+
   // Customer Sign Up
   const signUp = async (input: SignUpInput): Promise<{ success: boolean; error?: string }> => {
     const cleanEmail = input.email.trim().toLowerCase();
@@ -659,11 +702,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Update Customer Profile
   const updateProfile = async (updates: Partial<UserProfile>) => {
     if (!user) return;
-    const updated = { ...user, ...updates };
+    const updated = { ...user, ...updates, updatedAt: new Date().toISOString() };
     setUser(updated);
+    try {
+      window.dispatchEvent(
+        new CustomEvent("drmedex_customer_auth_sync", { detail: { user: updated } })
+      );
+    } catch {}
 
     if (updates.email && updates.email !== user.email) {
       await updateEmail(updates.email);
+    }
+
+    // Persist avatar, name, phone & country preference to MongoDB customer_profiles
+    try {
+      await fetch("/api/customer/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: updated.id,
+          email: updated.email,
+          fullName: updated.fullName,
+          phone: updated.phone,
+          avatarId: updated.avatarId || "avatar-01",
+          preferredCountryCode: updated.countryCode
+        })
+      });
+    } catch (err) {
+      console.warn("[AuthContext] Backend profile sync warning:", err);
     }
 
     // Synchronize to Supabase Auth user metadata
