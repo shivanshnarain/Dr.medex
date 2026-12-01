@@ -293,25 +293,32 @@ async function run() {
   const checkoutSrc = fs.readFileSync(path.resolve(__dirname, "../../client/src/pages/CheckoutPage.tsx"), "utf8");
   const cartSrc = fs.readFileSync(path.resolve(__dirname, "../../client/src/pages/CartPage.tsx"), "utf8");
   const addressSrc = fs.readFileSync(path.resolve(__dirname, "../../client/src/components/AmazonCascadingAddressForm.tsx"), "utf8");
+  const gallerySrc = fs.readFileSync(path.resolve(__dirname, "../../client/src/pages/ProductDetailPage.tsx"), "utf8");
   const stripTags = (s) => s.replace(/&amp;/g, "&").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   const checkoutText = stripTags(checkoutSrc);
+  const cartText = stripTags(cartSrc);
   const addressText = stripTags(addressSrc);
 
+  assert.ok(gallerySrc.includes("handleGalleryTouchStart") && gallerySrc.includes("snap-x snap-mandatory"), "Product gallery swipe support");
   assert.ok(checkoutSrc.includes("CART") && checkoutSrc.includes("CHECKOUT") && checkoutSrc.includes("PAYMENT"));
   assert.ok(!checkoutSrc.includes("Step 1 of 4") && !checkoutSrc.includes("4 Steps"));
-  assert.ok(checkoutSrc.includes("Shopping Cart —") || checkoutSrc.includes("Shopping Cart &mdash;"));
-  assert.ok(checkoutSrc.includes("Proceed to Checkout"));
-  assert.ok(cartSrc.includes("Proceed to Checkout"));
-  pass("Step 1 (CART) UI contract verified across CheckoutPage and CartPage");
+  assert.ok(checkoutText.includes("My Cart") && cartText.includes("My Cart"));
+  assert.ok(!checkoutSrc.includes("Shopping Cart —"), "Removed dynamic item count heading");
+  assert.ok(!checkoutSrc.includes("promo code"), "Removed promo UI from cart");
+  assert.ok(!checkoutSrc.includes("Calculated at payment"), "Removed placeholder tax line from cart");
+  assert.ok(checkoutText.includes("TOTAL AMOUNT") && checkoutText.includes("CHECKOUT"));
+  assert.ok(cartText.includes("TOTAL AMOUNT") && cartText.includes("CHECKOUT"));
+  pass("Step 1 (CART) My Cart non-card UI & fixed bottom bar verified across CheckoutPage and CartPage");
 
-  assert.ok(checkoutText.includes("Customer Information"));
+  assert.ok(checkoutText.includes("CUSTOMER INFORMATION"));
   assert.ok(checkoutText.includes("Name *"));
   assert.ok(!checkoutText.includes("Customer Name"), "Must use 'Name *', never 'Customer Name'");
   assert.ok(checkoutText.includes("Email Address *"));
   assert.ok(checkoutText.includes("Phone Number") || checkoutText.includes("Phone Number *"));
   assert.ok(!checkoutText.includes("Save Changes"), "Contact fields must be directly editable without Save Changes button");
-  assert.ok(addressText.includes("Delivery Address"));
+  assert.ok(addressText.includes("DELIVERY ADDRESS"));
   assert.ok(addressText.includes("Use My Current Location"));
+  assert.ok(addressSrc.includes("animate-location-float"));
   assert.ok(addressText.includes("Country / Region"));
   assert.ok(addressText.includes("State / Province / Region"));
   assert.ok(addressText.includes("City / Locality"));
@@ -320,7 +327,7 @@ async function run() {
   assert.ok(addressText.includes("Apartment / Suite / Department"));
   assert.ok(addressText.includes("VAT / GST / Tax ID"));
   assert.ok(addressText.includes("Delivery Instructions"));
-  pass("Step 2 (CHECKOUT) Contact + Delivery Address exact fields & labels verified");
+  pass("Step 2 (CHECKOUT) non-card Contact + Delivery Address exact fields & labels verified");
 
   assert.ok(checkoutText.includes("Deliver To"));
   assert.ok(checkoutText.includes("Pay Online"));
@@ -331,9 +338,10 @@ async function run() {
   assert.ok(checkoutText.includes("Pay Now"));
   assert.ok(checkoutText.includes("Payment Methods"));
   assert.ok(checkoutText.includes("Remaining Time:"));
-  assert.ok(checkoutText.includes("Order Amount"));
+  assert.ok(checkoutText.includes("Amount") && !checkoutText.includes("Order Amount"));
   assert.ok(checkoutText.includes("Pay with Razorpay") && checkoutText.includes("Pay with PayPal"));
-  pass("Step 3 (PAYMENT + internal Payment Methods 15:00 timer) UI contract verified");
+  assert.ok(checkoutSrc.includes("PhonePe") && checkoutSrc.includes("Google Pay") && checkoutSrc.includes("Paytm"));
+  pass("Step 3 (PAYMENT + minimal Payment Methods 15:00 timer) UI contract verified");
 
   console.log("\n=================================================================");
   console.log(`ALL VERIFICATION CHECKS PASSED (${passed}/${total} - 100%)`);

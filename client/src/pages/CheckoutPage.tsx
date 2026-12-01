@@ -11,7 +11,6 @@ import {
   AlertCircle,
   MapPin,
   User,
-  Tag,
   Loader2,
   ChevronRight,
   Check,
@@ -25,6 +24,7 @@ import {
 import { useCart } from "../context/CartContext";
 import { useCurrency } from "../context/CurrencyContext";
 import { useAuth } from "../context/AuthContext";
+import { buyNowLocationController } from "../services/buyNowLocationController";
 import { CartItemCard } from "../components/cart/CartItemCard";
 import { InternationalPhoneInput } from "../components/InternationalPhoneInput";
 import { SmartLocationPrompt, ResolvedLocationData } from "../components/SmartLocationPrompt";
@@ -120,41 +120,101 @@ const PayPalBrandLogo: React.FC<{ className?: string }> = ({ className = "h-6 w-
   </svg>
 );
 
-// Colourful Payment Category Icons for Step 3 Pay Online Card (UPI, Debit Card, Net Banking)
+// Borderless Colourful Payment Category Icons for Step 3 Pay Online Section (UPI, Debit Card, Net Banking)
 const UpiMethodIcon: React.FC = () => (
-  <svg className="w-9 h-9" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <rect width="40" height="40" rx="10" fill="#F4F7F2" />
-    <path d="M16.5 9L24.5 20L16.5 31H11.5L19.5 20L11.5 9H16.5Z" fill="#097939" />
-    <path d="M22.5 9L30.5 20L22.5 31H17.5L25.5 20L17.5 9H22.5Z" fill="#ED7524" />
+  <svg className="w-8 h-8" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M14.5 6L23.5 18L14.5 30H9L18 18L9 6H14.5Z" fill="#097939" />
+    <path d="M21 6L30 18L21 30H15.5L24.5 18L15.5 6H21Z" fill="#ED7524" />
   </svg>
 );
 
 const DebitCardMethodIcon: React.FC = () => (
-  <svg className="w-9 h-9" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <rect width="40" height="40" rx="10" fill="#EEF4FB" />
-    <rect x="6" y="10" width="28" height="20" rx="3.5" fill="#1D4ED8" />
-    <rect x="6" y="14.5" width="28" height="3.5" fill="#0F172A" />
-    <rect x="9.5" y="20.5" width="7" height="5" rx="1" fill="#F59E0B" />
-    <circle cx="27.5" cy="24" r="2.5" fill="#EF4444" />
-    <circle cx="30" cy="24" r="2.5" fill="#FBBF24" fillOpacity="0.9" />
+  <svg className="w-8 h-8" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <rect x="3" y="7" width="30" height="22" rx="4" fill="#1D4ED8" />
+    <rect x="3" y="12" width="30" height="4" fill="#0F172A" />
+    <rect x="7" y="19" width="7.5" height="5" rx="1" fill="#F59E0B" />
+    <circle cx="24.5" cy="22.5" r="2.75" fill="#EF4444" />
+    <circle cx="27.5" cy="22.5" r="2.75" fill="#FBBF24" fillOpacity="0.92" />
   </svg>
 );
 
 const NetBankingMethodIcon: React.FC = () => (
-  <svg className="w-9 h-9" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <rect width="40" height="40" rx="10" fill="#ECFDF5" />
-    <polygon points="20,8 32,14.5 8,14.5" fill="#0D4C3C" />
-    <rect x="10" y="16" width="3.5" height="10" rx="1" fill="#2D5A4A" />
-    <rect x="18.25" y="16" width="3.5" height="10" rx="1" fill="#2D5A4A" />
-    <rect x="26.5" y="16" width="3.5" height="10" rx="1" fill="#2D5A4A" />
-    <rect x="7.5" y="27.5" width="25" height="3" rx="1.2" fill="#7AA05A" />
+  <svg className="w-8 h-8" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <polygon points="18,4 32,12 4,12" fill="#0D4C3C" />
+    <rect x="7" y="14" width="4" height="11" rx="1" fill="#2D5A4A" />
+    <rect x="16" y="14" width="4" height="11" rx="1" fill="#2D5A4A" />
+    <rect x="25" y="14" width="4" height="11" rx="1" fill="#2D5A4A" />
+    <rect x="4" y="27" width="28" height="3.5" rx="1.5" fill="#7AA05A" />
   </svg>
+);
+
+// Authentic Supported Payment Logos Row for Razorpay Payment Card (no individual icon boxes)
+const RazorpaySupportedLogosRow: React.FC = () => (
+  <div className="flex items-center justify-between sm:justify-start gap-2.5 sm:gap-4 pt-3 mt-3 border-t border-[#2B84EA]/15 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    {/* PhonePe */}
+    <span className="inline-flex items-center gap-1 shrink-0" title="PhonePe">
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="11" fill="#5F259F" />
+        <path d="M15.8 7.5h-2.1l-2.9 4.7V7.5H8.9v9h1.9v-3.1l2.8-4.1v7.2h1.9V7.5h.3z" fill="#FFFFFF" />
+      </svg>
+      <span className="text-[10px] font-bold text-[#5F259F]">PhonePe</span>
+    </span>
+
+    {/* Google Pay */}
+    <span className="inline-flex items-center gap-1 shrink-0" title="Google Pay">
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.3z" fill="#4285F4" />
+        <path d="M12 22c2.7 0 5-.9 6.7-2.5l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6C4.6 19.7 8 22 12 22z" fill="#34A853" />
+        <path d="M6.2 13.7c-.2-.6-.3-1.2-.3-1.7s.1-1.1.3-1.7V7.7H2.9C2.3 9 2 10.5 2 12s.3 3 .9 4.3l3.3-2.6z" fill="#FBBC05" />
+        <path d="M12 6c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8 2 4.6 4.3 2.9 7.7l3.3 2.6C7 7.8 9.3 6 12 6z" fill="#EA4335" />
+      </svg>
+      <span className="text-[10px] font-bold text-neutral-700">GPay</span>
+    </span>
+
+    {/* Paytm */}
+    <span className="inline-flex items-center shrink-0" title="Paytm">
+      <span className="text-[11px] font-black tracking-tight text-[#002970]">Pay</span>
+      <span className="text-[11px] font-black tracking-tight text-[#00BAF2]">tm</span>
+    </span>
+
+    {/* UPI */}
+    <span className="inline-flex items-center gap-0.5 shrink-0" title="UPI">
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M9.5 4L15 12L9.5 20H6L11.5 12L6 4H9.5Z" fill="#097939" />
+        <path d="M14.5 4L20 12L14.5 20H11L16.5 12L11 4H14.5Z" fill="#ED7524" />
+      </svg>
+      <span className="text-[10px] font-extrabold text-neutral-700">UPI</span>
+    </span>
+
+    {/* Debit / Credit Cards */}
+    <span className="inline-flex items-center gap-1 shrink-0" title="Debit & Credit Cards">
+      <svg className="w-5 h-4" viewBox="0 0 28 20" fill="none" aria-hidden="true">
+        <rect width="28" height="20" rx="3" fill="#1D4ED8" />
+        <rect y="4.5" width="28" height="3" fill="#0F172A" />
+        <circle cx="19" cy="13.5" r="2.2" fill="#EF4444" />
+        <circle cx="21.5" cy="13.5" r="2.2" fill="#FBBF24" />
+      </svg>
+      <span className="text-[10px] font-semibold text-neutral-600">Cards</span>
+    </span>
+
+    {/* Net Banking */}
+    <span className="inline-flex items-center gap-1 shrink-0" title="Net Banking">
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <polygon points="12,3 22,8.5 2,8.5" fill="#0C2340" />
+        <rect x="4.5" y="10" width="2.5" height="7" fill="#2B84EA" />
+        <rect x="10.75" y="10" width="2.5" height="7" fill="#2B84EA" />
+        <rect x="17" y="10" width="2.5" height="7" fill="#2B84EA" />
+        <rect x="2.5" y="18.5" width="19" height="2.5" rx="1" fill="#0C2340" />
+      </svg>
+      <span className="text-[10px] font-semibold text-neutral-600">NetBanking</span>
+    </span>
+  </div>
 );
 
 export const CheckoutPage: React.FC = () => {
   const navigate = useNavigate();
   const routeLocation = useLocation();
-  const { items, itemCount, appliedCoupon, applyCoupon, removeCoupon, clearCart, updateQuantity, removeFromCart } = useCart();
+  const { items, appliedCoupon, clearCart, updateQuantity, removeFromCart } = useCart();
   const { currentCountry, currentCurrency, formatPrice, exchangeRates, setCurrencyManually } = useCurrency();
   const { user, signIn } = useAuth();
 
@@ -170,6 +230,11 @@ export const CheckoutPage: React.FC = () => {
     if (params.get("step") === "3" || params.get("step") === "payment") {
       return 3;
     }
+    try {
+      const savedStep = sessionStorage.getItem("drmedex_checkout_step");
+      if (savedStep === "2") return 2;
+      if (savedStep === "3") return 3;
+    } catch {}
     return 1;
   });
 
@@ -189,11 +254,6 @@ export const CheckoutPage: React.FC = () => {
   const [authPassword, setAuthPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
-
-  // Coupon state
-  const [couponCodeInput, setCouponCodeInput] = useState("");
-  const [couponMessage, setCouponMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
 
   // Customer Contact Details (Section A — Step 2 CHECKOUT)
   const [fullName, setFullName] = useState("");
@@ -353,18 +413,81 @@ export const CheckoutPage: React.FC = () => {
     loadSaved();
   }, [user?.id]);
 
+  // Pure live step validation (enforces step progression & prevents skipping steps)
+  const isCartStepValid = useMemo(
+    () => items.length > 0 && items.every((it) => Boolean(it.product?.id) && it.quantity >= 1),
+    [items]
+  );
+
+  const isCheckoutStepValid = useMemo(() => {
+    if (!isCartStepValid) return false;
+    if (fullName.trim().length < 2) return false;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return false;
+    const cleanPhone = phone.trim();
+    const digitsOnly = cleanPhone.replace(/[^\d]/g, "");
+    const parsedPhone = parsePhoneNumberFromString(cleanPhone, (countryCode || "IN") as any);
+    const phoneOk = parsedPhone
+      ? parsedPhone.isValid() || (parsedPhone.isPossible() && digitsOnly.length >= 7)
+      : digitsOnly.length >= 7 && digitsOnly.length <= 15;
+    if (!cleanPhone || !phoneOk) return false;
+    if (!countryCode) return false;
+    if (activeCountry.hasStates !== false && !state.trim()) return false;
+    if (!city.trim()) return false;
+    if (activeCountry.hasPostalCode !== false) {
+      if (!postalCode.trim()) return false;
+      if (!validatePostalCode(countryCode, postalCode.trim()).valid) return false;
+    }
+    const cleanAddr = addressLine1.trim();
+    if (!cleanAddr || cleanAddr.length < 5) return false;
+    if (cleanAddr.toLowerCase() === city.trim().toLowerCase()) return false;
+    return true;
+  }, [
+    isCartStepValid,
+    fullName,
+    email,
+    phone,
+    countryCode,
+    activeCountry,
+    state,
+    city,
+    postalCode,
+    addressLine1
+  ]);
+
+  // Persist current checkout step across refreshes
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("drmedex_checkout_step", String(currentStep));
+    } catch {}
+  }, [currentStep]);
+
+  // Clamp step safely if cart or checkout fields become invalid (never allow skipping steps)
+  useEffect(() => {
+    const params = new URLSearchParams(routeLocation.search);
+    const isPayPalCallback = params.get("paypal_return") === "1" || params.get("paypal_cancel") === "1";
+    if (completedOrder || isPayPalCallback) return;
+
+    if (!isCartStepValid && currentStep !== 1) {
+      setCurrentStep(1);
+      setPaymentSubView("details");
+    } else if (currentStep === 3 && !isCheckoutStepValid) {
+      setCurrentStep(2);
+      setPaymentSubView("details");
+    }
+  }, [currentStep, isCartStepValid, isCheckoutStepValid, completedOrder, routeLocation.search]);
+
   // Sync step query parameter changes (e.g. CartPage -> /checkout?step=2)
   useEffect(() => {
     const params = new URLSearchParams(routeLocation.search);
     const stepParam = params.get("step");
-    if (stepParam === "2" || stepParam === "checkout") {
+    if ((stepParam === "2" || stepParam === "checkout") && isCartStepValid) {
       setCurrentStep(2);
       setPaymentSubView("details");
     } else if (stepParam === "1" || stepParam === "cart") {
       setCurrentStep(1);
       setPaymentSubView("details");
     }
-  }, [routeLocation.search]);
+  }, [routeLocation.search, isCartStepValid]);
 
   // Rehydrate active server payment session on page reload (Part 6)
   useEffect(() => {
@@ -419,19 +542,40 @@ export const CheckoutPage: React.FC = () => {
     return () => clearInterval(interval);
   }, [activePaymentSession]);
 
-  // Handle BuyNow / Route Location Detection state
-  const handleLocationDetected = (loc: ResolvedLocationData) => {
+  // Apply detected location fields conservatively (only supported geocoding fields, never fabricates street/PIN)
+  const handleLocationDetected = (
+    loc: ResolvedLocationData & { fallback?: boolean },
+    explicitRefresh: boolean = false
+  ) => {
     const newCountryCode = (loc.countryCode || "").toUpperCase();
     const newState = loc.state || "";
     const newStateCode = (loc.stateCode || "").toUpperCase();
     const newCity = loc.city || loc.district || "";
     const newPostalCode = loc.postalCode || "";
+    const newStreet = (loc.streetAddress || "").trim();
+
+    if (loc.fallback) {
+      if (newCountryCode && (explicitRefresh || !countryCode)) {
+        setCountryCode(newCountryCode);
+        const cMeta = getCountryByCode(newCountryCode);
+        if (cMeta?.currency && cMeta.currency !== currentCurrency) {
+          setCurrencyManually(cMeta.currency);
+        }
+      }
+      setLocationNotice(
+        newCountryCode
+          ? `Country detected (${loc.country || newCountryCode}), but full street & postal code could not be resolved automatically. Please enter them manually below.`
+          : "Could not automatically resolve your street address. Please enter your delivery address manually below."
+      );
+      return;
+    }
 
     const hasExistingAddress = Boolean(
       (addressLine1 && addressLine1.trim().length > 3) ||
       (city && city.trim().length > 2) ||
       (postalCode && postalCode.trim().length > 2)
     );
+    const shouldApply = explicitRefresh || !hasExistingAddress;
 
     if (newCountryCode) {
       setCountryCode(newCountryCode);
@@ -440,40 +584,83 @@ export const CheckoutPage: React.FC = () => {
         setCurrencyManually(cMeta.currency);
       }
     }
-    if (newState && (!state.trim() || !hasExistingAddress)) setState(newState);
-    if (newStateCode && (!stateCode.trim() || !hasExistingAddress)) setStateCode(newStateCode);
-    if (newCity && (!city.trim() || !hasExistingAddress)) setCity(newCity);
-    if (newPostalCode && (!postalCode.trim() || !hasExistingAddress)) setPostalCode(newPostalCode);
-    if (!hasExistingAddress) {
-      if (loc.streetAddress) setAddressLine1(loc.streetAddress);
-      else if (loc.formattedAddress) setAddressLine1(loc.formattedAddress.split(",")[0].trim());
+    if (shouldApply) {
+      if (newState) setState(newState);
+      if (newStateCode) setStateCode(newStateCode);
+      else if (explicitRefresh && newState) setStateCode("");
+      if (newCity) setCity(newCity);
+      if (newPostalCode) setPostalCode(newPostalCode);
+      else if (explicitRefresh) setPostalCode("");
+      if (newStreet) setAddressLine1(newStreet);
+      else if (explicitRefresh && newCity && newCity !== city) setAddressLine1("");
     }
 
     const locSummary = [newCity, newState, loc.country].filter(Boolean).join(", ");
+    const missingStreetOrPin = !newStreet || !newPostalCode;
     if (loc.accuracy && loc.accuracy > 1500) {
       const km = Math.round(loc.accuracy / 1000);
       setLocationNotice(
-        `Approximate location detected: ${locSummary} (±${km} km). Please verify your street address and PIN code.`
+        `Approximate location detected: ${locSummary} (±${km} km). Please verify or complete your street address and postal code below.`
+      );
+    } else if (missingStreetOrPin) {
+      setLocationNotice(
+        `Location detected: ${locSummary}. Please complete any missing street or postal code fields below.`
       );
     } else {
       setLocationNotice(`Location detected: ${locSummary}. You can review and edit the address fields below.`);
     }
   };
 
+  // Trigger location flow once when entering Step 2 from Cart or Buy Now (never repeatedly on re-renders)
+  const triggerStep2LocationFlowOnce = () => {
+    if (buyNowLocationController.isHandled()) return;
+    if (addressLine1.trim().length > 3 && city.trim().length > 1) {
+      buyNowLocationController.markHandled();
+      return;
+    }
+    buyNowLocationController.markHandled();
+
+    if (typeof navigator !== "undefined" && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" as PermissionName })
+        .then((perm) => {
+          if (perm.state === "granted") {
+            handleDirectDetectLocation();
+          } else if (perm.state === "denied") {
+            setLocationNotice(
+              "Location access is disabled in your browser settings. Please enter your delivery address manually below."
+            );
+          } else {
+            setShowLocationPrompt(true);
+          }
+        })
+        .catch(() => {
+          setShowLocationPrompt(true);
+        });
+    } else {
+      setShowLocationPrompt(true);
+    }
+  };
+
   useEffect(() => {
     const searchParams = new URLSearchParams(routeLocation.search);
-    if (searchParams.has("initiateLocation") || searchParams.has("promptLocation")) {
+    const wantsLocationInit = searchParams.has("initiateLocation") || searchParams.has("promptLocation");
+    if (wantsLocationInit) {
       window.history.replaceState({}, "", window.location.pathname);
     }
     const stateLoc = (routeLocation.state as any)?.detectedLocation;
     if (stateLoc) {
-      handleLocationDetected(stateLoc);
+      handleLocationDetected(stateLoc, false);
       return;
     }
     if ((routeLocation.state as any)?.locationDenied) {
       setLocationNotice(
         "Location access was denied in your browser settings. Please enter your delivery address manually below."
       );
+      return;
+    }
+    if (wantsLocationInit && currentStep === 2) {
+      triggerStep2LocationFlowOnce();
     }
   }, [routeLocation.search, routeLocation.state]);
 
@@ -506,9 +693,9 @@ export const CheckoutPage: React.FC = () => {
         if (currentReqId !== locationRequestIdRef.current) return;
 
         if (data && (data.success || data.fallback)) {
-          handleLocationDetected(data);
+          handleLocationDetected(data, true);
         } else {
-          throw new Error("Unable to automatically detect full street address. Please enter or review your address manually below.");
+          throw new Error("Unable to automatically detect full street address. Please enter your delivery address manually below.");
         }
       } catch (err: any) {
         if (currentReqId !== locationRequestIdRef.current) return;
@@ -740,27 +927,16 @@ export const CheckoutPage: React.FC = () => {
     };
   };
 
-  // Apply coupon handler
-  const handleApplyCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!couponCodeInput.trim()) return;
-    setIsApplyingCoupon(true);
-    setCouponMessage(null);
-    const res = await applyCoupon(couponCodeInput.trim());
-    setCouponMessage({ type: res.success ? "success" : "error", text: res.message });
-    if (res.success) setCouponCodeInput("");
-    setIsApplyingCoupon(false);
-  };
-
-  // Step 1 -> Step 2
+  // Step 1 -> Step 2 (only allowed when Cart is valid)
   const handleProceedToCheckout = () => {
-    if (items.length === 0) {
-      setErrorMessage("Please add at least one product to your cart before proceeding.");
+    if (!isCartStepValid) {
+      setErrorMessage("Please add at least one valid product to your cart before proceeding.");
       return;
     }
     setErrorMessage("");
     setCurrentStep(2);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    triggerStep2LocationFlowOnce();
   };
 
   // Step 2 -> Step 3 (Payment Details screen)
@@ -1294,93 +1470,97 @@ export const CheckoutPage: React.FC = () => {
     );
   }
 
-  // Primary page step definitions (PART 1): CART -> CHECKOUT -> PAYMENT
-  const steps = [
-    { id: 1 as const, label: "CART" },
-    { id: 2 as const, label: "CHECKOUT" },
-    { id: 3 as const, label: "PAYMENT" }
-  ];
-
+  // Primary page step definitions: CART — CHECKOUT — PAYMENT
+  const isPaymentProvidersView = currentStep === 3 && paymentSubView === "providers";
+  const showCartFixedBar = currentStep === 1 && items.length > 0;
+  const showPaymentFixedBar = currentStep === 3 && paymentSubView === "details";
   const sessionPayableDisplay = activePaymentSession
     ? formatPrice(activePaymentSession.pricing.grandTotalINR)
     : formatPrice(grandTotalINR);
 
-  const showFixedBottomBar = currentStep === 3 && paymentSubView === "details";
-
   return (
-    <div className={`w-full bg-[#FFFFFF] min-h-screen pt-3 sm:pt-6 pb-12 sm:pb-16 ${showFixedBottomBar ? "pb-32 sm:pb-36" : ""}`}>
+    <div className={`w-full bg-[#FFFFFF] min-h-screen pt-4 sm:pt-6 pb-12 sm:pb-16 ${(showCartFixedBar || showPaymentFixedBar) ? "pb-32 sm:pb-36" : ""}`}>
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
 
-        {/* PART 1 — COMPACT 3-STEP PROGRESS INDICATOR: CART → CHECKOUT → PAYMENT */}
-        <div className="mb-5 sm:mb-6">
-          <div className="bg-white rounded-2xl border border-neutral-200 px-3 py-2.5 sm:px-6 sm:py-3.5 shadow-xs">
-            <div className="flex items-center justify-between max-w-2xl mx-auto w-full">
-              {steps.map((stepObj, idx) => {
-                const isCompleted = currentStep > stepObj.id;
-                const isCurrent = currentStep === stepObj.id;
-                const isClickable = isCompleted || (stepObj.id === 2 && items.length > 0 && currentStep !== 1);
-
-                return (
-                  <React.Fragment key={stepObj.id}>
-                    {idx > 0 && (
-                      <div className="flex items-center px-1 sm:px-3 shrink-0">
-                        <ArrowRight
-                          size={14}
-                          className={`sm:w-4 sm:h-4 transition-colors ${
-                            currentStep >= stepObj.id ? "text-[#7AA05A]" : "text-neutral-300"
-                          }`}
-                        />
-                      </div>
-                    )}
-
+        {/* HORIZONTAL 3-STEP PROGRESS INDICATOR: CART — CHECKOUT — PAYMENT (hidden on Payment Methods view) */}
+        {!isPaymentProvidersView && (
+          <nav aria-label="Checkout progress" className="mb-6 sm:mb-7">
+            <ol className="flex items-center justify-between max-w-xl mx-auto w-full gap-2 sm:gap-4">
+              {([
+                {
+                  id: 1 as const,
+                  label: "CART",
+                  completed: currentStep > 1 && isCartStepValid,
+                  current: currentStep === 1,
+                  clickable: true
+                },
+                {
+                  id: 2 as const,
+                  label: "CHECKOUT",
+                  completed: currentStep > 2 && isCartStepValid && isCheckoutStepValid,
+                  current: currentStep === 2,
+                  clickable: isCartStepValid
+                },
+                {
+                  id: 3 as const,
+                  label: "PAYMENT",
+                  completed: false,
+                  current: currentStep === 3,
+                  clickable: isCartStepValid && isCheckoutStepValid
+                }
+              ]).map((stepItem, idx) => (
+                <React.Fragment key={stepItem.id}>
+                  {idx > 0 && (
+                    <li aria-hidden="true" className="flex-1 flex items-center min-w-[20px]">
+                      <div
+                        className={`h-[2px] w-full transition-colors ${
+                          (idx === 1 && currentStep > 1 && isCartStepValid) ||
+                          (idx === 2 && currentStep > 2 && isCartStepValid && isCheckoutStepValid)
+                            ? "bg-[#2D5A4A]"
+                            : "bg-neutral-200"
+                        }`}
+                      />
+                    </li>
+                  )}
+                  <li className="shrink-0">
                     <button
                       type="button"
-                      disabled={!isClickable}
+                      disabled={!stepItem.clickable}
+                      aria-current={stepItem.current ? "step" : undefined}
                       onClick={() => {
-                        if (!isClickable) return;
+                        if (!stepItem.clickable) return;
                         setErrorMessage("");
-                        if (stepObj.id === 1) {
+                        if (stepItem.id === 1) {
                           setCurrentStep(1);
                           setPaymentSubView("details");
-                        } else if (stepObj.id === 2) {
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        } else if (stepItem.id === 2) {
                           setCurrentStep(2);
                           setPaymentSubView("details");
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        } else if (stepItem.id === 3) {
+                          handleContinueToPayment();
                         }
-                        window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
-                      className={`flex items-center gap-1.5 sm:gap-2.5 text-left shrink-0 ${
-                        isClickable ? "cursor-pointer" : "cursor-default"
-                      }`}
+                      className={`inline-flex items-center gap-1.5 py-1 text-xs sm:text-sm tracking-wider transition-colors whitespace-nowrap ${
+                        stepItem.current
+                          ? "text-[#2D5A4A] font-extrabold border-b-2 border-[#7AA05A]"
+                          : stepItem.completed
+                          ? "text-[#2D5A4A] font-bold"
+                          : "text-neutral-400 font-semibold"
+                      } ${stepItem.clickable ? "cursor-pointer hover:opacity-80" : "cursor-not-allowed"}`}
                     >
-                      <div
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center font-extrabold text-xs sm:text-sm shrink-0 transition-all ${
-                          isCompleted
-                            ? "bg-[#2D5A4A] text-white"
-                            : isCurrent
-                            ? "bg-[#7AA05A] text-white ring-4 ring-[#7AA05A]/20 shadow-xs"
-                            : "bg-neutral-100 text-neutral-400 border border-neutral-300"
-                        }`}
-                      >
-                        {isCompleted ? <Check size={14} strokeWidth={2.75} /> : stepObj.id}
-                      </div>
-                      <span
-                        className={`text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap ${
-                          isCurrent
-                            ? "text-[#2D5A4A]"
-                            : isCompleted
-                            ? "text-[#171717]"
-                            : "text-neutral-400"
-                        }`}
-                      >
-                        {stepObj.label}
-                      </span>
+                      {stepItem.completed && (
+                        <Check size={14} strokeWidth={2.75} className="text-[#2D5A4A] shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{stepItem.label}</span>
                     </button>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+                  </li>
+                </React.Fragment>
+              ))}
+            </ol>
+          </nav>
+        )}
 
         {/* VALIDATION / GATEWAY FEEDBACK ALERT */}
         {errorMessage && (
@@ -1399,25 +1579,28 @@ export const CheckoutPage: React.FC = () => {
         )}
 
         {/* ========================================================
-            STEP 1 — CART (Exclusively cart review & management)
+            STEP 1 — CART (Flat non-card list + fixed bottom CHECKOUT bar)
            ======================================================== */}
         {currentStep === 1 && (
           <div className="space-y-5 animate-in fade-in duration-200">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200">
+            <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-dotted border-[#7AA05A]/50">
               <h1 className="text-2xl sm:text-3xl font-black text-[#171717] tracking-tight">
-                Shopping Cart — {itemCount} {itemCount === 1 ? "Item" : "Items"}
+                My Cart
               </h1>
               <Link
                 to="/shop-all"
-                className="text-xs sm:text-sm font-bold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline"
+                className="text-xs sm:text-sm font-semibold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline"
               >
                 Continue Shopping
               </Link>
             </div>
 
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs divide-y divide-dotted divide-[#7AA05A]/40">
+            <div className="space-y-1">
               {items.map((it, idx) => (
-                <div key={it.product.id} className={idx > 0 ? "pt-4 mt-2" : ""}>
+                <React.Fragment key={it.product.id}>
+                  {idx > 0 && (
+                    <div className="border-b border-dotted border-[#7AA05A]/50 my-3.5" />
+                  )}
                   <CartItemCard
                     item={it}
                     showUnitPrice={true}
@@ -1425,107 +1608,45 @@ export const CheckoutPage: React.FC = () => {
                     onUpdateQuantity={updateQuantity}
                     onRemove={removeFromCart}
                   />
-                </div>
+                </React.Fragment>
               ))}
             </div>
 
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs space-y-4">
-              <form onSubmit={handleApplyCoupon} className="flex gap-2">
-                <div className="relative flex-1">
-                  <Tag size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
-                  <input
-                    type="text"
-                    value={couponCodeInput}
-                    onChange={(e) => setCouponCodeInput(e.target.value)}
-                    placeholder="Have a clinical or institutional promo code?"
-                    className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] placeholder:text-[13px] placeholder:text-neutral-400"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isApplyingCoupon || !couponCodeInput.trim()}
-                  className="px-4 sm:px-5 py-2.5 rounded-xl border border-[#2D5A4A] text-[#2D5A4A] hover:bg-[#F4F7F2] font-bold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isApplyingCoupon ? "Applying..." : "Apply"}
-                </button>
-              </form>
+            <div className="border-b border-dotted border-[#7AA05A]/50 my-4" />
 
-              {couponMessage && (
-                <div
-                  className={`text-xs font-semibold ${
-                    couponMessage.type === "success" ? "text-emerald-700" : "text-red-600"
-                  }`}
-                >
-                  {couponMessage.text}
-                </div>
-              )}
-
-              {appliedCoupon && (
-                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                  <span className="font-bold">
-                    Promo Applied: {appliedCoupon.code} ({appliedCoupon.discountPercent}% OFF)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      removeCoupon();
-                      setCouponMessage(null);
-                    }}
-                    className="font-bold text-rose-600 hover:underline cursor-pointer"
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-
-              <div className="space-y-2 pt-2 border-t border-neutral-100 text-sm">
-                <div className="flex items-center justify-between text-neutral-600">
-                  <span>Subtotal ({itemCount} {itemCount === 1 ? "item" : "items"})</span>
-                  <span className="font-bold text-[#171717]">{formatPrice(subtotalINR)}</span>
-                </div>
-                {appliedCoupon && discountINR > 0 && (
-                  <div className="flex items-center justify-between text-emerald-700">
-                    <span>Discount ({appliedCoupon.code})</span>
-                    <span className="font-bold">−{formatPrice(discountINR)}</span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between text-neutral-600">
-                  <span>Delivery Charge</span>
-                  <span className="font-extrabold text-[#2D5A4A] uppercase text-xs">
-                    {shippingCostINR > 0 ? formatPrice(shippingCostINR) : "FREE"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-neutral-600">
-                  <span>Tax / GST</span>
-                  <span className="text-xs font-medium text-neutral-500">Calculated at payment</span>
-                </div>
-                <div className="pt-3 border-t border-neutral-200 flex items-baseline justify-between">
-                  <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
-                  <span className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
-                    {formatPrice(grandTotalINR)}
-                  </span>
-                </div>
+            <div className="space-y-2.5 text-sm">
+              <div className="flex items-center justify-between text-neutral-600">
+                <span>Subtotal</span>
+                <span className="font-semibold text-[#171717] font-mono">{formatPrice(subtotalINR)}</span>
               </div>
-
-              <button
-                type="button"
-                onClick={handleProceedToCheckout}
-                disabled={items.length === 0}
-                className="w-full py-3.5 px-6 bg-[#7AA05A] hover:bg-[#2D5A4A] active:bg-[#23463a] text-white font-bold rounded-xl text-base transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <span>Proceed to Checkout</span>
-                <ArrowRight size={18} />
-              </button>
+              {appliedCoupon && discountINR > 0 && (
+                <div className="flex items-center justify-between text-emerald-700">
+                  <span>Discount</span>
+                  <span className="font-semibold font-mono">−{formatPrice(discountINR)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between text-neutral-600">
+                <span>Delivery Charge</span>
+                <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
+                  {shippingCostINR > 0 ? formatPrice(shippingCostINR) : "FREE"}
+                </span>
+              </div>
+              <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
+                <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
+                <span className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
+                  {formatPrice(grandTotalINR)}
+                </span>
+              </div>
             </div>
           </div>
         )}
 
         {/* ========================================================
-            STEP 2 — CHECKOUT (Customer Info & Delivery Address)
+            STEP 2 — CHECKOUT (Non-card Customer Info & Delivery Address)
            ======================================================== */}
         {currentStep === 2 && (
           <div className="space-y-6 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+            <div className="flex items-baseline justify-between pb-3 border-b border-neutral-200">
               <h1 className="text-2xl sm:text-3xl font-black text-[#171717] tracking-tight">
                 Checkout
               </h1>
@@ -1536,20 +1657,20 @@ export const CheckoutPage: React.FC = () => {
                   setCurrentStep(1);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 hover:bg-neutral-50 text-neutral-700 font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline transition-colors cursor-pointer"
               >
                 <ArrowLeft size={14} />
                 <span>Back to Cart</span>
               </button>
             </div>
 
-            {/* SECTION A — CUSTOMER INFORMATION */}
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs space-y-4">
-              <div className="pb-3 border-b border-neutral-200 flex items-center justify-between gap-2">
+            {/* SECTION A — CUSTOMER INFORMATION (Flat section, always editable) */}
+            <section className="pb-6 border-b border-neutral-200 space-y-4">
+              <div className="pb-2 border-b border-neutral-200 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <User size={19} className="text-[#2D5A4A]" />
-                  <h2 className="text-lg sm:text-xl font-extrabold text-[#171717] tracking-tight">
-                    Customer Information
+                  <User size={18} className="text-[#2D5A4A] shrink-0" />
+                  <h2 className="text-base sm:text-lg font-bold tracking-wide uppercase text-[#171717]">
+                    CUSTOMER INFORMATION
                   </h2>
                 </div>
                 {!user && (
@@ -1559,7 +1680,7 @@ export const CheckoutPage: React.FC = () => {
                       setAuthError("");
                       setShowSignInModal(true);
                     }}
-                    className="text-xs sm:text-sm font-bold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline cursor-pointer"
+                    className="text-xs sm:text-sm font-semibold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline cursor-pointer"
                   >
                     Have an account? Sign In
                   </button>
@@ -1568,36 +1689,38 @@ export const CheckoutPage: React.FC = () => {
 
               <div className="space-y-4">
                 <div>
-                  <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
+                  <label className="block font-semibold text-sm text-[#171717] mb-1.5">
                     Name <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
                     required
+                    autoComplete="name"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Enter your full name"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
+                    <label className="block font-semibold text-sm text-[#171717] mb-1.5">
                       Email Address <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="email"
                       required
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="Enter your email address"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400"
                     />
                   </div>
 
                   <div>
-                    <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
+                    <label className="block font-semibold text-sm text-[#171717] mb-1.5">
                       Phone Number <span className="text-red-500">*</span>
                     </label>
                     <InternationalPhoneInput
@@ -1615,9 +1738,9 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* SECTION B — DELIVERY ADDRESS */}
+            {/* SECTION B — DELIVERY ADDRESS (Non-card clean section) */}
             <AmazonCascadingAddressForm
               step={2}
               data={{
@@ -1714,7 +1837,7 @@ export const CheckoutPage: React.FC = () => {
               }
             />
 
-            <div className="flex justify-end pt-1">
+            <div className="flex justify-end pt-2">
               <button
                 type="button"
                 onClick={handleContinueToPayment}
@@ -1728,33 +1851,33 @@ export const CheckoutPage: React.FC = () => {
         )}
 
         {/* ========================================================
-            STEP 3 — PAYMENT (View A: Delivery Summary, Pay Online Card, Order Summary)
+            STEP 3 — PAYMENT (View A: Delivery Summary, Pay Online, Order Summary)
            ======================================================== */}
         {currentStep === 3 && paymentSubView === "details" && (
-          <div className="space-y-5 animate-in fade-in duration-200">
-            {/* SECTION A — DELIVERY INFORMATION SUMMARY */}
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs">
+          <div className="space-y-6 animate-in fade-in duration-200">
+            {/* SECTION A — COMPACT DELIVERY SUMMARY (Icon inline before "Deliver To") */}
+            <section className="px-3.5 py-3 rounded-xl bg-neutral-50/75 border border-neutral-200/70">
               <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1.5 min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <MapPin size={17} className="text-[#2D5A4A] shrink-0" />
-                    <h2 className="text-base sm:text-lg font-extrabold text-[#171717]">
-                      Deliver To:{" "}
-                      <span className="font-bold text-[#2D5A4A]">
-                        {fullName}, {phone}
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex items-start gap-2">
+                    <MapPin size={16} className="text-[#2D5A4A] shrink-0 mt-0.5" />
+                    <div className="text-sm leading-snug text-neutral-600 min-w-0">
+                      <span className="font-bold text-neutral-600">Deliver To: </span>
+                      <span className="font-normal text-neutral-600">
+                        {fullName}{phone ? `, ${phone}` : ""}
                       </span>
-                    </h2>
+                    </div>
                   </div>
-                  <p className="text-sm text-neutral-600 leading-relaxed pl-6">
+                  {email && (
+                    <p className="text-xs sm:text-[13px] font-normal text-neutral-500 pl-6 break-all">
+                      {email}
+                    </p>
+                  )}
+                  <p className="text-xs sm:text-[13px] font-normal text-neutral-600 leading-relaxed pl-6">
                     {[addressLine1, addressLine2, city, postalCode, state, activeCountry.name]
                       .filter(Boolean)
                       .join(", ")}
                   </p>
-                  {email && (
-                    <p className="text-xs text-neutral-500 pl-6">
-                      Confirmation &amp; tax invoice: <span className="font-medium text-neutral-700">{email}</span>
-                    </p>
-                  )}
                 </div>
 
                 <button
@@ -1764,77 +1887,71 @@ export const CheckoutPage: React.FC = () => {
                     setCurrentStep(2);
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-neutral-300 hover:bg-[#F4F7F2] text-xs sm:text-sm font-bold text-[#2D5A4A] shrink-0 cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline shrink-0 cursor-pointer py-1 px-1.5 transition-colors"
                 >
                   <Edit3 size={13} />
                   <span>Edit</span>
                 </button>
               </div>
-            </div>
+            </section>
 
-            {/* SECTION B — PAY ONLINE CARD */}
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs space-y-4">
+            {/* SECTION B — PAY ONLINE (Borderless colourful icons in one horizontal row) */}
+            <section className="pb-5 border-b border-neutral-200 space-y-4">
               <div>
-                <h2 className="text-lg sm:text-xl font-extrabold text-[#171717]">Pay Online</h2>
-                <p className="text-sm text-neutral-600 mt-0.5">
+                <h2 className="text-lg sm:text-xl font-bold text-[#171717]">Pay Online</h2>
+                <p className="text-xs sm:text-sm text-neutral-500 mt-0.5">
                   Using UPI, Credit Card, Debit Card &amp; More!
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-1">
-                <div className="flex flex-col items-center justify-center text-center gap-2 py-2.5 px-2 rounded-xl bg-neutral-50/70 border border-neutral-100">
+              <div className="grid grid-cols-3 gap-2 sm:gap-6 pt-1 max-w-md">
+                <div className="flex flex-col items-center justify-center text-center gap-1.5 py-1">
                   <UpiMethodIcon />
-                  <span className="text-xs sm:text-sm font-bold text-[#171717]">UPI</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-neutral-500">UPI</span>
                 </div>
-                <div className="flex flex-col items-center justify-center text-center gap-2 py-2.5 px-2 rounded-xl bg-neutral-50/70 border border-neutral-100">
+                <div className="flex flex-col items-center justify-center text-center gap-1.5 py-1">
                   <DebitCardMethodIcon />
-                  <span className="text-xs sm:text-sm font-bold text-[#171717]">Debit Card</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-neutral-500">Debit Card</span>
                 </div>
-                <div className="flex flex-col items-center justify-center text-center gap-2 py-2.5 px-2 rounded-xl bg-neutral-50/70 border border-neutral-100">
+                <div className="flex flex-col items-center justify-center text-center gap-1.5 py-1">
                   <NetBankingMethodIcon />
-                  <span className="text-xs sm:text-sm font-bold text-[#171717]">Net Banking</span>
+                  <span className="text-[11px] sm:text-xs font-medium text-neutral-500">Net Banking</span>
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* SECTION C — ORDER SUMMARY */}
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs space-y-3">
-              <div className="flex items-center justify-between pb-2.5 border-b border-neutral-200">
-                <h2 className="text-lg sm:text-xl font-extrabold text-[#171717]">Order Summary</h2>
-                <span className="text-xs sm:text-sm font-bold text-neutral-500">
-                  {itemCount} {itemCount === 1 ? "Item" : "Items"}
-                </span>
-              </div>
+            {/* SECTION C — ORDER SUMMARY (Clean lines, no item count, no fake tax line) */}
+            <section className="space-y-3">
+              <h2 className="text-lg sm:text-xl font-bold text-[#171717] pb-2 border-b border-neutral-200">
+                Order Summary
+              </h2>
 
               <div className="space-y-2.5 text-sm">
                 <div className="flex items-center justify-between text-neutral-600">
                   <span>Subtotal</span>
-                  <span className="font-bold text-[#171717]">{formatPrice(subtotalINR)}</span>
+                  <span className="font-semibold text-[#171717] font-mono">{formatPrice(subtotalINR)}</span>
                 </div>
 
                 {appliedCoupon && discountINR > 0 && (
                   <div className="flex items-center justify-between text-emerald-700">
-                    <span className="flex items-center gap-1.5">
-                      <Tag size={13} />
-                      Discount ({appliedCoupon.code})
-                    </span>
-                    <span className="font-bold">−{formatPrice(discountINR)}</span>
+                    <span>Discount</span>
+                    <span className="font-semibold font-mono">−{formatPrice(discountINR)}</span>
                   </div>
                 )}
 
                 <div className="flex items-center justify-between text-neutral-600">
                   <span>Delivery Charge</span>
-                  <span className="font-extrabold text-[#2D5A4A]">
+                  <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
                     {shippingCostINR > 0 ? formatPrice(shippingCostINR) : "FREE"}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-neutral-600">
-                  <span>Tax / GST</span>
-                  <span className="font-medium text-neutral-500 text-xs sm:text-sm">
-                    {taxINR > 0 ? formatPrice(taxINR) : "Calculated per applicable rules"}
-                  </span>
-                </div>
+                {taxINR > 0 && (
+                  <div className="flex items-center justify-between text-neutral-600">
+                    <span>Tax</span>
+                    <span className="font-semibold text-[#171717] font-mono">{formatPrice(taxINR)}</span>
+                  </div>
+                )}
 
                 <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
                   <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
@@ -1843,192 +1960,240 @@ export const CheckoutPage: React.FC = () => {
                   </span>
                 </div>
               </div>
-            </div>
+            </section>
           </div>
         )}
 
         {/* ========================================================
-            STEP 3 — PAYMENT (View B: PART 6 Payment Methods Window)
+            STEP 3 — PAYMENT (View B: Minimal Payment Methods Screen)
            ======================================================== */}
         {currentStep === 3 && paymentSubView === "providers" && (
-          <div className="space-y-5 animate-in fade-in duration-200 max-w-2xl mx-auto">
-            <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs space-y-4">
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-neutral-200 flex-wrap">
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorMessage("");
-                      setPaymentSubView("details");
-                      sessionStorage.setItem("drmedex_payment_subview", "details");
-                    }}
-                    className="p-2 -ml-1.5 rounded-xl hover:bg-neutral-100 text-neutral-700 transition-colors cursor-pointer"
-                    aria-label="Return to payment details"
-                  >
-                    <ArrowLeft size={18} />
-                  </button>
-                  <h1 className="text-xl sm:text-2xl font-black text-[#171717] tracking-tight">
-                    Payment Methods
-                  </h1>
-                </div>
-
-                <div
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold font-mono ${
-                    isSessionExpired
-                      ? "bg-red-50 border-red-200 text-red-700"
-                      : remainingSeconds <= 120
-                      ? "bg-amber-50 border-amber-200 text-amber-800"
-                      : "bg-[#F4F7F2] border-[#7AA05A]/40 text-[#2D5A4A]"
-                  }`}
+          <div className="space-y-6 animate-in fade-in duration-200 max-w-xl mx-auto pt-1">
+            {/* Heading + Unboxed Red Timer */}
+            <div className="pb-4 border-b border-neutral-200">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage("");
+                    setPaymentSubView("details");
+                    sessionStorage.setItem("drmedex_payment_subview", "details");
+                  }}
+                  className="p-2 -ml-2 rounded-xl hover:bg-neutral-100 text-neutral-700 transition-colors cursor-pointer"
+                  aria-label="Return to payment details"
                 >
-                  <Clock size={14} className="shrink-0" />
-                  <span>Remaining Time: {formattedRemainingTime}</span>
-                </div>
+                  <ArrowLeft size={18} />
+                </button>
+                <h1 className="text-xl sm:text-2xl font-black text-[#171717] tracking-tight">
+                  Payment Methods
+                </h1>
               </div>
 
-              <div className="flex items-center justify-between py-1">
-                <div>
-                  <div className="text-sm sm:text-base font-bold text-neutral-600">Order Amount</div>
-                  {activePaymentSession?.orderNumber && (
-                    <div className="text-2xs text-neutral-400 font-mono mt-0.5">
-                      Ref: {activePaymentSession.orderNumber}
+              <div className="mt-2 pl-8 inline-flex items-center gap-1.5 text-red-600 font-bold text-xs sm:text-sm font-mono tabular-nums">
+                <Clock size={14} className="shrink-0" />
+                <span>Remaining Time: {formattedRemainingTime}</span>
+              </div>
+            </div>
+
+            {/* Clean Amount Row (No Order ID / Ref) */}
+            <div className="flex items-baseline justify-between py-1">
+              <span className="text-sm sm:text-base font-bold text-neutral-600">Amount</span>
+              <div className="text-right">
+                <div className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
+                  {sessionPayableDisplay}
+                </div>
+                {activePaymentSession?.eligibility.providers.PAYPAL.eligible &&
+                  activePaymentSession?.eligibility.providers.PAYPAL.currency &&
+                  activePaymentSession.eligibility.providers.PAYPAL.currency !== "INR" && (
+                    <div className="text-xs text-neutral-500 font-mono">
+                      PayPal settlement: {activePaymentSession.pricing.grandTotal.toFixed(2)}{" "}
+                      {activePaymentSession.pricing.currency}
                     </div>
                   )}
-                </div>
-                <div className="text-right">
-                  <div className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
-                    {sessionPayableDisplay}
-                  </div>
-                  {activePaymentSession?.eligibility.providers.PAYPAL.eligible &&
-                    activePaymentSession?.eligibility.providers.PAYPAL.currency &&
-                    activePaymentSession.eligibility.providers.PAYPAL.currency !== "INR" && (
-                      <div className="text-2xs text-neutral-500 font-mono">
-                        PayPal settlement: {activePaymentSession.pricing.grandTotal.toFixed(2)}{" "}
-                        {activePaymentSession.pricing.currency}
-                      </div>
-                    )}
-                </div>
               </div>
+            </div>
 
-              {isSessionExpired && (
-                <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3">
-                  <div className="flex items-start gap-2.5 text-red-900">
-                    <AlertCircle size={18} className="shrink-0 text-red-600 mt-0.5" />
-                    <div>
-                      <div className="font-bold text-sm">Payment Session Expired</div>
-                      <p className="text-xs text-red-700 mt-0.5">
-                        For your security, this 15-minute checkout session has timed out. Refresh to validate inventory and obtain a new session timer.
-                      </p>
-                    </div>
+            {isSessionExpired && (
+              <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3">
+                <div className="flex items-start gap-2.5 text-red-900">
+                  <AlertCircle size={18} className="shrink-0 text-red-600 mt-0.5" />
+                  <div>
+                    <div className="font-bold text-sm">Payment Session Expired</div>
+                    <p className="text-xs text-red-700 mt-0.5 leading-relaxed">
+                      Your 15-minute payment session has expired. Return to checkout or create a new session before completing payment.
+                    </p>
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => initializeOrRefreshPaymentSession(true)}
                     disabled={isInitializingSession}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#2D5A4A] hover:bg-[#1f4135] text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-[#2D5A4A] hover:bg-[#1f4135] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    <RefreshCw size={14} className={isInitializingSession ? "animate-spin" : ""} />
-                    <span>{isInitializingSession ? "Refreshing Session..." : "Refresh Payment Session"}</span>
+                    <RefreshCw size={13} className={isInitializingSession ? "animate-spin" : ""} />
+                    <span>{isInitializingSession ? "Starting Fresh Session..." : "Start Fresh Session"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sessionStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
+                      sessionStorage.removeItem("drmedex_payment_subview");
+                      setActivePaymentSession(null);
+                      setPaymentSubView("details");
+                      setCurrentStep(2);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft size={13} />
+                    <span>Return to Checkout</span>
                   </button>
                 </div>
-              )}
+              </div>
+            )}
 
-              {activePaymentSession && (
-                <div className={`space-y-3 pt-1 ${isSessionExpired ? "opacity-50 pointer-events-none select-none" : ""}`}>
-                  {activePaymentSession.eligibility.eligibleProviders.includes("RAZORPAY") && (
-                    <button
-                      type="button"
-                      disabled={isSessionExpired || isRazorpayLoading || isPaypalLoading}
-                      onClick={handleSelectRazorpay}
-                      className="w-full p-4 sm:p-5 rounded-2xl border-2 border-neutral-200 hover:border-[#7AA05A] hover:bg-[#F4F7F2]/50 bg-white transition-all flex items-center justify-between gap-4 text-left cursor-pointer group disabled:opacity-60 disabled:cursor-not-allowed shadow-2xs"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
+            {activePaymentSession && (
+              <div className={`space-y-3.5 ${isSessionExpired ? "opacity-45 pointer-events-none select-none" : ""}`}>
+                {activePaymentSession.eligibility.eligibleProviders.includes("RAZORPAY") && (
+                  <button
+                    type="button"
+                    disabled={isSessionExpired || isRazorpayLoading || isPaypalLoading}
+                    onClick={handleSelectRazorpay}
+                    className="w-full p-4 sm:p-5 rounded-xl border border-[#2B84EA]/35 hover:border-[#2B84EA] hover:bg-[#F5F9FF]/50 bg-white transition-colors text-left cursor-pointer group disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
                         <img
                           src="/images/razorpay-mark.png"
                           alt="Razorpay"
-                          className="h-8 w-auto object-contain shrink-0"
+                          className="h-7 w-auto object-contain shrink-0"
                         />
-                        <div>
-                          <div className="text-base font-extrabold text-[#0C2340] group-hover:text-[#2D5A4A]">
+                        <div className="min-w-0">
+                          <div className="text-base font-extrabold text-[#072654] group-hover:text-[#1D4ED8] transition-colors">
                             Pay with Razorpay
                           </div>
                           <div className="text-xs text-neutral-500 mt-0.5">
-                            {activePaymentSession.eligibility.providers.RAZORPAY.reason}
+                            Secure payments using UPI, Cards and Net Banking.
                           </div>
                         </div>
                       </div>
-                      <div className="shrink-0 flex items-center gap-1.5 text-[#2D5A4A] font-bold text-xs sm:text-sm">
+                      <div className="shrink-0 flex items-center text-[#072654] font-bold">
                         {isRazorpayLoading ? (
-                          <Loader2 size={18} className="animate-spin" />
+                          <Loader2 size={18} className="animate-spin text-[#2B84EA]" />
                         ) : (
-                          <ArrowRight size={18} className="group-hover:translate-x-0.5 transition-transform" />
+                          <ArrowRight size={18} className="text-[#2B84EA] group-hover:translate-x-0.5 transition-transform" />
                         )}
                       </div>
-                    </button>
-                  )}
+                    </div>
 
-                  {activePaymentSession.eligibility.eligibleProviders.includes("PAYPAL") && (
-                    <button
-                      type="button"
-                      disabled={isSessionExpired || isPaypalLoading || isRazorpayLoading}
-                      onClick={handleSelectPayPal}
-                      className="w-full p-4 sm:p-5 rounded-2xl border-2 border-neutral-200 hover:border-[#0079C1] hover:bg-[#F0F7FC] bg-white transition-all flex items-center justify-between gap-4 text-left cursor-pointer group disabled:opacity-60 disabled:cursor-not-allowed shadow-2xs"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <PayPalBrandLogo className="h-7 w-auto shrink-0" />
-                        <div>
-                          <div className="text-base font-extrabold text-[#003087]">
-                            Pay with PayPal
-                          </div>
-                          <div className="text-xs text-neutral-500 mt-0.5">
-                            {activePaymentSession.eligibility.providers.PAYPAL.reason}
-                          </div>
+                    <RazorpaySupportedLogosRow />
+                  </button>
+                )}
+
+                {activePaymentSession.eligibility.eligibleProviders.includes("PAYPAL") && (
+                  <button
+                    type="button"
+                    disabled={isSessionExpired || isPaypalLoading || isRazorpayLoading}
+                    onClick={handleSelectPayPal}
+                    className="w-full p-4 sm:p-5 rounded-xl border border-[#0079C1]/35 hover:border-[#0079C1] hover:bg-[#F0F7FC]/60 bg-white transition-colors flex items-center justify-between gap-4 text-left cursor-pointer group disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <PayPalBrandLogo className="h-7 w-auto shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-base font-extrabold text-[#003087]">
+                          Pay with PayPal
                         </div>
-                      </div>
-                      <div className="shrink-0 flex items-center gap-1.5 text-[#003087] font-bold text-xs sm:text-sm">
-                        {isPaypalLoading ? (
-                          <Loader2 size={18} className="animate-spin" />
-                        ) : (
-                          <ArrowRight size={18} className="group-hover:translate-x-0.5 transition-transform" />
-                        )}
-                      </div>
-                    </button>
-                  )}
-
-                  {activePaymentSession.eligibility.eligibleProviders.length === 0 && (
-                    <div className="p-5 rounded-2xl border border-amber-300 bg-amber-50 space-y-2">
-                      <div className="flex items-start gap-2.5 text-amber-950">
-                        <AlertCircle size={18} className="shrink-0 text-amber-700 mt-0.5" />
-                        <div>
-                          <div className="font-bold text-sm">Online Payment Unavailable for Destination</div>
-                          <p className="text-xs sm:text-sm text-amber-800 mt-1 leading-relaxed">
-                            {activePaymentSession.eligibility.unavailableReason}
-                          </p>
+                        <div className="text-xs text-neutral-500 mt-0.5">
+                          {activePaymentSession.eligibility.providers.PAYPAL.reason}
                         </div>
                       </div>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
+                    <div className="shrink-0 flex items-center text-[#003087] font-bold">
+                      {isPaypalLoading ? (
+                        <Loader2 size={18} className="animate-spin" />
+                      ) : (
+                        <ArrowRight size={18} className="group-hover:translate-x-0.5 transition-transform" />
+                      )}
+                    </div>
+                  </button>
+                )}
+
+                {activePaymentSession.eligibility.eligibleProviders.length === 0 && (
+                  <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 space-y-2">
+                    <div className="flex items-start gap-2.5 text-amber-950">
+                      <AlertCircle size={18} className="shrink-0 text-amber-700 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-sm">Online Payment Unavailable for Destination</div>
+                        <p className="text-xs sm:text-sm text-amber-800 mt-1 leading-relaxed">
+                          {activePaymentSession.eligibility.unavailableReason}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* PART 5 — FIXED BOTTOM PAYMENT BAR ON STEP 3 DETAILS */}
-        {showFixedBottomBar && (
-          <div className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-neutral-200 py-3.5 px-4 sm:px-8 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-2xl animate-in slide-in-from-bottom duration-200">
-            <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight">
+        {/* FIXED BOTTOM CHECKOUT BAR ON STEP 1 CART */}
+        {showCartFixedBar && (
+          <div
+            className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-neutral-200 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] pt-3"
+            style={{
+              paddingBottom: "max(0.875rem, env(safe-area-inset-bottom, 0px))",
+              paddingLeft: "max(1rem, env(safe-area-inset-left, 0px))",
+              paddingRight: "max(1rem, env(safe-area-inset-right, 0px))"
+            }}
+            role="region"
+            aria-label="Cart checkout bar"
+          >
+            <div className="max-w-4xl mx-auto sm:px-2 lg:px-4 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  TOTAL AMOUNT
+                </div>
+                <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight truncate">
                   {formatPrice(grandTotalINR)}
                 </div>
               </div>
 
               <button
                 type="button"
+                onClick={handleProceedToCheckout}
+                disabled={!isCartStepValid}
+                className="py-3.5 px-7 sm:px-10 bg-[#7AA05A] hover:bg-[#2D5A4A] active:bg-[#23463a] text-white font-extrabold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+              >
+                <span>CHECKOUT</span>
+                <ArrowRight size={17} strokeWidth={2.5} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* FIXED BOTTOM PAYMENT BAR ON STEP 3 DETAILS */}
+        {showPaymentFixedBar && (
+          <div
+            className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-neutral-200 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] pt-3 animate-in slide-in-from-bottom duration-200"
+            style={{
+              paddingBottom: "max(0.875rem, env(safe-area-inset-bottom, 0px))",
+              paddingLeft: "max(1rem, env(safe-area-inset-left, 0px))",
+              paddingRight: "max(1rem, env(safe-area-inset-right, 0px))"
+            }}
+            role="region"
+            aria-label="Payment action bar"
+          >
+            <div className="max-w-4xl mx-auto sm:px-2 lg:px-4 flex items-center justify-between gap-4">
+              <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight">
+                {formatPrice(grandTotalINR)}
+              </div>
+
+              <button
+                type="button"
                 onClick={() => initializeOrRefreshPaymentSession(false)}
-                disabled={isInitializingSession || items.length === 0}
-                className="py-3.5 px-6 sm:px-10 bg-[#7AA05A] hover:bg-[#2D5A4A] active:bg-[#23463a] text-white font-extrabold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-all disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                disabled={isInitializingSession || !isCartStepValid}
+                className="py-3.5 px-7 sm:px-10 bg-[#7AA05A] hover:bg-[#2D5A4A] active:bg-[#23463a] text-white font-extrabold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
               >
                 {isInitializingSession ? (
                   <>
@@ -2120,7 +2285,7 @@ export const CheckoutPage: React.FC = () => {
         <SmartLocationPrompt
           isOpen={showLocationPrompt}
           onClose={() => setShowLocationPrompt(false)}
-          onLocationDetected={handleLocationDetected}
+          onLocationDetected={(loc) => handleLocationDetected(loc, true)}
         />
       </div>
     </div>

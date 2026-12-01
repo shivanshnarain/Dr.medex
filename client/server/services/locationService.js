@@ -404,52 +404,60 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
     }
   }
 
-  // Tier 2: OpenStreetMap Nominatim Geocoding
+  // Tier 2: OpenStreetMap Nominatim Geocoding (with transient 5xx/network retry)
   if (!rawResult) {
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&accept-language=en`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 9000);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "DR.MEDEX-Medical-Global/1.0 (procurement@drmedex.com)",
-          "Accept-Language": "en"
+    for (let attempt = 0; attempt < 2 && !rawResult; attempt++) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&accept-language=en`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 7500);
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "DR.MEDEX-Medical-Global/1.0 (procurement@drmedex.com)",
+            "Accept-Language": "en"
+          }
+        });
+        clearTimeout(timeout);
+
+        if (res.ok) {
+          const data = await res.json();
+          const addr = data && !data.error ? (data.address || {}) : null;
+
+          if (addr && (addr.country_code || addr.country)) {
+            const house = addr.house_number ? `${addr.house_number} ` : "";
+            const road = addr.road || addr.street || addr.pedestrian || addr.residential || "";
+            const streetAddress = (house + road).trim();
+
+            const locality = addr.suburb || addr.neighbourhood || addr.quarter || addr.city_district || "";
+            const city = addr.city || addr.town || addr.village || addr.municipality || addr.hamlet || locality || "";
+            const district = addr.state_district || addr.county || addr.district || "";
+            const state = addr.state || addr.province || addr.region || "";
+            const isoState = (addr["ISO3166-2-lvl4"] || "").split("-").pop() || "";
+            const postalCode = addr.postcode || "";
+            const country = addr.country || "";
+            const countryCode = (addr.country_code || "").toUpperCase();
+
+            rawResult = {
+              streetAddress,
+              locality,
+              district,
+              city,
+              state,
+              stateCode: isoState.toUpperCase(),
+              postalCode,
+              country,
+              countryCode,
+              formattedAddress: data.display_name || ""
+            };
+            provider = "nominatim_osm";
+          }
+        } else if (res.status < 500 && res.status !== 429) {
+          break;
         }
-      });
-      clearTimeout(timeout);
-
-      if (res.ok) {
-        const data = await res.json();
-        const addr = data.address || {};
-
-        const house = addr.house_number ? `${addr.house_number} ` : "";
-        const road = addr.road || addr.street || addr.pedestrian || addr.suburb || "";
-        const streetAddress = (house + road).trim();
-
-        const city = addr.city || addr.town || addr.village || addr.municipality || addr.hamlet || addr.county || "";
-        const district = addr.state_district || addr.county || addr.district || "";
-        const state = addr.state || addr.province || addr.region || "";
-        const isoState = (addr["ISO3166-2-lvl4"] || "").split("-").pop() || "";
-        const postalCode = addr.postcode || "";
-        const country = addr.country || "";
-        const countryCode = (addr.country_code || "").toUpperCase();
-
-        rawResult = {
-          streetAddress,
-          district,
-          city,
-          state,
-          stateCode: isoState.toUpperCase(),
-          postalCode,
-          country,
-          countryCode,
-          formattedAddress: data.display_name || ""
-        };
-        provider = "nominatim_osm";
+      } catch (osmErr) {
+        // Retry once on transient timeout/network glitch before falling through to Tier 3 BigDataCloud
       }
-    } catch (osmErr) {
-      // Fallback to Tier 3 BigDataCloud
     }
   }
 
@@ -468,21 +476,23 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
 
       if (res.ok) {
         const bdc = await res.json();
-        const isoSub = (bdc.principalSubdivisionCode || "").split("-").pop() || "";
-        const street = [bdc.locality, bdc.city].filter(Boolean)[0] || "";
+        if (bdc && (bdc.countryCode || bdc.countryName)) {
+          const isoSub = (bdc.principalSubdivisionCode || "").split("-").pop() || "";
 
-        rawResult = {
-          streetAddress: "",
-          district: bdc.locality || "",
-          city: bdc.city || bdc.locality || "",
-          state: bdc.principalSubdivision || "",
-          stateCode: isoSub.toUpperCase(),
-          postalCode: bdc.postcode || "",
-          country: bdc.countryName || "",
-          countryCode: (bdc.countryCode || "").toUpperCase(),
-          formattedAddress: [bdc.locality, bdc.city, bdc.principalSubdivision, bdc.countryName].filter(Boolean).join(", ")
-        };
-        provider = "bigdatacloud";
+          rawResult = {
+            streetAddress: "",
+            locality: bdc.locality || "",
+            district: bdc.localityInfo?.administrative?.find((a) => a.order === 6)?.name || bdc.locality || "",
+            city: bdc.city || bdc.locality || "",
+            state: bdc.principalSubdivision || "",
+            stateCode: isoSub.toUpperCase(),
+            postalCode: bdc.postcode || "",
+            country: bdc.countryName || "",
+            countryCode: (bdc.countryCode || "").toUpperCase(),
+            formattedAddress: [bdc.locality, bdc.city, bdc.principalSubdivision, bdc.countryName].filter(Boolean).join(", ")
+          };
+          provider = "bigdatacloud";
+        }
       }
     } catch (bdcErr) {
       // Fallback to Tier 4 Photon
@@ -510,11 +520,12 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
         const props = feature?.properties || {};
 
         if (props.countrycode || props.country) {
-          const street = [props.housenumber, props.street || props.name].filter(Boolean).join(" ");
+          const street = [props.housenumber, props.street].filter(Boolean).join(" ");
           rawResult = {
             streetAddress: street || "",
-            district: props.district || props.county || "",
-            city: props.city || props.town || props.name || "",
+            locality: props.district || props.locality || "",
+            district: props.county || props.district || "",
+            city: props.city || props.town || props.village || props.district || "",
             state: props.state || "",
             stateCode: (props.statecode || "").toUpperCase(),
             postalCode: props.postcode || "",
@@ -605,9 +616,9 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
   // 3. Authoritative City Normalization
   let normalizedCity = (rawResult.city || "").trim();
   if (normalizedCity) {
-    // Strip redundant municipal corporate noise returned by some OSM nodes
+    // Strip redundant municipal governance suffixes without mutating genuine city names (e.g. New York City)
     const cleanedCity = normalizedCity
-      .replace(/\b(Municipal Corporation|M\.Corp\.|District|City|Town|Subdivision)\b/gi, "")
+      .replace(/\b(Municipal Corporation|M\.Corp\.|Municipal Council|Nagar Nigam|Subdivision)\b/gi, "")
       .replace(/\(.*?\)/g, "")
       .trim();
 
@@ -635,8 +646,11 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
     else accuracyTier = "high";
   }
 
+  const isFallbackOnly = provider === "geographic_bounding_box";
+
   return {
-    success: true,
+    success: !isFallbackOnly,
+    ...(isFallbackOnly ? { fallback: true } : {}),
     provider,
     latitude,
     longitude,
@@ -648,6 +662,7 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
     state: normalizedState || rawResult.state,
     stateCode: normalizedStateCode || rawResult.stateCode,
     district: rawResult.district,
+    locality: rawResult.locality || "",
     city: normalizedCity || rawResult.city,
     postalCode: rawResult.postalCode,
     streetAddress: rawResult.streetAddress,

@@ -18,6 +18,7 @@ export const CartPage: React.FC = () => {
   const { formatPrice } = useCurrency();
 
   const finalSubtotalUSD = Math.max(0, baseSubtotalUSD - discountUSD);
+  const hasValidCartItems = items.length > 0 && items.every((it) => Boolean(it.product?.id) && it.quantity >= 1);
 
   if (items.length === 0) {
     return (
@@ -43,36 +44,46 @@ export const CartPage: React.FC = () => {
   }
 
   return (
-    <div className="w-full bg-[#FAFAFA] py-8 sm:py-10">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6">
-        {/* Heading & Minimal Red Clear All Items on right */}
-        <div className="flex flex-row items-center justify-between gap-3 mb-6 pb-3 border-b border-dotted border-[#7AA05A]/40">
-          <h1 className="text-[clamp(0.9rem,3.6vw,1.5rem)] sm:whitespace-nowrap font-black text-[#2D5A4A] tracking-tight leading-snug break-words min-w-0">
-            Hospital &amp; Clinical Equipment Cart
+    <div className="w-full bg-white min-h-[70vh] pt-6 sm:pt-8 pb-32 sm:pb-36">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Clean Minimal Cart Heading & Continue Shopping */}
+        <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 mb-5 border-b border-dotted border-[#7AA05A]/50">
+          <h1 className="text-2xl sm:text-3xl font-black text-[#171717] tracking-tight">
+            My Cart
           </h1>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm("Are you sure you want to clear all items from your cart?")) {
-                clearCart();
-              }
-            }}
-            className="text-xs text-rose-600 hover:text-rose-800 hover:underline font-semibold cursor-pointer shrink-0 ml-2"
-          >
-            Clear All Items
-          </button>
+          <div className="flex items-center gap-4">
+            <Link
+              to="/shop-all"
+              className="text-xs sm:text-sm font-semibold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline transition-colors"
+            >
+              Continue Shopping
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("Are you sure you want to clear all items from your cart?")) {
+                  clearCart();
+                }
+              }}
+              className="text-xs text-neutral-400 hover:text-rose-600 hover:underline font-medium cursor-pointer shrink-0"
+            >
+              Clear All
+            </button>
+          </div>
         </div>
 
-        {/* Product rows directly on page background separated by light-green dotted dividers */}
+        {/* Flat non-card shopping-cart list separated by thin green dotted lines */}
         <div className="space-y-1">
           {items.map((item, idx) => (
             <React.Fragment key={item.product.id}>
               {idx > 0 && (
-                <div className="border-b border-dotted border-[#7AA05A]/40 my-3" />
+                <div className="border-b border-dotted border-[#7AA05A]/50 my-3.5" />
               )}
               <CartItemCard
                 item={item}
+                showBrand={true}
+                showUnitPrice={true}
                 onUpdateQuantity={updateQuantity}
                 onRemove={removeFromCart}
               />
@@ -80,27 +91,70 @@ export const CartPage: React.FC = () => {
           ))}
         </div>
 
-        {/* Dotted separator above total section */}
-        <div className="border-b border-dotted border-[#7AA05A]/40 my-5" />
+        {/* Thin green dotted separator above minimal cart summary */}
+        <div className="border-b border-dotted border-[#7AA05A]/50 my-5" />
 
-        {/* Clean Order Summary & Checkout directly beneath products */}
-        <div className="space-y-4 pt-1">
-          {/* Total row: Total on LEFT, calculated amount on RIGHT */}
-          <div className="flex items-center justify-between">
-            <span className="text-base sm:text-lg font-bold text-[#2D5A4A]">Total</span>
+        {/* Clean Cart Totals (Subtotal, Delivery Charge, Final Total — no promo or placeholder tax) */}
+        <div className="space-y-2.5 text-sm">
+          <div className="flex items-center justify-between text-neutral-600">
+            <span>Subtotal</span>
+            <span className="font-semibold text-[#171717] font-mono">
+              {formatPrice(baseSubtotalUSD)}
+            </span>
+          </div>
+          {discountUSD > 0 && (
+            <div className="flex items-center justify-between text-emerald-700">
+              <span>Discount</span>
+              <span className="font-semibold font-mono">−{formatPrice(discountUSD)}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between text-neutral-600">
+            <span>Delivery Charge</span>
+            <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
+              FREE
+            </span>
+          </div>
+          <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
+            <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
             <span className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
               {formatPrice(finalSubtotalUSD)}
             </span>
           </div>
+        </div>
+      </div>
 
-          {/* Checkout button directly below */}
+      {/* Fixed Bottom Checkout Action Bar */}
+      <div
+        className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-neutral-200 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] pt-3"
+        style={{
+          paddingBottom: "max(0.875rem, env(safe-area-inset-bottom, 0px))",
+          paddingLeft: "max(1rem, env(safe-area-inset-left, 0px))",
+          paddingRight: "max(1rem, env(safe-area-inset-right, 0px))"
+        }}
+        role="region"
+        aria-label="Cart checkout action bar"
+      >
+        <div className="max-w-4xl mx-auto sm:px-2 lg:px-4 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+              TOTAL AMOUNT
+            </div>
+            <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight truncate">
+              {formatPrice(finalSubtotalUSD)}
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => navigate("/checkout?step=2&initiateLocation=1", { state: { fromCheckoutIntent: true } })}
-            className="w-full py-3.5 bg-[#7AA05A] hover:bg-[#688a4c] active:bg-[#5b7a42] text-white rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xs transition-all active:scale-[0.99] cursor-pointer"
+            onClick={() => {
+              if (!hasValidCartItems) return;
+              navigate("/checkout?step=2&initiateLocation=1", { state: { fromCheckoutIntent: true } });
+            }}
+            disabled={!hasValidCartItems}
+            className="py-3.5 px-7 sm:px-10 bg-[#7AA05A] hover:bg-[#2D5A4A] active:bg-[#23463a] text-white font-extrabold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
           >
-            <span>Proceed to Checkout</span>
-            <ArrowRight size={16} />
+            <span>CHECKOUT</span>
+            <ArrowRight size={17} strokeWidth={2.5} />
           </button>
         </div>
       </div>

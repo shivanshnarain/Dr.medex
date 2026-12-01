@@ -32,17 +32,15 @@ export const BuyNowLocationProvider: React.FC<{ children: React.ReactNode }> = (
     try {
       const savedDraftRaw = localStorage.getItem("drmedex_guest_checkout_v4");
       const draft = savedDraftRaw ? JSON.parse(savedDraftRaw) : {};
-      draft.country = data.country;
-      draft.countryCode = data.countryCode;
-      draft.state = data.state;
-      draft.stateCode = data.stateCode;
-      draft.district = data.district;
-      draft.city = data.city || data.district;
-      draft.postalCode = data.postalCode;
+      draft.country = data.country || "";
+      draft.countryCode = data.countryCode || "";
+      draft.state = data.state || "";
+      draft.stateCode = data.stateCode || "";
+      draft.district = data.district || "";
+      draft.city = data.city || data.district || "";
+      draft.postalCode = data.postalCode || "";
       if (data.streetAddress) {
         draft.addressLine1 = data.streetAddress;
-      } else if (data.formattedAddress) {
-        draft.addressLine1 = data.formattedAddress.split(",")[0].trim();
       }
       if (data.countryData?.dialCode) {
         draft.phoneCountryCode = data.countryData.dialCode;

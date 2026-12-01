@@ -456,19 +456,35 @@ export const ProductDetailPage: React.FC = () => {
   const [isAdded, setIsAdded] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(() => !initialProduct);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [mainImageFailed, setMainImageFailed] = useState(false);
+  const [failedImageIndices, setFailedImageIndices] = useState<Record<number, boolean>>({});
   const { triggerBuyNow, isProcessing: isSubmittingBuy } = useBuyNow();
 
-  // Gallery autoplay & interaction state
+  // Gallery autoplay & swipe/scroll-snap interaction state
   const [isGalleryPaused, setIsGalleryPaused] = useState(false);
   const [isPageVisible, setIsPageVisible] = useState(true);
   const [isMobileStripHidden, setIsMobileStripHidden] = useState(false);
+  const [galleryAnnouncement, setGalleryAnnouncement] = useState("");
   const slideshowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const galleryTrackRef = useRef<HTMLDivElement | null>(null);
+  const pendingSlideTargetRef = useRef<number | null>(null);
+  const activeImageIndexRef = useRef<number>(0);
+  const scrollRafRef = useRef<number | null>(null);
+  const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const didSwipeRef = useRef<boolean>(false);
   const [shareToast, setShareToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
   useEffect(() => {
-    setMainImageFailed(false);
-  }, [product?.id, activeImageIndex]);
+    activeImageIndexRef.current = activeImageIndex;
+  }, [activeImageIndex]);
+
+  useEffect(() => {
+    setFailedImageIndices({});
+    pendingSlideTargetRef.current = null;
+    if (galleryTrackRef.current) {
+      galleryTrackRef.current.scrollTo({ left: 0, behavior: "auto" });
+    }
+  }, [product?.id]);
 
   // Quote modal (for related product cards)
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
@@ -632,6 +648,28 @@ export const ProductDetailPage: React.FC = () => {
     return productImages.slice(0, 5);
   }, [productImages]);
 
+  // Programmatically scroll horizontal gallery track to target slide index
+  const scrollToSlide = useCallback((idx: number, instant: boolean = false) => {
+    const track = galleryTrackRef.current;
+    if (!track) return;
+    const clampedIdx = Math.max(0, Math.min(productImages.length - 1, idx));
+    const slideWidth = track.clientWidth;
+    if (!slideWidth) return;
+    const reducedMotion =
+      instant ||
+      (typeof window !== "undefined" &&
+        window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    pendingSlideTargetRef.current = clampedIdx;
+    track.scrollTo({
+      left: clampedIdx * slideWidth,
+      behavior: reducedMotion ? "auto" : "smooth"
+    });
+    if (reducedMotion) {
+      pendingSlideTargetRef.current = null;
+    }
+  }, [productImages.length]);
+
   // Single controlled slideshow timer: Exactly 5,000ms per image sequential rotation
   useEffect(() => {
     // 1. Clean up any existing active timer
@@ -647,7 +685,9 @@ export const ProductDetailPage: React.FC = () => {
 
     // 3. Exactly 5,000 milliseconds before advancing sequentially
     slideshowTimerRef.current = setTimeout(() => {
-      setActiveImageIndex((prev) => (prev + 1) % galleryThumbnails.length);
+      const nextIdx = (activeImageIndex + 1) % galleryThumbnails.length;
+      scrollToSlide(nextIdx);
+      setActiveImageIndex(nextIdx);
     }, 5000);
 
     // 4. Cleanup on unmount or before next image/state change
@@ -657,20 +697,136 @@ export const ProductDetailPage: React.FC = () => {
         slideshowTimerRef.current = null;
       }
     };
-  }, [activeImageIndex, isGalleryPaused, isPageVisible, galleryThumbnails.length]);
+  }, [activeImageIndex, isGalleryPaused, isPageVisible, galleryThumbnails.length, scrollToSlide]);
 
-  // Main image tap toggle (Mobile tap-to-pause & toggle thumbnail overlay)
+  // Settle listener for scroll-snap track (native scrollend + debounced fallback)
+  useEffect(() => {
+    const track = galleryTrackRef.current;
+    if (!track) return;
+
+    const handleScrollEnd = () => {
+      if (scrollSettleTimerRef.current) {
+        clearTimeout(scrollSettleTimerRef.current);
+        scrollSettleTimerRef.current = null;
+      }
+      const width = track.clientWidth;
+      if (width > 0 && productImages.length > 0) {
+        const settledIdx = Math.max(
+          0,
+          Math.min(productImages.length - 1, Math.round(track.scrollLeft / width))
+        );
+        if (pendingSlideTargetRef.current === null || settledIdx === pendingSlideTargetRef.current) {
+          pendingSlideTargetRef.current = null;
+          if (settledIdx !== activeImageIndexRef.current) {
+            setActiveImageIndex(settledIdx);
+          }
+          setGalleryAnnouncement(`Image ${settledIdx + 1} of ${productImages.length}`);
+        } else {
+          pendingSlideTargetRef.current = null;
+        }
+      }
+    };
+
+    track.addEventListener("scrollend", handleScrollEnd);
+    return () => {
+      track.removeEventListener("scrollend", handleScrollEnd);
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
+    };
+  }, [productImages.length]);
+
+  const handleGalleryScroll = () => {
+    const track = galleryTrackRef.current;
+    if (!track || productImages.length <= 1) return;
+
+    if (scrollRafRef.current === null) {
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const width = track.clientWidth;
+        if (!width) return;
+        const nearestIdx = Math.max(
+          0,
+          Math.min(productImages.length - 1, Math.round(track.scrollLeft / width))
+        );
+        if (pendingSlideTargetRef.current === null && nearestIdx !== activeImageIndexRef.current) {
+          setActiveImageIndex(nearestIdx);
+        }
+      });
+    }
+
+    // Fallback settle debounce when scrollend is unsupported
+    if (!("onscrollend" in window)) {
+      if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
+      scrollSettleTimerRef.current = setTimeout(() => {
+        const width = track.clientWidth;
+        if (!width) return;
+        const settledIdx = Math.max(
+          0,
+          Math.min(productImages.length - 1, Math.round(track.scrollLeft / width))
+        );
+        pendingSlideTargetRef.current = null;
+        if (settledIdx !== activeImageIndexRef.current) {
+          setActiveImageIndex(settledIdx);
+        }
+        setGalleryAnnouncement(`Image ${settledIdx + 1} of ${productImages.length}`);
+      }, 140);
+    }
+  };
+
+  // Touch & keyboard handlers for natural swipe behavior without fighting vertical page scroll
+  const handleGalleryTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    pendingSlideTargetRef.current = null;
+    didSwipeRef.current = false;
+    if (e.touches && e.touches.length === 1) {
+      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    } else {
+      touchStartRef.current = null;
+    }
+  };
+
+  const handleGalleryTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!touchStartRef.current || !e.touches || e.touches.length !== 1) return;
+    const dx = Math.abs(e.touches[0].clientX - touchStartRef.current.x);
+    if (dx > 8) {
+      didSwipeRef.current = true;
+    }
+  };
+
+  const handleGalleryKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (productImages.length <= 1) return;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = Math.min(productImages.length - 1, activeImageIndex + 1);
+      scrollToSlide(next);
+      setActiveImageIndex(next);
+      setGalleryAnnouncement(`Image ${next + 1} of ${productImages.length}`);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      const prev = Math.max(0, activeImageIndex - 1);
+      scrollToSlide(prev);
+      setActiveImageIndex(prev);
+      setGalleryAnnouncement(`Image ${prev + 1} of ${productImages.length}`);
+    }
+  };
+
+  // Main image tap toggle (Mobile tap-to-pause & toggle thumbnail overlay — ignored after horizontal swipe)
   const handleMainImageTap = () => {
+    if (didSwipeRef.current) {
+      didSwipeRef.current = false;
+      return;
+    }
     setIsGalleryPaused((prev) => !prev);
     setIsMobileStripHidden((prev) => !prev);
   };
 
-  // Thumbnail manual selection: immediately updates main image and resets the 5-second timer
+  // Thumbnail manual selection: immediately updates main image, scrolls smoothly, and resets the 5-second timer
   const handleSelectThumbnail = (idx: number, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
     }
+    scrollToSlide(idx);
     setActiveImageIndex(idx);
+    setGalleryAnnouncement(`Image ${idx + 1} of ${productImages.length}`);
   };
 
   // Share product handler (Web Share API with clipboard fallback)
@@ -1063,33 +1219,72 @@ export const ProductDetailPage: React.FC = () => {
               </div>
             )}
 
-            {/* Main Product Image Container — Natural aspect ratio, relative for mobile overlay & share */}
+            {/* Main Product Image Container — Swipeable horizontal scroll-snap carousel, preserves aspect ratio & vertical scroll */}
             <div
               className="relative flex-1 min-w-0 w-full cursor-pointer lg:cursor-default"
+              role="region"
+              aria-roledescription="carousel"
+              aria-label={`${productTitle} image gallery`}
               onClick={handleMainImageTap}
             >
-              {productImages.length > 0 && !mainImageFailed ? (
-                <img
-                  src={optimizeCloudinaryUrl(productImages[activeImageIndex] || productImages[0], 1200)}
-                  alt={`${productTitle} - Angle ${activeImageIndex + 1}`}
-                  // @ts-ignore
-                  fetchPriority="high"
-                  loading="eager"
-                  decoding="async"
-                  className="product-gallery-main-image block w-full h-auto max-w-full object-contain object-center rounded-[8px] border-none select-none"
+              {productImages.length > 0 ? (
+                <div
+                  ref={galleryTrackRef}
+                  tabIndex={0}
+                  onScroll={handleGalleryScroll}
+                  onTouchStart={handleGalleryTouchStart}
+                  onTouchMove={handleGalleryTouchMove}
+                  onKeyDown={handleGalleryKeyDown}
+                  className="flex overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[8px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2D5A4A]"
                   style={{
-                    display: "block",
-                    width: "100%",
-                    height: "auto",
-                    maxWidth: "100%",
-                    objectFit: "contain",
-                    objectPosition: "center",
-                    borderRadius: "8px",
-                    border: "none",
-                    boxSizing: "border-box"
+                    overscrollBehaviorX: "contain",
+                    touchAction: "manipulation",
+                    WebkitOverflowScrolling: "touch"
                   }}
-                  onError={() => setMainImageFailed(true)}
-                />
+                >
+                  {productImages.map((imgUrl, idx) => (
+                    <div
+                      key={`${imgUrl}-${idx}`}
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label={`${idx + 1} of ${productImages.length}`}
+                      className="w-full shrink-0 snap-center flex items-center justify-center"
+                    >
+                      {!failedImageIndices[idx] ? (
+                        <img
+                          src={optimizeCloudinaryUrl(imgUrl, 1200)}
+                          alt={`${productTitle} - Angle ${idx + 1}`}
+                          draggable={false}
+                          // @ts-ignore
+                          fetchPriority={idx === 0 ? "high" : "low"}
+                          loading={idx === 0 ? "eager" : "lazy"}
+                          decoding="async"
+                          className="product-gallery-main-image block w-full h-auto max-w-full object-contain object-center rounded-[8px] border-none select-none"
+                          style={{
+                            display: "block",
+                            width: "100%",
+                            height: "auto",
+                            maxWidth: "100%",
+                            objectFit: "contain",
+                            objectPosition: "center",
+                            borderRadius: "8px",
+                            border: "none",
+                            boxSizing: "border-box"
+                          }}
+                          onError={() =>
+                            setFailedImageIndices((prev) => ({ ...prev, [idx]: true }))
+                          }
+                        />
+                      ) : (
+                        <div className="w-full aspect-square rounded-[8px] bg-neutral-50 flex flex-col items-center justify-center text-neutral-400 p-8 border border-dashed border-neutral-200">
+                          <Package className="w-16 h-16 stroke-[1.2] text-neutral-300 mb-2" />
+                          <span className="text-sm font-semibold text-neutral-700 text-center break-words">{productTitle}</span>
+                          <span className="text-xs text-neutral-400 mt-1">Image Pending Administrative Verification</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <div className="w-full aspect-square rounded-[8px] bg-neutral-50 flex flex-col items-center justify-center text-neutral-400 p-8 border border-dashed border-neutral-200">
                   <Package className="w-16 h-16 stroke-[1.2] text-neutral-300 mb-2" />
@@ -1097,6 +1292,10 @@ export const ProductDetailPage: React.FC = () => {
                   <span className="text-xs text-neutral-400 mt-1">Image Pending Administrative Verification</span>
                 </div>
               )}
+
+              <p className="sr-only" role="status" aria-live="polite">
+                {galleryAnnouncement}
+              </p>
 
               {/* Dark-Green Circular Share Button (Top-Right inside image area, shadow-none, white icon) */}
               <div className="absolute top-3 right-3 z-30">

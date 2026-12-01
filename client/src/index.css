@@ -56,6 +56,7 @@
 
   html {
     scroll-padding-top: 7.5rem;
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   html, body {
@@ -69,6 +70,15 @@
     width: 100%;
     max-width: 100%;
     overflow-x: clip;
+  }
+
+  /* Compact muted placeholder typography while preserving >=16px input font-size on mobile to prevent iOS Safari auto-zoom */
+  input::placeholder,
+  textarea::placeholder {
+    font-size: 0.8125rem !important;
+    font-weight: 400 !important;
+    color: #9ca3af !important;
+    opacity: 1;
   }
 
   /* Prevent iOS Safari automatic auto-zoom on mobile form controls (font-size < 16px triggers zoom) */
@@ -261,9 +271,31 @@
   will-change: transform;
 }
 
+/* Gentle, low-amplitude floating motion for Use My Current Location CTA */
+@keyframes locationFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.animate-location-float {
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-location-float {
+    animation: locationFloat 3.4s ease-in-out infinite;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-hero-float {
+  .animate-hero-float,
+  .animate-location-float {
     animation: none !important;
+    transform: none !important;
   }
 }
 

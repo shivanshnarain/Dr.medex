@@ -75,21 +75,21 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
       {/* RIGHT SIDE — PRODUCT DETAILS */}
       <div className="flex-1 min-w-0 flex flex-col justify-between self-stretch">
         <div>
-          {/* Product Title & Red Delete/Trash Icon (No redundant DR.MEDEX heading) */}
+          {/* Product Title */}
           <div className="flex items-start justify-between gap-2">
             <Link
               to={`/product/${product.slug}`}
               onClick={onItemClick}
-              className="text-xs sm:text-sm font-bold text-[#111111] hover:text-[#2D5A4A] leading-snug transition-colors flex-1 whitespace-normal break-words"
+              className="text-sm sm:text-[15px] font-bold text-[#111111] hover:text-[#2D5A4A] leading-snug transition-colors flex-1 whitespace-normal break-words"
             >
               {renderBrandTitle(product.title)}
             </Link>
 
-            {onRemove && (
+            {(!showStepper || !onUpdateQuantity) && onRemove && (
               <button
                 type="button"
                 onClick={() => onRemove(product.id)}
-                className="p-1 -mr-1 -mt-0.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded transition-colors cursor-pointer shrink-0"
+                className="p-1.5 -mr-1.5 -mt-0.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0"
                 title="Remove item"
                 aria-label="Remove item"
               >
@@ -97,90 +97,99 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
               </button>
             )}
           </div>
-        </div>
 
-        {/* Brand + Quantity-adjusted Price */}
-        {showBrand && (
-          <div className="mt-1 text-2xs font-bold uppercase tracking-wider text-neutral-500">
-            Brand:{" "}
-            <span className="text-[#2D5A4A]">
+          {/* Brand */}
+          {showBrand && (
+            <div className="mt-0.5 text-xs font-medium text-neutral-500">
               {product.brand || "DR.MEDEX"}
-            </span>
-          </div>
-        )}
+            </div>
+          )}
 
-        <div className="mt-1.5 flex items-baseline justify-between gap-2 flex-wrap">
-          <div className="flex items-baseline gap-2.5 flex-wrap">
-            <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] font-sans">
+          {/* Price + Unit Price */}
+          <div className="mt-1.5 flex items-baseline gap-2.5 flex-wrap">
+            <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] font-mono">
               {formatPrice(lineTotalPrice)}
             </span>
-            {showUnitPrice && (
+            {showUnitPrice && quantity > 1 && (
               <span className="text-xs text-neutral-500 font-medium">
-                Unit price: <span className="text-neutral-700 font-semibold">{formatPrice(product.basePrice || 0)}</span>
+                ({formatPrice(product.basePrice || 0)} each)
+              </span>
+            )}
+            {!showStepper && (
+              <span className="text-xs text-neutral-500 font-medium ml-auto">
+                Qty: <strong className="text-neutral-800">{quantity}</strong>
               </span>
             )}
           </div>
-
-          {!showStepper && (
-            <span className="text-2xs text-neutral-500 font-medium">
-              Qty: <strong className="text-neutral-800">{quantity}</strong>
-            </span>
-          )}
         </div>
 
-        {/* Quantity Stepper Selector */}
+        {/* Bottom Row: Quantity Controls (Left) + Delete Icon (Right) */}
         {showStepper && onUpdateQuantity && (
-          <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
-            <div className="inline-flex items-center border border-neutral-300 rounded-lg bg-neutral-50/80 overflow-hidden shadow-2xs">
-              <button
-                type="button"
-                onClick={() => {
-                  if (quantity > 1) {
-                    onUpdateQuantity(product.id, quantity - 1);
+          <div className="mt-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="inline-flex items-center border border-neutral-300 rounded-lg bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (quantity > 1) {
+                      onUpdateQuantity(product.id, quantity - 1);
+                    }
+                  }}
+                  disabled={quantity <= 1}
+                  className="min-w-[32px] min-h-[32px] px-2 py-1 text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center"
+                  title={quantity <= 1 ? "Minimum quantity is 1" : "Decrease quantity"}
+                  aria-label="Decrease quantity"
+                >
+                  <Minus size={13} strokeWidth={2.5} />
+                </button>
+                <span className="px-2.5 py-0.5 text-xs font-bold text-[#111111] min-w-[28px] text-center select-none font-mono">
+                  {quantity}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (quantity < maxQty) {
+                      onUpdateQuantity(product.id, quantity + 1);
+                    }
+                  }}
+                  disabled={quantity >= maxQty}
+                  className="min-w-[32px] min-h-[32px] px-2 py-1 text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center"
+                  title={
+                    quantity >= maxQty
+                      ? availableStock < 50
+                        ? `Only ${availableStock} in stock`
+                        : "Maximum allowed quantity is 50"
+                      : "Increase quantity"
                   }
-                }}
-                disabled={quantity <= 1}
-                className="px-2 py-1 text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-200/60 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                title={quantity <= 1 ? "Minimum quantity is 1" : "Decrease quantity"}
-                aria-label="Decrease quantity"
-              >
-                <Minus size={12} strokeWidth={2.5} />
-              </button>
-              <span className="px-2.5 py-0.5 text-xs font-bold text-[#111111] min-w-[28px] text-center select-none font-mono">
-                {quantity}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (quantity < maxQty) {
-                    onUpdateQuantity(product.id, quantity + 1);
-                  }
-                }}
-                disabled={quantity >= maxQty}
-                className="px-2 py-1 text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-200/60 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                title={
-                  quantity >= maxQty
-                    ? availableStock < 50
-                      ? `Only ${availableStock} in stock`
-                      : "Maximum allowed quantity is 50"
-                    : "Increase quantity"
-                }
-                aria-label="Increase quantity"
-              >
-                <Plus size={12} strokeWidth={2.5} />
-              </button>
+                  aria-label="Increase quantity"
+                >
+                  <Plus size={13} strokeWidth={2.5} />
+                </button>
+              </div>
+
+              {/* Stock status indicator */}
+              {availableStock < 50 && quantity >= availableStock ? (
+                <span className="text-[11px] text-amber-700 font-semibold font-mono">
+                  Only {availableStock} in stock
+                </span>
+              ) : quantity >= 50 ? (
+                <span className="text-[11px] text-neutral-400 font-medium font-mono">
+                  Max (50)
+                </span>
+              ) : null}
             </div>
 
-            {/* Stock status indicator */}
-            {availableStock < 50 && quantity >= availableStock ? (
-              <span className="text-3xs text-amber-700 font-semibold font-mono">
-                Only {availableStock} in stock
-              </span>
-            ) : quantity >= 50 ? (
-              <span className="text-3xs text-neutral-400 font-medium font-mono">
-                Max (50)
-              </span>
-            ) : null}
+            {onRemove && (
+              <button
+                type="button"
+                onClick={() => onRemove(product.id)}
+                className="min-w-[36px] min-h-[36px] p-1.5 -mr-1.5 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                title="Remove item"
+                aria-label="Remove item"
+              >
+                <Trash2 size={17} strokeWidth={2} />
+              </button>
+            )}
           </div>
         )}
       </div>

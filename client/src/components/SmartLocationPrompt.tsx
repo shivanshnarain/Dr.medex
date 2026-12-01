@@ -85,7 +85,11 @@ export const SmartLocationPrompt: React.FC<SmartLocationPromptProps> = ({
 
         const resolvedCity = data.city || data.district || "";
         const detectedSummary = [resolvedCity, data.state, data.country].filter(Boolean).join(", ");
-        setSuccessLocation(detectedSummary || "Regional Location Located");
+        setSuccessLocation(
+          data.fallback
+            ? (data.country ? `Country detected (${data.country}). Please complete street, city & postal code manually.` : "Please enter your delivery address manually.")
+            : (detectedSummary || "Address Detected")
+        );
 
         // Small pause to allow user to see success state before closing
         setTimeout(() => {

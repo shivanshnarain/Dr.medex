@@ -447,31 +447,33 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 shadow-xs">
-      {/* ADDRESS CARD HEADING WITH EXPLICIT "USE MY CURRENT LOCATION" CTA */}
-      <div className="pb-3 mb-4 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2.5">
+    <section className="space-y-4">
+      {/* SECTION HEADING + SUBTLE FLOATING "USE MY CURRENT LOCATION" CTA BELOW */}
+      <div className="space-y-2.5 pb-2 border-b border-neutral-200">
         <div className="flex items-center gap-2">
-          <MapPin size={19} className="text-[#2D5A4A]" />
-          <h2 className="text-lg sm:text-xl font-extrabold text-[#171717] tracking-tight">
-            Delivery Address
+          <MapPin size={18} className="text-[#2D5A4A] shrink-0" />
+          <h2 className="text-base sm:text-lg font-bold tracking-wide uppercase text-[#171717]">
+            DELIVERY ADDRESS
           </h2>
         </div>
 
         {onDetectLocation && (
-          <button
-            type="button"
-            onClick={onDetectLocation}
-            disabled={isGeolocating}
-            className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#2D5A4A] hover:text-[#0D4C3C] bg-[#F4F7F2] hover:bg-[#EBF3E8] px-3 py-1.5 rounded-lg border border-[#7AA05A]/30 transition-all disabled:opacity-50 cursor-pointer shadow-2xs"
-            title="Detect delivery location using GPS / Network"
-          >
-            {isGeolocating ? (
-              <Loader2 size={14} className="animate-spin text-[#7AA05A]" />
-            ) : (
-              <MapPin size={14} className="text-[#7AA05A]" />
-            )}
-            <span>{isGeolocating ? "Detecting location..." : "Use My Current Location"}</span>
-          </button>
+          <div>
+            <button
+              type="button"
+              onClick={onDetectLocation}
+              disabled={isGeolocating}
+              className="animate-location-float inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#2D5A4A] hover:text-[#0D4C3C] bg-[#F4F7F2] hover:bg-[#EBF3E8] px-3.5 py-2 rounded-lg border border-[#7AA05A]/35 transition-colors disabled:opacity-50 cursor-pointer"
+              title="Detect delivery location using browser geolocation"
+            >
+              {isGeolocating ? (
+                <Loader2 size={15} className="animate-spin text-[#7AA05A] shrink-0" />
+              ) : (
+                <MapPin size={15} className="text-[#7AA05A] shrink-0" />
+              )}
+              <span>{isGeolocating ? "Detecting location..." : "Use My Current Location"}</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -599,7 +601,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
 
             {/* 5. Country * (195 Sovereign Countries Dropdown / Mobile Sheet) */}
             <div className="relative" ref={countryDropdownRef}>
-              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
+              <label className="block font-semibold text-sm text-[#171717] mb-1.5">
                 Country / Region <span className="text-red-500">*</span>
               </label>
 
@@ -754,7 +756,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 6. State / Province / Region * */}
             {activeCountry.hasStates !== false && (
               <div className="relative" ref={stateDropdownRef}>
-                <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
+                <label className="block font-semibold text-sm text-[#171717] mb-1.5">
                   {activeCountry.stateLabel || "State / Province / Region"} <span className="text-red-500">*</span>
                 </label>
 
@@ -886,7 +888,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 7. City / Locality * */}
             <div className="relative" ref={cityDropdownRef}>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
+                <label className="block font-semibold text-sm text-[#171717]">
                   City / Locality <span className="text-red-500">*</span>
                 </label>
                 {cities.length > 0 && (
@@ -1030,12 +1032,12 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 8. ZIP / Postal Code (with Suggestion Pills & Validation) */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
+                <label className="block font-semibold text-sm text-[#171717]">
                   {activeCountry.postalLabel || "Postal Code"}{" "}
                   {activeCountry.hasPostalCode ? (
                     <span className="text-red-500">*</span>
                   ) : (
-                    <span className="text-neutral-400 font-normal">(Optional / Not Required in {activeCountry.name})</span>
+                    <span className="text-neutral-400 text-xs font-normal">(Optional / Not Required in {activeCountry.name})</span>
                   )}
                 </label>
                 {activeCountry.hasPostalCode && (
@@ -1052,7 +1054,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                   value={data.postalCode || ""}
                   onChange={(e) => handlePostalChange(e.target.value)}
                   placeholder={activeCountry.postalPlaceholder}
-                  className={`w-full px-3.5 py-2.5 rounded-xl border text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none transition-all placeholder:text-[13px] placeholder:text-neutral-400 ${
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-[15px] text-[#111111] font-medium focus:outline-none transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 ${
                     postalError
                       ? "border-red-400 bg-red-50/20 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
                       : "border-neutral-300 bg-white focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20"
@@ -1094,7 +1096,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             {/* 9. Full Address * (with Country-Aware Autocomplete & Manual Entry) */}
             <div className="relative" ref={addressAutocompleteRef}>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-bold text-sm sm:text-[15px] text-[#171717]">
+                <label className="block font-semibold text-sm text-[#171717]">
                   Full Delivery Address <span className="text-red-500">*</span>
                 </label>
                 {isSearchingAddress && (
@@ -1114,7 +1116,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
                     if (addressSuggestions.length > 0) setShowAddressSuggestions(true);
                   }}
                   placeholder="Building number, street name, surgical wing or medical center"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400"
                 />
               </div>
 
@@ -1151,44 +1153,44 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
 
             {/* 10. Apartment / Suite / Department (Optional) */}
             <div>
-              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
-                Apartment / Suite / Department <span className="text-neutral-400 font-normal">(Optional)</span>
+              <label className="block font-semibold text-sm text-[#171717] mb-1.5">
+                Apartment / Suite / Department <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
               </label>
               <input
                 type="text"
                 value={data.additionalAddress || ""}
                 onChange={(e) => onChange({ additionalAddress: e.target.value })}
                 placeholder="Floor, suite, building, department, reception…"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400"
               />
             </div>
 
             {/* Optional Tax ID (VAT / GST) */}
             <div>
-              <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
-                VAT / GST / Tax ID <span className="text-neutral-400 font-normal">(Optional)</span>
+              <label className="block font-semibold text-sm text-[#171717] mb-1.5">
+                VAT / GST / Tax ID <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
               </label>
               <input
                 type="text"
                 value={data.taxId || ""}
                 onChange={(e) => onChange({ taxId: e.target.value })}
                 placeholder={getCountryTaxPlaceholder(activeCountry.code)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400 uppercase"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 uppercase"
               />
             </div>
 
             {/* 9. Delivery Instructions (Optional) */}
             {onDeliveryInstructionsChange && (
               <div>
-                <label className="block font-bold text-sm sm:text-[15px] text-[#171717] mb-1.5">
-                  Delivery Instructions <span className="text-neutral-400 font-normal">(Optional)</span>
+                <label className="block font-semibold text-sm text-[#171717] mb-1.5">
+                  Delivery Instructions <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
                 </label>
                 <textarea
                   rows={2}
                   value={deliveryInstructions || ""}
                   onChange={(e) => onDeliveryInstructionsChange(e.target.value)}
                   placeholder="Loading dock access, hospital receiving hours, contact extension…"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[16px] sm:text-[15px] text-[#171717] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-[13px] placeholder:text-neutral-400 resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 resize-none"
                 />
               </div>
             )}
@@ -1210,6 +1212,6 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
         )}
 
       </div>
-    </div>
+    </section>
   );
 };
