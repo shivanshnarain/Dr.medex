@@ -451,8 +451,8 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
       {/* SECTION HEADING + SUBTLE FLOATING "USE MY CURRENT LOCATION" CTA BELOW */}
       <div className="space-y-2.5 pb-2 border-b border-neutral-200">
         <div className="flex items-center gap-2">
-          <MapPin size={18} className="text-[#2D5A4A] shrink-0" />
-          <h2 className="text-base sm:text-lg font-bold tracking-wide uppercase text-[#171717]">
+          <MapPin size={18} className="text-[#7AA05A] shrink-0" />
+          <h2 className="text-base sm:text-lg font-bold tracking-wide uppercase text-[#7AA05A]">
             DELIVERY ADDRESS
           </h2>
         </div>

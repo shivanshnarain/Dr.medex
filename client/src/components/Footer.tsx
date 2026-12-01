@@ -146,7 +146,7 @@ export const Footer: React.FC = () => {
               <Link to="/" className="inline-flex flex-col leading-none select-none">
                 <div className="flex items-baseline tracking-tight font-black text-2xl sm:text-3xl">
                   <span className="text-[#2D5A4A]">DR.</span>
-                  <span className="text-[#7AA05A] tracking-wide ml-0.5">MEDEX</span>
+                  <span className="text-[#7AA05A] tracking-wide">MEDEX</span>
                 </div>
                 <span className="text-[9px] font-bold tracking-[0.18em] uppercase mt-1 text-neutral-500 whitespace-nowrap">
                   ADVANCING HEALTHCARE GLOBALLY

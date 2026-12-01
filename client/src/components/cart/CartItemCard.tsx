@@ -98,13 +98,6 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
             )}
           </div>
 
-          {/* Brand */}
-          {showBrand && (
-            <div className="mt-0.5 text-xs font-medium text-neutral-500">
-              {product.brand || "DR.MEDEX"}
-            </div>
-          )}
-
           {/* Price + Unit Price */}
           <div className="mt-1.5 flex items-baseline gap-2.5 flex-wrap">
             <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] font-mono">

@@ -1124,13 +1124,53 @@ async function getOrder(orderId) {
 /**
  * Address Management Service (MongoDB Atlas Collection: customer_addresses)
  */
+function normalizeAddressSegment(val) {
+  return String(val || "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+function getAddressDedupeKey(addr = {}) {
+  return [
+    normalizeAddressSegment(addr.fullName),
+    normalizeAddressSegment(addr.addressLine1),
+    normalizeAddressSegment(addr.addressLine2),
+    normalizeAddressSegment(addr.city),
+    normalizeAddressSegment(addr.state),
+    normalizeAddressSegment(addr.postalCode),
+    normalizeAddressSegment(addr.countryCode || addr.country)
+  ].join("|");
+}
+
+function deduplicateAddressList(list = []) {
+  if (!Array.isArray(list)) return [];
+  const seenKeys = new Map();
+  const result = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const key = getAddressDedupeKey(raw);
+    if (!key.replace(/\|/g, "")) continue;
+    const existingIdx = seenKeys.get(key);
+    if (existingIdx !== undefined) {
+      const prev = result[existingIdx];
+      const prevTs = new Date(prev.updatedAt || prev.createdAt || 0).getTime();
+      const curTs = new Date(raw.updatedAt || raw.createdAt || 0).getTime();
+      if (raw.isDefaultShipping || (!prev.isDefaultShipping && curTs > prevTs)) {
+        result[existingIdx] = raw;
+      }
+    } else {
+      seenKeys.set(key, result.length);
+      result.push(raw);
+    }
+  }
+  return result;
+}
+
 async function getCustomerAddresses(userId) {
   if (!userId) return [];
   try {
     const client = await getClient();
     const db = client.db(process.env.MONGODB_DB || "drmedex");
     const doc = await db.collection(ADDRESSES_COLLECTION).findOne({ userId: String(userId) });
-    return doc?.addresses || [];
+    return deduplicateAddressList(doc?.addresses || []);
   } catch (err) {
     console.warn("[AddressService] Error reading addresses:", err.message);
     return [];
@@ -1145,7 +1185,7 @@ async function saveCustomerAddress(userId, addressData) {
     const col = db.collection(ADDRESSES_COLLECTION);
 
     const doc = await col.findOne({ userId: String(userId) });
-    let addresses = doc?.addresses || [];
+    let addresses = deduplicateAddressList(doc?.addresses || []);
 
     const addressId = addressData.id || `addr-${Math.random().toString(36).substring(2, 10)}`;
     const now = new Date().toISOString();
@@ -1168,6 +1208,23 @@ async function saveCustomerAddress(userId, addressData) {
       createdAt: addressData.createdAt || now
     };
 
+    // Prevent duplicate address records using both ID and normalized address fingerprint
+    const incomingKey = getAddressDedupeKey(normalizedAddress);
+    const existingIdx = addresses.findIndex(
+      (a) => a.id === addressId || (incomingKey.replace(/\|/g, "") && getAddressDedupeKey(a) === incomingKey)
+    );
+
+    if (existingIdx !== -1) {
+      normalizedAddress.id = addresses[existingIdx].id || addressId;
+      normalizedAddress.createdAt = addresses[existingIdx].createdAt || now;
+      if (!normalizedAddress.isDefaultShipping && addresses[existingIdx].isDefaultShipping) {
+        normalizedAddress.isDefaultShipping = true;
+      }
+      if (!normalizedAddress.isDefaultBilling && addresses[existingIdx].isDefaultBilling) {
+        normalizedAddress.isDefaultBilling = true;
+      }
+    }
+
     // If marked as default, unset other defaults
     if (normalizedAddress.isDefaultShipping) {
       addresses = addresses.map(a => ({ ...a, isDefaultShipping: false }));
@@ -1176,7 +1233,6 @@ async function saveCustomerAddress(userId, addressData) {
       addresses = addresses.map(a => ({ ...a, isDefaultBilling: false }));
     }
 
-    const existingIdx = addresses.findIndex(a => a.id === addressId);
     if (existingIdx !== -1) {
       addresses[existingIdx] = normalizedAddress;
     } else {

@@ -7,13 +7,13 @@ import React from "react";
 export const BrandWordmark: React.FC<{ className?: string }> = ({ className = "" }) => (
   <span className={`inline-flex items-baseline ${className}`}>
     <span className="text-[#2D5A4A] font-extrabold">DR.</span>
-    <span className="text-[#7AA05A] font-extrabold ml-0.5">MEDEX</span>
+    <span className="text-[#7AA05A] font-extrabold">MEDEX</span>
   </span>
 );
 
 /**
  * Parses and renders product titles or strings containing "DR.MEDEX" or "DR. MEDEX",
- * styling "DR." in #2D5A4A and "MEDEX" in #7AA05A while preserving the rest of the text.
+ * styling "DR." in #2D5A4A and "MEDEX" in #7AA05A with no space between "DR." and "MEDEX".
  */
 export function renderBrandTitle(rawTitle: string | null | undefined): React.ReactNode {
   if (!rawTitle) return "";
@@ -27,7 +27,7 @@ export function renderBrandTitle(rawTitle: string | null | undefined): React.Rea
       <span className="inline whitespace-normal break-words">
         <span className="inline-flex items-baseline whitespace-nowrap">
           <span className="text-[#2D5A4A] font-extrabold">DR.</span>
-          <span className="text-[#7AA05A] font-extrabold ml-0.5">MEDEX</span>
+          <span className="text-[#7AA05A] font-extrabold">MEDEX</span>
         </span>
         {match[3] ? <>{" "}<span className="text-inherit">{match[3]}</span></> : null}
       </span>
@@ -44,7 +44,7 @@ export function renderBrandTitle(rawTitle: string | null | undefined): React.Rea
             return (
               <span key={idx} className="inline-flex items-baseline whitespace-nowrap font-extrabold">
                 <span className="text-[#2D5A4A]">DR.</span>
-                <span className="text-[#7AA05A] ml-0.5">MEDEX</span>
+                <span className="text-[#7AA05A]">MEDEX</span>
               </span>
             );
           }

@@ -51,7 +51,7 @@ export const Logo: React.FC<LogoProps> = ({
       <div className="flex flex-col leading-none">
         <div className="flex items-baseline tracking-tight font-black text-lg sm:text-2xl">
           <span className={`${isWhite ? "text-white" : isMonochrome ? "text-black" : "text-[#2D5A4A]"} transition-colors`}>DR.</span>
-          <span className={`${isWhite ? "text-white" : isMonochrome ? "text-black" : "text-[#7AA05A]"} transition-colors tracking-wide ml-0.5`}>
+          <span className={`${isWhite ? "text-white" : isMonochrome ? "text-black" : "text-[#7AA05A]"} transition-colors tracking-wide`}>
             MEDEX
           </span>
         </div>

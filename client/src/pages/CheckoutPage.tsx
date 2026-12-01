@@ -26,6 +26,7 @@ import { useCurrency } from "../context/CurrencyContext";
 import { useAuth } from "../context/AuthContext";
 import { buyNowLocationController } from "../services/buyNowLocationController";
 import { CartItemCard } from "../components/cart/CartItemCard";
+import { ConfirmCartDeleteDialog } from "../components/cart/ConfirmCartDeleteDialog";
 import { InternationalPhoneInput } from "../components/InternationalPhoneInput";
 import { SmartLocationPrompt, ResolvedLocationData } from "../components/SmartLocationPrompt";
 import { AmazonCascadingAddressForm } from "../components/AmazonCascadingAddressForm";
@@ -48,6 +49,48 @@ interface SavedAddressItem extends ShippingAddress {
   id: string;
   isDefaultShipping?: boolean;
   isDefaultBilling?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function normalizeCheckoutAddrPart(val?: string): string {
+  return String(val || "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+function getCheckoutAddressKey(addr: Partial<SavedAddressItem>): string {
+  return [
+    normalizeCheckoutAddrPart(addr.fullName),
+    normalizeCheckoutAddrPart(addr.addressLine1),
+    normalizeCheckoutAddrPart(addr.addressLine2),
+    normalizeCheckoutAddrPart(addr.city),
+    normalizeCheckoutAddrPart(addr.state),
+    normalizeCheckoutAddrPart(addr.postalCode),
+    normalizeCheckoutAddrPart(addr.countryCode || addr.country)
+  ].join("|");
+}
+
+function dedupeSavedAddresses(list: SavedAddressItem[]): SavedAddressItem[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Map<string, number>();
+  const out: SavedAddressItem[] = [];
+  for (const item of list) {
+    if (!item) continue;
+    const key = getCheckoutAddressKey(item);
+    if (!key.replace(/\|/g, "")) continue;
+    const idx = seen.get(key);
+    if (idx !== undefined) {
+      const prev = out[idx];
+      const prevTs = new Date(prev.updatedAt || prev.createdAt || 0).getTime();
+      const curTs = new Date(item.updatedAt || item.createdAt || 0).getTime();
+      if (item.isDefaultShipping || (!prev.isDefaultShipping && curTs > prevTs)) {
+        out[idx] = item;
+      }
+    } else {
+      seen.set(key, out.length);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 interface ProviderEligibilityInfo {
@@ -270,10 +313,40 @@ export const CheckoutPage: React.FC = () => {
   const [addressLine2, setAddressLine2] = useState(""); // Apartment / Suite / Department
   const [taxId, setTaxId] = useState("");
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
-  const [saveAddressToAccount, setSaveAddressToAccount] = useState(true);
+  const [saveAddressToAccount, setSaveAddressToAccount] = useState(false);
 
-  // Saved addresses for authenticated customers
+  // Saved addresses for authenticated customers (strictly deduplicated, max 2 distinct)
   const [savedAddresses, setSavedAddresses] = useState<SavedAddressItem[]>([]);
+  const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | null>(null);
+  const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
+  const [isDeletingCartItem, setIsDeletingCartItem] = useState(false);
+  const deliveryAddressSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const distinctSavedAddresses = useMemo(
+    () => dedupeSavedAddresses(savedAddresses).slice(0, 2),
+    [savedAddresses]
+  );
+
+  const handleRequestRemoveCartItem = (productId: string) => {
+    if (isDeletingCartItem) return;
+    setPendingDeleteProductId(productId);
+  };
+
+  const handleCancelDeleteCartItem = () => {
+    if (isDeletingCartItem) return;
+    setPendingDeleteProductId(null);
+  };
+
+  const handleConfirmDeleteCartItem = () => {
+    if (!pendingDeleteProductId || isDeletingCartItem) return;
+    setIsDeletingCartItem(true);
+    try {
+      removeFromCart(pendingDeleteProductId);
+      setPendingDeleteProductId(null);
+    } finally {
+      setIsDeletingCartItem(false);
+    }
+  };
 
   // Geolocation state
   const [showLocationPrompt, setShowLocationPrompt] = useState(false);
@@ -405,7 +478,7 @@ export const CheckoutPage: React.FC = () => {
         if (res.ok) {
           const data = await res.json();
           if (data.success && Array.isArray(data.addresses)) {
-            setSavedAddresses(data.addresses);
+            setSavedAddresses(dedupeSavedAddresses(data.addresses));
           }
         }
       } catch {}
@@ -943,7 +1016,23 @@ export const CheckoutPage: React.FC = () => {
   const handleContinueToPayment = async () => {
     if (!validateCheckoutForm()) return;
 
-    if (user?.id && saveAddressToAccount) {
+    // Checkout addresses remain temporary in frontend/session state by default.
+    // Only save if user explicitly opted in on a genuinely new, non-duplicate address.
+    const currentKey = getCheckoutAddressKey({
+      fullName: fullName.trim(),
+      addressLine1: addressLine1.trim(),
+      addressLine2: addressLine2.trim(),
+      city: city.trim(),
+      state: state.trim(),
+      postalCode: postalCode.trim(),
+      countryCode,
+      country: activeCountry.name
+    });
+    const alreadyExistsInSaved = savedAddresses.some(
+      (a) => getCheckoutAddressKey(a) === currentKey
+    );
+
+    if (user?.id && saveAddressToAccount && !selectedSavedAddressId && !alreadyExistsInSaved) {
       fetch("/api/customer/addresses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1542,12 +1631,12 @@ export const CheckoutPage: React.FC = () => {
                           handleContinueToPayment();
                         }
                       }}
-                      className={`inline-flex items-center gap-1.5 py-1 text-xs sm:text-sm tracking-wider transition-colors whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 py-1 tracking-wider transition-colors whitespace-nowrap ${
                         stepItem.current
-                          ? "text-[#2D5A4A] font-extrabold border-b-2 border-[#7AA05A]"
+                          ? "text-sm sm:text-base text-[#7AA05A] font-extrabold"
                           : stepItem.completed
-                          ? "text-[#2D5A4A] font-bold"
-                          : "text-neutral-400 font-semibold"
+                          ? "text-xs sm:text-sm text-[#2D5A4A] font-bold"
+                          : "text-xs sm:text-sm text-neutral-400 font-semibold"
                       } ${stepItem.clickable ? "cursor-pointer hover:opacity-80" : "cursor-not-allowed"}`}
                     >
                       {stepItem.completed && (
@@ -1584,7 +1673,7 @@ export const CheckoutPage: React.FC = () => {
         {currentStep === 1 && (
           <div className="space-y-5 animate-in fade-in duration-200">
             <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 border-b border-dotted border-[#7AA05A]/50">
-              <h1 className="text-2xl sm:text-3xl font-black text-[#171717] tracking-tight">
+              <h1 className="text-2xl sm:text-3xl font-black text-[#2D5A4A] tracking-tight">
                 My Cart
               </h1>
               <Link
@@ -1604,9 +1693,9 @@ export const CheckoutPage: React.FC = () => {
                   <CartItemCard
                     item={it}
                     showUnitPrice={true}
-                    showBrand={true}
+                    showBrand={false}
                     onUpdateQuantity={updateQuantity}
-                    onRemove={removeFromCart}
+                    onRemove={handleRequestRemoveCartItem}
                   />
                 </React.Fragment>
               ))}
@@ -1668,8 +1757,8 @@ export const CheckoutPage: React.FC = () => {
             <section className="pb-6 border-b border-neutral-200 space-y-4">
               <div className="pb-2 border-b border-neutral-200 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <User size={18} className="text-[#2D5A4A] shrink-0" />
-                  <h2 className="text-base sm:text-lg font-bold tracking-wide uppercase text-[#171717]">
+                  <User size={18} className="text-[#7AA05A] shrink-0" />
+                  <h2 className="text-base sm:text-lg font-bold tracking-wide uppercase text-[#7AA05A]">
                     CUSTOMER INFORMATION
                   </h2>
                 </div>
@@ -1741,101 +1830,152 @@ export const CheckoutPage: React.FC = () => {
             </section>
 
             {/* SECTION B — DELIVERY ADDRESS (Non-card clean section) */}
-            <AmazonCascadingAddressForm
-              step={2}
-              data={{
-                firstName: fullName.trim().split(/\s+/)[0] || "",
-                lastName: fullName.trim().split(/\s+/).slice(1).join(" ") || "",
-                fullName,
-                phone,
-                phoneCountryCode: activeCountry.dialCode,
-                phoneIso: countryCode,
-                country: activeCountry.name,
-                countryCode,
-                state,
-                stateCode,
-                city,
-                postalCode,
-                email,
-                streetAddress: addressLine1,
-                additionalAddress: addressLine2,
-                taxId
-              }}
-              onChange={(updated) => {
-                if (updated.countryCode !== undefined) {
-                  setCountryCode(updated.countryCode);
+            <div ref={deliveryAddressSectionRef}>
+              <AmazonCascadingAddressForm
+                step={2}
+                data={{
+                  firstName: fullName.trim().split(/\s+/)[0] || "",
+                  lastName: fullName.trim().split(/\s+/).slice(1).join(" ") || "",
+                  fullName,
+                  phone,
+                  phoneCountryCode: activeCountry.dialCode,
+                  phoneIso: countryCode,
+                  country: activeCountry.name,
+                  countryCode,
+                  state,
+                  stateCode,
+                  city,
+                  postalCode,
+                  email,
+                  streetAddress: addressLine1,
+                  additionalAddress: addressLine2,
+                  taxId
+                }}
+                onChange={(updated) => {
+                  if (updated.countryCode !== undefined) {
+                    setCountryCode(updated.countryCode);
+                    setLocationNotice(null);
+                  }
+                  if (updated.state !== undefined) {
+                    setState(updated.state);
+                    setLocationNotice(null);
+                  }
+                  if (updated.stateCode !== undefined) setStateCode(updated.stateCode);
+                  if (updated.city !== undefined) setCity(updated.city);
+                  if (updated.postalCode !== undefined) setPostalCode(updated.postalCode);
+                  if (updated.streetAddress !== undefined) setAddressLine1(updated.streetAddress);
+                  if (updated.additionalAddress !== undefined) setAddressLine2(updated.additionalAddress);
+                  if (updated.taxId !== undefined) setTaxId(updated.taxId);
+                }}
+                onCountryChange={(selected) => {
+                  setCountryCode(selected.code);
+                  if (selected.currency && selected.currency !== currentCurrency) {
+                    setCurrencyManually(selected.currency);
+                  }
                   setLocationNotice(null);
-                }
-                if (updated.state !== undefined) {
-                  setState(updated.state);
-                  setLocationNotice(null);
-                }
-                if (updated.stateCode !== undefined) setStateCode(updated.stateCode);
-                if (updated.city !== undefined) setCity(updated.city);
-                if (updated.postalCode !== undefined) setPostalCode(updated.postalCode);
-                if (updated.streetAddress !== undefined) setAddressLine1(updated.streetAddress);
-                if (updated.additionalAddress !== undefined) setAddressLine2(updated.additionalAddress);
-                if (updated.taxId !== undefined) setTaxId(updated.taxId);
-              }}
-              onCountryChange={(selected) => {
-                setCountryCode(selected.code);
-                if (selected.currency && selected.currency !== currentCurrency) {
-                  setCurrencyManually(selected.currency);
-                }
-                setLocationNotice(null);
-              }}
-              isGeolocating={isGeolocating}
-              onDetectLocation={handleDirectDetectLocation}
-              locationNotice={locationNotice}
-              onDismissLocationNotice={() => setLocationNotice(null)}
-              deliveryInstructions={deliveryInstructions}
-              onDeliveryInstructionsChange={setDeliveryInstructions}
-              saveAddressToAccount={user?.id ? saveAddressToAccount : undefined}
-              onSaveAddressChange={user?.id ? setSaveAddressToAccount : undefined}
-              topSlot={
-                savedAddresses.length > 0 ? (
-                  <div className="mb-4 pb-4 border-b border-neutral-100">
-                    <div className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">
-                      Saved Addresses
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {savedAddresses.slice(0, 4).map((addr) => {
-                        const isMatched =
-                          addr.addressLine1 === addressLine1 &&
-                          addr.city === city &&
-                          addr.postalCode === postalCode;
-                        return (
+                }}
+                isGeolocating={isGeolocating}
+                onDetectLocation={() => {
+                  setSelectedSavedAddressId(null);
+                  setSaveAddressToAccount(false);
+                  handleDirectDetectLocation();
+                }}
+                locationNotice={locationNotice}
+                onDismissLocationNotice={() => setLocationNotice(null)}
+                deliveryInstructions={deliveryInstructions}
+                onDeliveryInstructionsChange={setDeliveryInstructions}
+                saveAddressToAccount={user?.id ? saveAddressToAccount : undefined}
+                onSaveAddressChange={user?.id ? setSaveAddressToAccount : undefined}
+                topSlot={
+                  distinctSavedAddresses.length > 0 ? (
+                    <div className="mb-4 pb-4 border-b border-neutral-100">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">
+                          Saved Addresses
+                        </span>
+                        {selectedSavedAddressId && (
                           <button
-                            key={addr.id}
                             type="button"
                             onClick={() => {
-                              if (addr.fullName) setFullName(addr.fullName);
-                              if (addr.phone) setPhone(addr.phone);
-                              if (addr.countryCode) setCountryCode(addr.countryCode);
-                              setState(addr.state || "");
-                              setCity(addr.city || "");
-                              setPostalCode(addr.postalCode || "");
-                              setAddressLine1(addr.addressLine1 || "");
-                              setAddressLine2(addr.addressLine2 || "");
+                              setSelectedSavedAddressId(null);
+                              setSaveAddressToAccount(false);
+                              setAddressLine1("");
+                              setAddressLine2("");
+                              setCity("");
+                              setState("");
+                              setPostalCode("");
                             }}
-                            className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
-                              isMatched
-                                ? "border-[#7AA05A] bg-[#F4F7F2]/60 ring-1 ring-[#7AA05A]/30"
-                                : "border-neutral-200 hover:border-neutral-300 bg-white"
-                            }`}
+                            className="text-2xs font-semibold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline cursor-pointer"
                           >
-                            <div className="font-bold text-xs text-[#171717] truncate">{addr.fullName}</div>
-                            <div className="text-2xs text-neutral-500 truncate mt-0.5">
-                              {addr.addressLine1}, {addr.city}, {addr.postalCode}
-                            </div>
+                            Enter Different Address
                           </button>
-                        );
-                      })}
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {distinctSavedAddresses.map((addr) => {
+                          const isMatched =
+                            selectedSavedAddressId === addr.id ||
+                            (normalizeCheckoutAddrPart(addr.addressLine1) === normalizeCheckoutAddrPart(addressLine1) &&
+                              normalizeCheckoutAddrPart(addr.city) === normalizeCheckoutAddrPart(city) &&
+                              normalizeCheckoutAddrPart(addr.postalCode) === normalizeCheckoutAddrPart(postalCode));
+                          const applySavedAddress = () => {
+                            if (addr.fullName) setFullName(addr.fullName);
+                            if (addr.phone) setPhone(addr.phone);
+                            if (addr.countryCode) setCountryCode(addr.countryCode);
+                            setState(addr.state || "");
+                            setCity(addr.city || "");
+                            setPostalCode(addr.postalCode || "");
+                            setAddressLine1(addr.addressLine1 || "");
+                            setAddressLine2(addr.addressLine2 || "");
+                            setSelectedSavedAddressId(addr.id);
+                            setSaveAddressToAccount(false);
+                          };
+                          return (
+                            <div
+                              key={addr.id}
+                              onClick={applySavedAddress}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  applySavedAddress();
+                                }
+                              }}
+                              className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-2 ${
+                                isMatched
+                                  ? "border-[#7AA05A] bg-[#F4F7F2]/60 ring-1 ring-[#7AA05A]/30"
+                                  : "border-neutral-200 hover:border-neutral-300 bg-white"
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-bold text-xs text-[#171717] truncate">{addr.fullName}</div>
+                                <div className="text-2xs text-neutral-500 truncate mt-0.5">
+                                  {[addr.addressLine1, addr.city, addr.postalCode].filter(Boolean).join(", ")}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  applySavedAddress();
+                                  const streetInput = deliveryAddressSectionRef.current?.querySelector<HTMLInputElement>("input[type='text']");
+                                  streetInput?.focus();
+                                }}
+                                className="inline-flex items-center gap-1 text-2xs font-bold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline shrink-0 cursor-pointer py-0.5 px-1"
+                              >
+                                <Edit3 size={11} />
+                                <span>Edit</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ) : null
-              }
-            />
+                  ) : null
+                }
+              />
+            </div>
 
             <div className="flex justify-end pt-2">
               <button
@@ -1855,25 +1995,32 @@ export const CheckoutPage: React.FC = () => {
            ======================================================== */}
         {currentStep === 3 && paymentSubView === "details" && (
           <div className="space-y-6 animate-in fade-in duration-200">
-            {/* SECTION A — COMPACT DELIVERY SUMMARY (Icon inline before "Deliver To") */}
+            {/* SECTION A — COMPACT 4-LINE DELIVERY SUMMARY */}
             <section className="px-3.5 py-3 rounded-xl bg-neutral-50/75 border border-neutral-200/70">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0 flex-1">
+                  {/* Line 1: Icon + Deliver To */}
                   <div className="flex items-start gap-2">
-                    <MapPin size={16} className="text-[#2D5A4A] shrink-0 mt-0.5" />
-                    <div className="text-sm leading-snug text-neutral-600 min-w-0">
-                      <span className="font-bold text-neutral-600">Deliver To: </span>
-                      <span className="font-normal text-neutral-600">
-                        {fullName}{phone ? `, ${phone}` : ""}
-                      </span>
+                    <MapPin size={15} className="text-[#2D5A4A] shrink-0 mt-0.5" />
+                    <div className="text-xs sm:text-[13px] leading-snug text-neutral-600 min-w-0 break-words">
+                      <span className="font-bold text-neutral-700">Deliver To: </span>
+                      <span className="font-normal text-neutral-600">{fullName}</span>
                     </div>
                   </div>
+                  {/* Line 2: Phone number */}
+                  {phone && (
+                    <p className="text-xs sm:text-[13px] font-normal text-neutral-600 leading-snug pl-6">
+                      {phone}
+                    </p>
+                  )}
+                  {/* Line 3: Email address */}
                   {email && (
-                    <p className="text-xs sm:text-[13px] font-normal text-neutral-500 pl-6 break-all">
+                    <p className="text-xs sm:text-[13px] font-normal text-neutral-500 leading-snug pl-6 break-all">
                       {email}
                     </p>
                   )}
-                  <p className="text-xs sm:text-[13px] font-normal text-neutral-600 leading-relaxed pl-6">
+                  {/* Line 4: Complete delivery address */}
+                  <p className="text-xs sm:text-[13px] font-normal text-neutral-600 leading-relaxed pl-6 break-words">
                     {[addressLine1, addressLine2, city, postalCode, state, activeCountry.name]
                       .filter(Boolean)
                       .join(", ")}
@@ -2285,7 +2432,18 @@ export const CheckoutPage: React.FC = () => {
         <SmartLocationPrompt
           isOpen={showLocationPrompt}
           onClose={() => setShowLocationPrompt(false)}
-          onLocationDetected={(loc) => handleLocationDetected(loc, true)}
+          onLocationDetected={(loc) => {
+            setSelectedSavedAddressId(null);
+            setSaveAddressToAccount(false);
+            handleLocationDetected(loc, true);
+          }}
+        />
+
+        <ConfirmCartDeleteDialog
+          isOpen={Boolean(pendingDeleteProductId)}
+          isDeleting={isDeletingCartItem}
+          onCancel={handleCancelDeleteCartItem}
+          onConfirm={handleConfirmDeleteCartItem}
         />
       </div>
     </div>

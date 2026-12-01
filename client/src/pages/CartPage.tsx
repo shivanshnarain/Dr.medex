@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ShoppingCart, ArrowRight } from "lucide-react";
 import { useCart } from "../context/CartContext";
 import { useCurrency } from "../context/CurrencyContext";
 import { CartItemCard } from "../components/cart/CartItemCard";
+import { ConfirmCartDeleteDialog } from "../components/cart/ConfirmCartDeleteDialog";
 
 export const CartPage: React.FC = () => {
   const navigate = useNavigate();
@@ -16,6 +17,29 @@ export const CartPage: React.FC = () => {
     discountUSD
   } = useCart();
   const { formatPrice } = useCurrency();
+  const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
+
+  const handleRequestRemove = useCallback((productId: string) => {
+    if (isDeletingItem) return;
+    setPendingDeleteProductId(productId);
+  }, [isDeletingItem]);
+
+  const handleCancelDelete = useCallback(() => {
+    if (isDeletingItem) return;
+    setPendingDeleteProductId(null);
+  }, [isDeletingItem]);
+
+  const handleConfirmDelete = useCallback(() => {
+    if (!pendingDeleteProductId || isDeletingItem) return;
+    setIsDeletingItem(true);
+    try {
+      removeFromCart(pendingDeleteProductId);
+      setPendingDeleteProductId(null);
+    } finally {
+      setIsDeletingItem(false);
+    }
+  }, [pendingDeleteProductId, isDeletingItem, removeFromCart]);
 
   const finalSubtotalUSD = Math.max(0, baseSubtotalUSD - discountUSD);
   const hasValidCartItems = items.length > 0 && items.every((it) => Boolean(it.product?.id) && it.quantity >= 1);
@@ -48,7 +72,7 @@ export const CartPage: React.FC = () => {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Clean Minimal Cart Heading & Continue Shopping */}
         <div className="flex flex-wrap items-baseline justify-between gap-3 pb-3 mb-5 border-b border-dotted border-[#7AA05A]/50">
-          <h1 className="text-2xl sm:text-3xl font-black text-[#171717] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-black text-[#2D5A4A] tracking-tight">
             My Cart
           </h1>
 
@@ -82,10 +106,10 @@ export const CartPage: React.FC = () => {
               )}
               <CartItemCard
                 item={item}
-                showBrand={true}
+                showBrand={false}
                 showUnitPrice={true}
                 onUpdateQuantity={updateQuantity}
-                onRemove={removeFromCart}
+                onRemove={handleRequestRemove}
               />
             </React.Fragment>
           ))}
@@ -158,6 +182,13 @@ export const CartPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <ConfirmCartDeleteDialog
+        isOpen={Boolean(pendingDeleteProductId)}
+        isDeleting={isDeletingItem}
+        onCancel={handleCancelDelete}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 };
