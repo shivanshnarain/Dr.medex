@@ -499,6 +499,12 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
                           onMouseEnter={() => setHoverRating(starVal)}
                           onMouseLeave={() => setHoverRating(null)}
                           onClick={() => {
+                            if (selectedSuggestionId) {
+                              setSelectedSuggestionId(null);
+                              setIsAiSelected(false);
+                              setReviewText("");
+                              setReviewTitle("");
+                            }
                             setRating(starVal);
                             poolIndexRef.current = 0;
                             loadSuggestions(starVal, false);
@@ -528,78 +534,93 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
             {/* Suggestions Header Row */}
             <div className="flex items-center justify-between gap-2 mt-3 mb-2 flex-wrap">
               <h4 className="font-bold text-xs sm:text-[13px] text-[#2D5A4A]">
-                Based on your rating, here are some suggested reviews for you:
+                {selectedSuggestionId
+                  ? "Suggested review selected — edit or confirm below to submit:"
+                  : "Based on your rating, here are some suggested reviews for you:"}
               </h4>
 
-              <button
-                type="button"
-                onClick={handleRefreshSuggestions}
-                disabled={isLoadingSuggestions}
-                className="bg-[#E8F1E9] hover:bg-[#DCEADA] text-[#2D5A4A] text-2xs sm:text-xs font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-              >
-                <RefreshCw size={12} className={isLoadingSuggestions ? "animate-spin" : ""} />
-                <span>{isLoadingSuggestions ? "Refreshing..." : "Refresh Suggestions"}</span>
-              </button>
+              {selectedSuggestionId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSuggestionId(null);
+                    setIsAiSelected(false);
+                  }}
+                  className="bg-[#E8F1E9] hover:bg-[#DCEADA] text-[#2D5A4A] text-2xs sm:text-xs font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <RefreshCw size={12} />
+                  <span>Choose Another Suggestion</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRefreshSuggestions}
+                  disabled={isLoadingSuggestions}
+                  className="bg-[#E8F1E9] hover:bg-[#DCEADA] text-[#2D5A4A] text-2xs sm:text-xs font-semibold px-2.5 py-1 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} className={isLoadingSuggestions ? "animate-spin" : ""} />
+                  <span>{isLoadingSuggestions ? "Refreshing..." : "Refresh Suggestions"}</span>
+                </button>
+              )}
             </div>
 
-            {/* Suggestions Cards Grid (3 columns on desktop, 2 on tablet, 1 on mobile) */}
-            {isLoadingSuggestions ? (
-              <div className="p-6 text-center text-neutral-500 bg-neutral-50 rounded-xl flex items-center justify-center gap-2 border border-neutral-200/60 my-1">
-                <Loader2 size={16} className="animate-spin text-[#2D5A4A]" />
-                <span className="text-xs font-semibold">Generating fresh {rating}-star suggestions...</span>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-2.5">
-                {suggestions.slice(0, 6).map((suggestion) => {
-                  const isSelected = selectedSuggestionId === suggestion.id;
-                  return (
-                    <div
-                      key={suggestion.id}
-                      onClick={() => handleAddSuggestion(suggestion)}
-                      className={`relative overflow-hidden rounded-xl p-2.5 sm:p-3 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[66px] sm:min-h-[70px] select-none border ${
-                        isSelected
-                          ? "bg-[#2D5A4A] border-[#2D5A4A] text-white shadow-md ring-1 ring-[#2D5A4A]"
-                          : "bg-white border-[#7AA05A]/70 hover:border-[#7AA05A] text-[#171717] hover:shadow-xs"
-                      }`}
-                      role="button"
-                      aria-pressed={isSelected}
-                      aria-label={`Select review suggestion: ${suggestion.text}`}
-                    >
-                      {/* Top row: 5 small yellow/gold stars + Indicator */}
-                      <div className="flex items-center justify-between gap-1 relative z-10">
-                        <div className="flex items-center gap-0.5">
-                          {[1, 2, 3, 4, 5].map((s) => (
-                            <Star key={s} size={11} className="text-[#F59E0B] fill-[#F59E0B]" />
-                          ))}
-                        </div>
-                        <div
-                          className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors shrink-0 ${
-                            isSelected
-                              ? "bg-white text-[#2D5A4A] shadow-xs"
-                              : "border border-[#7AA05A] text-[#7AA05A] hover:bg-[#7AA05A]/10"
-                          }`}
-                          aria-hidden="true"
-                        >
-                          {isSelected ? (
-                            <Check size={12} strokeWidth={3} />
-                          ) : (
-                            <Plus size={12} strokeWidth={2.5} />
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Suggestion text: clean high contrast, 1-2 lines */}
-                      <p
-                        className={`text-2xs sm:text-[12px] font-medium leading-snug mt-1 relative z-10 ${
-                          isSelected ? "text-white" : "text-[#171717]"
+            {/* Suggestions Cards Grid (hidden once a suggestion is selected; keeps white bg + light green border + green checkmark) */}
+            {!selectedSuggestionId && (
+              isLoadingSuggestions ? (
+                <div className="p-6 text-center text-neutral-500 bg-neutral-50 rounded-xl flex items-center justify-center gap-2 border border-neutral-200/60 my-1">
+                  <Loader2 size={16} className="animate-spin text-[#2D5A4A]" />
+                  <span className="text-xs font-semibold">Generating fresh {rating}-star suggestions...</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-2.5">
+                  {suggestions.slice(0, 6).map((suggestion) => {
+                    const isSelected = selectedSuggestionId === suggestion.id;
+                    const displayRating = Math.max(1, Math.min(5, Math.round(rating)));
+                    return (
+                      <div
+                        key={suggestion.id}
+                        onClick={() => handleAddSuggestion(suggestion)}
+                        className={`relative overflow-hidden rounded-xl p-2.5 sm:p-3 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between min-h-[66px] sm:min-h-[70px] select-none bg-white border ${
+                          isSelected
+                            ? "border-[#7AA05A] ring-1 ring-[#7AA05A] text-[#171717] shadow-xs"
+                            : "border-[#7AA05A]/70 hover:border-[#7AA05A] text-[#171717] hover:shadow-xs"
                         }`}
+                        role="button"
+                        aria-pressed={isSelected}
+                        aria-label={`Select review suggestion: ${suggestion.text}`}
                       >
-                        {suggestion.text}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
+                        {/* Top row: dynamic N orange stars matching selected rating + Top-right Check / Plus */}
+                        <div className="flex items-center justify-between gap-1 relative z-10">
+                          <div className="flex items-center gap-0.5" aria-label={`${displayRating} out of 5 stars`}>
+                            {Array.from({ length: displayRating }, (_, idx) => (
+                              <Star key={idx + 1} size={11} className="text-[#F59E0B] fill-[#F59E0B]" />
+                            ))}
+                          </div>
+                          <div
+                            className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                              isSelected
+                                ? "bg-[#E8F1E9] border border-[#7AA05A] text-[#167A4A]"
+                                : "border border-[#7AA05A] text-[#7AA05A] hover:bg-[#7AA05A]/10"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {isSelected ? (
+                              <Check size={12} strokeWidth={3} className="text-[#167A4A]" />
+                            ) : (
+                              <Plus size={12} strokeWidth={2.5} />
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Suggestion text: readable black text */}
+                        <p className="text-2xs sm:text-[12px] font-medium leading-snug mt-1 relative z-10 text-[#171717]">
+                          {suggestion.text}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
             )}
 
             {/* OR Divider */}

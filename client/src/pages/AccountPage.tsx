@@ -743,28 +743,36 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               <div className="w-16 h-16 rounded-2xl bg-[#2D5A4A] text-white flex items-center justify-center font-bold text-2xl shadow-xs">
                 {user?.fullName ? user.fullName.charAt(0).toUpperCase() : "C"}
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-2xs font-extrabold uppercase tracking-wider text-[#7AA05A]">
                   Welcome Back
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-black text-[#111111] tracking-tight">
-                  Hi, {firstName}!
+                <h1 className="text-2xl sm:text-3xl font-black text-[#111111] tracking-tight break-words">
+                  Hi, {user?.fullName || firstName}!
                 </h1>
-                <div className="text-xs text-neutral-500 mt-1 flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-neutral-800">{user?.fullName}</span>
-                  <span>•</span>
-                  <span>{user?.email}</span>
+                <div className="text-xs sm:text-[13px] text-neutral-600 mt-1.5 space-y-0.5">
+                  <div className="break-all">{user?.email}</div>
                   {user?.phone && (
-                    <>
-                      <span>•</span>
-                      <span>{user?.phone}</span>
-                    </>
+                    <div className="font-medium text-neutral-700">{user.phone}</div>
                   )}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {/* Edit Profile Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("profile");
+                  document.getElementById("account-tab-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+                className="px-4 py-2.5 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Edit2 size={13} />
+                <span>Edit Profile</span>
+              </button>
+
               {/* Explore Products Button */}
               <Link
                 to="/shop-all"
@@ -795,29 +803,36 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </div>
           </div>
 
-          {/* Quick KPI stats */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6 pt-6 border-t border-[#EAEAEA] text-center">
-            <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-              <div className="text-xl font-black text-[#111111] font-mono">{orders.length}</div>
-              <div className="text-3xs font-semibold uppercase text-neutral-400 mt-0.5">Total Orders</div>
+          {/* Country & Currency Selector Bar */}
+          <div className="mt-5 pt-5 border-t border-[#EAEAEA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs font-semibold text-neutral-600">
+              Delivery &amp; Pricing Country
+              <span className="ml-2 text-2xs font-bold text-[#2D5A4A] bg-[#EAF5EF] px-2 py-0.5 rounded-full">
+                {currentCountry.currency} ({currentCountry.symbol})
+              </span>
             </div>
-            <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-              <div className="text-xl font-black text-[#111111] font-mono">{quotes.length}</div>
-              <div className="text-3xs font-semibold uppercase text-neutral-400 mt-0.5">B2B RFQ Quotes</div>
-            </div>
-            <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-              <div className="text-xl font-black text-[#111111] font-mono">{wishlist.length}</div>
-              <div className="text-3xs font-semibold uppercase text-neutral-400 mt-0.5">Saved Equipment</div>
-            </div>
-            <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-              <div className="text-xl font-black text-[#1F7A4D] font-mono">{currentCountry.name}</div>
-              <div className="text-3xs font-semibold uppercase text-neutral-400 mt-0.5">Delivery Country</div>
+            <div className="w-full sm:w-72">
+              <label htmlFor="account-country-select" className="sr-only">
+                Select delivery and pricing country
+              </label>
+              <select
+                id="account-country-select"
+                value={currentCountry.code}
+                onChange={(e) => setCountry(e.target.value)}
+                className="w-full px-3 py-2 border border-[#EAEAEA] hover:border-[#7AA05A] rounded-xl bg-white text-xs font-bold text-[#111111] focus:outline-none focus:border-[#2D5A4A] transition-colors cursor-pointer"
+              >
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.flag} {c.name} — {c.currency} ({c.symbol})
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </div>
 
         {/* Account Tabbed Navigation */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div id="account-tab-panel" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Navigation Sidebar (3 cols) */}
           <div className="lg:col-span-3 bg-white rounded-xl border border-[#EAEAEA] p-3 shadow-2xs space-y-1">
             <button

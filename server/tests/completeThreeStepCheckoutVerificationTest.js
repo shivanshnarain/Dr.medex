@@ -71,7 +71,7 @@ async function run() {
   assert.strictEqual(intlPayPalOnly.providers.RAZORPAY.eligible, false);
   pass("Case 2: International US (no Razorpay intl capability) enables ONLY PayPal (USD)");
 
-  const intlBoth = paymentEligibilityService.evaluateEligibility({
+  const intlUK = paymentEligibilityService.evaluateEligibility({
     shippingCountryCode: "GB",
     billingCountryCode: "GB",
     requestedCurrency: "GBP",
@@ -82,13 +82,13 @@ async function run() {
       razorpayInternationalEnabled: true
     }
   });
-  assert.strictEqual(intlBoth.transactionType, "INTERNATIONAL");
-  assert.deepStrictEqual(intlBoth.eligibleProviders, ["RAZORPAY", "PAYPAL"]);
-  assert.strictEqual(intlBoth.providers.RAZORPAY.currency, "GBP");
-  assert.strictEqual(intlBoth.providers.PAYPAL.currency, "GBP");
-  pass("Case 3: International UK (with Razorpay intl enabled) enables BOTH Razorpay & PayPal");
+  assert.strictEqual(intlUK.transactionType, "INTERNATIONAL");
+  assert.deepStrictEqual(intlUK.eligibleProviders, ["PAYPAL"]);
+  assert.strictEqual(intlUK.providers.RAZORPAY.eligible, false);
+  assert.strictEqual(intlUK.providers.PAYPAL.currency, "GBP");
+  pass("Case 3: International UK hides Razorpay even if intl flag set and enables ONLY eligible PayPal (GBP)");
 
-  const intlRazorpayOnly = paymentEligibilityService.evaluateEligibility({
+  const intlUAEBlockedPP = paymentEligibilityService.evaluateEligibility({
     shippingCountryCode: "AE",
     billingCountryCode: "AE",
     requestedCurrency: "AED",
@@ -99,10 +99,11 @@ async function run() {
       razorpayInternationalEnabled: true
     }
   });
-  assert.deepStrictEqual(intlRazorpayOnly.eligibleProviders, ["RAZORPAY"]);
-  assert.strictEqual(intlRazorpayOnly.providers.RAZORPAY.currency, "AED");
-  assert.strictEqual(intlRazorpayOnly.providers.PAYPAL.eligible, false);
-  pass("Case 4: International UAE (PayPal unconfigured + Razorpay intl enabled) enables ONLY Razorpay");
+  assert.deepStrictEqual(intlUAEBlockedPP.eligibleProviders, []);
+  assert.strictEqual(intlUAEBlockedPP.providers.RAZORPAY.eligible, false);
+  assert.strictEqual(intlUAEBlockedPP.providers.PAYPAL.eligible, false);
+  assert.ok(intlUAEBlockedPP.unavailableReason && intlUAEBlockedPP.unavailableReason.length > 10);
+  pass("Case 4: International UAE with PayPal unconfigured hides Razorpay and returns unavailableReason");
 
   const sanctioned = paymentEligibilityService.evaluateEligibility({
     shippingCountryCode: "IR",

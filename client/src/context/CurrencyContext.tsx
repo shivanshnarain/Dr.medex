@@ -121,6 +121,16 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       try {
         localStorage.setItem("drmedex_country", selected.code);
         localStorage.setItem("drmedex_currency", selected.currency);
+        // Keep active checkout draft country aligned without triggering any server/DB writes
+        const rawDraft = localStorage.getItem("drmedex_guest_checkout_v4");
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft);
+          if (parsedDraft && typeof parsedDraft === "object") {
+            parsedDraft.countryCode = selected.code;
+            parsedDraft.country = selected.name;
+            localStorage.setItem("drmedex_guest_checkout_v4", JSON.stringify(parsedDraft));
+          }
+        }
       } catch (err) {
         console.warn("[CurrencyContext] Failed to save country:", err);
       }

@@ -61,6 +61,7 @@ interface AmazonCascadingAddressFormProps {
   onDeliveryInstructionsChange?: (val: string) => void;
   saveAddressToAccount?: boolean;
   onSaveAddressChange?: (val: boolean) => void;
+  showOptionalFields?: boolean;
   topSlot?: React.ReactNode;
 }
 
@@ -91,6 +92,7 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
   onDeliveryInstructionsChange,
   saveAddressToAccount,
   onSaveAddressChange,
+  showOptionalFields = true,
   topSlot
 }) => {
   const allCountries = useMemo(() => getAllCountries(), []);
@@ -1152,47 +1154,51 @@ export const AmazonCascadingAddressForm: React.FC<AmazonCascadingAddressFormProp
             </div>
 
             {/* 10. Apartment / Suite / Department (Optional) */}
-            <div>
-              <label className="block font-semibold text-sm text-[#171717] mb-1.5">
-                Apartment / Suite / Department <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                value={data.additionalAddress || ""}
-                onChange={(e) => onChange({ additionalAddress: e.target.value })}
-                placeholder="Floor, suite, building, department, reception…"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400"
-              />
-            </div>
+            {showOptionalFields && (
+              <>
+                <div>
+                  <label className="block font-semibold text-sm text-[#171717] mb-1.5">
+                    Apartment / Suite / Department <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={data.additionalAddress || ""}
+                    onChange={(e) => onChange({ additionalAddress: e.target.value })}
+                    placeholder="Floor, suite, building, department, reception…"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400"
+                  />
+                </div>
 
-            {/* Optional Tax ID (VAT / GST) */}
-            <div>
-              <label className="block font-semibold text-sm text-[#171717] mb-1.5">
-                VAT / GST / Tax ID <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
-              </label>
-              <input
-                type="text"
-                value={data.taxId || ""}
-                onChange={(e) => onChange({ taxId: e.target.value })}
-                placeholder={getCountryTaxPlaceholder(activeCountry.code)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 uppercase"
-              />
-            </div>
+                {/* Optional Tax ID (VAT / GST) */}
+                <div>
+                  <label className="block font-semibold text-sm text-[#171717] mb-1.5">
+                    VAT / GST / Tax ID <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={data.taxId || ""}
+                    onChange={(e) => onChange({ taxId: e.target.value })}
+                    placeholder={getCountryTaxPlaceholder(activeCountry.code)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 uppercase"
+                  />
+                </div>
 
-            {/* 9. Delivery Instructions (Optional) */}
-            {onDeliveryInstructionsChange && (
-              <div>
-                <label className="block font-semibold text-sm text-[#171717] mb-1.5">
-                  Delivery Instructions <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
-                </label>
-                <textarea
-                  rows={2}
-                  value={deliveryInstructions || ""}
-                  onChange={(e) => onDeliveryInstructionsChange(e.target.value)}
-                  placeholder="Loading dock access, hospital receiving hours, contact extension…"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 resize-none"
-                />
-              </div>
+                {/* 9. Delivery Instructions (Optional) */}
+                {onDeliveryInstructionsChange && (
+                  <div>
+                    <label className="block font-semibold text-sm text-[#171717] mb-1.5">
+                      Delivery Instructions <span className="text-neutral-400 text-xs font-normal">(Optional)</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={deliveryInstructions || ""}
+                      onChange={(e) => onDeliveryInstructionsChange(e.target.value)}
+                      placeholder="Loading dock access, hospital receiving hours, contact extension…"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-[15px] text-[#111111] font-medium focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all placeholder:text-xs sm:placeholder:text-[13px] placeholder:text-neutral-400 resize-none"
+                    />
+                  </div>
+                )}
+              </>
             )}
 
             {onSaveAddressChange && (

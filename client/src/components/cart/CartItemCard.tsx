@@ -100,7 +100,7 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
 
           {/* Price + Unit Price */}
           <div className="mt-1.5 flex items-baseline gap-2.5 flex-wrap">
-            <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] font-mono">
+            <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] tabular-nums">
               {formatPrice(lineTotalPrice)}
             </span>
             {showUnitPrice && quantity > 1 && (

@@ -959,16 +959,32 @@ export const AdminSettingsPage: React.FC = () => {
   const [mongoStatus, setMongoStatus] = useState<any>(null);
   const [aiStatus, setAiStatus] = useState<any>(null);
   const [cldUsage, setCldUsage] = useState<any>(null);
+  const [shippingConfig, setShippingConfig] = useState({
+    enabled: false,
+    chargeType: "FREE" as "FREE" | "FIXED" | "WEIGHT_BASED" | "DIMENSION_BASED",
+    fixedAmountINR: 0,
+    weightBaseChargeINR: 0,
+    weightThresholdKg: 5,
+    weightAdditionalPerUnitINR: 0,
+    weightUnitKg: 1,
+    dimensionBaseChargeINR: 0,
+    dimensionDivisor: 5000,
+    dimensionRatePerUnitINR: 0,
+    explanation: ""
+  });
+  const [isSavingShipping, setIsSavingShipping] = useState(false);
+  const [shippingSaveNotice, setShippingSaveNotice] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const loadSettings = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [fxRes, mRes, aiRes, cRes] = await Promise.all([
+      const [fxRes, mRes, aiRes, cRes, shipRes] = await Promise.all([
         fetch("/api/currency/rates").catch(() => null),
         adminFetch("/api/admin/mongodb/status").catch(() => null),
         adminFetch("/api/admin/ai/status").catch(() => null),
-        adminFetch("/api/admin/cloudinary/usage").catch(() => null)
+        adminFetch("/api/admin/cloudinary/usage").catch(() => null),
+        adminFetch("/api/admin/shipping-config").catch(() => null)
       ]);
       if (fxRes && fxRes.ok) {
         const d = await fxRes.json().catch(() => null);
@@ -987,10 +1003,40 @@ export const AdminSettingsPage: React.FC = () => {
         const d = await cRes.json().catch(() => null);
         if (d?.usage) setCldUsage(d.usage);
       }
+      if (shipRes && shipRes.ok) {
+        const d = await shipRes.json().catch(() => null);
+        if (d?.config) {
+          setShippingConfig((prev) => ({ ...prev, ...d.config }));
+        }
+      }
     } finally {
       setIsLoading(false);
     }
   }, [adminFetch]);
+
+  const handleSaveShippingConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingShipping) return;
+    setIsSavingShipping(true);
+    setShippingSaveNotice(null);
+    try {
+      const res = await adminFetch("/api/admin/shipping-config", {
+        method: "PUT",
+        body: JSON.stringify(shippingConfig)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data.config) {
+        setShippingConfig((prev) => ({ ...prev, ...data.config }));
+        setShippingSaveNotice("Delivery charge rules saved successfully.");
+      } else {
+        setShippingSaveNotice(data?.message || "Failed to update delivery charge rules.");
+      }
+    } catch {
+      setShippingSaveNotice("Network error saving delivery charge settings.");
+    } finally {
+      setIsSavingShipping(false);
+    }
+  };
 
   useEffect(() => {
     loadSettings();
@@ -1077,6 +1123,199 @@ export const AdminSettingsPage: React.FC = () => {
             <span>View Audit Trail</span>
           </Link>
         </div>
+
+        {/* Shipping & Delivery Charge Management */}
+        <form onSubmit={handleSaveShippingConfig} className="bg-white rounded-xl border border-neutral-300 overflow-hidden shadow-xs">
+          <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold uppercase font-mono text-neutral-900">
+                Shipping &amp; Delivery Charge Settings
+              </h3>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                Server-enforced delivery fee rules in base INR (automatically converted to checkout currency).
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-neutral-800 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={shippingConfig.enabled}
+                onChange={(e) => setShippingConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+                className="w-4 h-4 rounded accent-[#2D5A4A]"
+              />
+              <span>{shippingConfig.enabled ? "Delivery Charge Enabled" : "Disabled (Free Delivery)"}</span>
+            </label>
+          </div>
+
+          <div className="p-6 space-y-5 text-xs">
+            {shippingSaveNotice && (
+              <div className="p-3 rounded-lg bg-[#EAF5EF] border border-[#2D5A4A]/25 text-[#145A38] font-semibold">
+                {shippingSaveNotice}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block font-bold text-neutral-700 mb-1.5">Delivery Charge Type</label>
+                <select
+                  value={shippingConfig.chargeType}
+                  onChange={(e) =>
+                    setShippingConfig((prev) => ({
+                      ...prev,
+                      chargeType: e.target.value as any
+                    }))
+                  }
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold text-neutral-900 focus:outline-none focus:border-[#2D5A4A]"
+                >
+                  <option value="FREE">Free Delivery</option>
+                  <option value="FIXED">Fixed Delivery Charge</option>
+                  <option value="WEIGHT_BASED">Weight-Based Delivery Charge</option>
+                  <option value="DIMENSION_BASED">Dimension-Based Delivery Charge</option>
+                </select>
+              </div>
+
+              {shippingConfig.chargeType === "FIXED" && (
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1.5">Fixed Charge Amount (INR)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={shippingConfig.fixedAmountINR}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, fixedAmountINR: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white text-neutral-900 focus:outline-none focus:border-[#2D5A4A]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {shippingConfig.chargeType === "WEIGHT_BASED" && (
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 p-4 rounded-lg bg-neutral-50 border border-neutral-200">
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Base Charge (INR)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={shippingConfig.weightBaseChargeINR}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, weightBaseChargeINR: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Weight Threshold (kg)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.1"
+                    value={shippingConfig.weightThresholdKg}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, weightThresholdKg: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Unit Size (kg)</label>
+                  <input
+                    type="number"
+                    min={0.1}
+                    step="0.1"
+                    value={shippingConfig.weightUnitKg}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, weightUnitKg: Number(e.target.value) || 1 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Extra Charge / Unit (INR)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={shippingConfig.weightAdditionalPerUnitINR}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, weightAdditionalPerUnitINR: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+              </div>
+            )}
+
+            {shippingConfig.chargeType === "DIMENSION_BASED" && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-lg bg-neutral-50 border border-neutral-200">
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Base Charge (INR)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={shippingConfig.dimensionBaseChargeINR}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, dimensionBaseChargeINR: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Volumetric Divisor (cm³/kg)</label>
+                  <input
+                    type="number"
+                    min={100}
+                    step="100"
+                    value={shippingConfig.dimensionDivisor}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, dimensionDivisor: Number(e.target.value) || 5000 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1">Rate per Vol. Unit (INR)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={shippingConfig.dimensionRatePerUnitINR}
+                    onChange={(e) =>
+                      setShippingConfig((prev) => ({ ...prev, dimensionRatePerUnitINR: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-bold text-neutral-700 mb-1.5">
+                Delivery Explanation <span className="font-normal text-neutral-400">(Shown below Delivery Charge in Checkout)</span>
+              </label>
+              <input
+                type="text"
+                maxLength={400}
+                value={shippingConfig.explanation}
+                onChange={(e) => setShippingConfig((prev) => ({ ...prev, explanation: e.target.value }))}
+                placeholder="Delivery charges are calculated according to package weight and destination."
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white text-neutral-900 focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={isSavingShipping}
+                className="px-5 py-2.5 bg-[#2D5A4A] hover:bg-[#1f4135] text-white font-bold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isSavingShipping ? "Saving Settings..." : "Save Delivery Charge Settings"}
+              </button>
+            </div>
+          </div>
+        </form>
 
         {/* Multi-Currency FX Rates */}
         <div className="bg-white rounded-xl border border-neutral-300 overflow-hidden shadow-xs">

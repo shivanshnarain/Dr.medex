@@ -45,54 +45,6 @@ declare global {
   }
 }
 
-interface SavedAddressItem extends ShippingAddress {
-  id: string;
-  isDefaultShipping?: boolean;
-  isDefaultBilling?: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-function normalizeCheckoutAddrPart(val?: string): string {
-  return String(val || "").toLowerCase().trim().replace(/\s+/g, " ");
-}
-
-function getCheckoutAddressKey(addr: Partial<SavedAddressItem>): string {
-  return [
-    normalizeCheckoutAddrPart(addr.fullName),
-    normalizeCheckoutAddrPart(addr.addressLine1),
-    normalizeCheckoutAddrPart(addr.addressLine2),
-    normalizeCheckoutAddrPart(addr.city),
-    normalizeCheckoutAddrPart(addr.state),
-    normalizeCheckoutAddrPart(addr.postalCode),
-    normalizeCheckoutAddrPart(addr.countryCode || addr.country)
-  ].join("|");
-}
-
-function dedupeSavedAddresses(list: SavedAddressItem[]): SavedAddressItem[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Map<string, number>();
-  const out: SavedAddressItem[] = [];
-  for (const item of list) {
-    if (!item) continue;
-    const key = getCheckoutAddressKey(item);
-    if (!key.replace(/\|/g, "")) continue;
-    const idx = seen.get(key);
-    if (idx !== undefined) {
-      const prev = out[idx];
-      const prevTs = new Date(prev.updatedAt || prev.createdAt || 0).getTime();
-      const curTs = new Date(item.updatedAt || item.createdAt || 0).getTime();
-      if (item.isDefaultShipping || (!prev.isDefaultShipping && curTs > prevTs)) {
-        out[idx] = item;
-      }
-    } else {
-      seen.set(key, out.length);
-      out.push(item);
-    }
-  }
-  return out;
-}
-
 interface ProviderEligibilityInfo {
   eligible: boolean;
   currency: string | null;
@@ -152,14 +104,23 @@ function getOrCreateCheckoutSessionId(): string {
   }
 }
 
-// Authentic Colourful PayPal Brand Logo
-const PayPalBrandLogo: React.FC<{ className?: string }> = ({ className = "h-6 w-auto" }) => (
-  <svg className={className} viewBox="0 0 112 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="PayPal">
-    <path d="M12.8 2.5H4.2a1.4 1.4 0 00-1.38 1.16L.2 21.6a.9.9 0 00.89 1.05h3.6a.9.9 0 00.89-.76l1-6.3a.9.9 0 01.89-.76h2.1c4.8 0 8.5-1.9 9.6-7.5.5-2.4.1-4-1-5.1-1.1-1.2-3-1.8-6.3-1.8z" fill="#003087" />
-    <path d="M16.9 7.6c-.5 2.4-2 4-4.5 4h-2.1a.9.9 0 00-.89.76l-1 6.3a.9.9 0 01-.89.76H4.6l-.9 5.8a.9.9 0 00.89 1.05h4.1a1.4 1.4 0 001.38-1.16l1-6a.9.9 0 01.89-.76h2.1c4.2 0 7.5-1.7 8.4-6.6.4-2.1.2-3.6-.6-4.6a4.5 4.5 0 00-.8-.6z" fill="#0079C1" />
-    <path d="M16.1 7a6 6 0 00-1-.16h-5.6a.9.9 0 00-.89.76l-1 6.3a.9.9 0 01-.89.76H4.7a.9.9 0 00-.89 1.05l.8 5.1h3.9a.9.9 0 00.89-.76l1-6.3a.9.9 0 01.89-.76h2.1c4.2 0 7.5-1.7 8.4-6.6.2-1.2.2-2.1-.1-2.8a4.5 4.5 0 00-1-1z" fill="#00457C" />
-    <text x="29" y="20" fontFamily="system-ui, -apple-system, sans-serif" fontWeight="900" fontSize="18" fill="#003087">Pay</text>
-    <text x="63" y="20" fontFamily="system-ui, -apple-system, sans-serif" fontWeight="900" fontSize="18" fill="#0079C1">Pal</text>
+// Official PayPal Brand Logo SVG (Double-P Monogram + PayPal Wordmark)
+const PayPalBrandLogo: React.FC<{ className?: string }> = ({ className = "h-7 w-auto" }) => (
+  <svg className={className} viewBox="0 0 118 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="PayPal">
+    <path d="M9.6 3.2h7.6c4.2 0 6.8 2 6.1 6.1-.8 4.9-4.1 7.4-8.4 7.4H12l-1.4 8.6a.9.9 0 01-.9.75H6.1a.7.7 0 01-.7-.82L8.7 4.08a1 1 0 01.9-.88z" fill="#003087" />
+    <path d="M23.5 9.1c.2-1.1 0-1.9-.4-2.6-.7 3.8-3.3 5.9-7.5 5.9H13L11.3 23h-2l-.5 3a.7.7 0 00.7.8h3.2a.9.9 0 00.9-.75l1-6.5h2.2c4.1 0 7-2 7.8-6.4.4-1.8.2-3.1-.1-4.1z" fill="#0079C1" />
+    <path d="M12.9 12.4h2.7c3.6 0 6-1.6 7-5 .5-.2.5.4.6.8-.9 3.7-3.6 5.6-7.7 5.6h-2.8l-.8 4.9h-.9l.9-6.3z" fill="#00457C" />
+    <path d="M35.5 7.4h5.9c3.1 0 4.9 1.6 4.5 4.4-.5 3.1-2.8 4.8-6.1 4.8h-2.1l-.9 5.4h-3l1.7-14.6zm3.3 6.7h1.6c1.6 0 2.5-.8 2.7-2.2.2-1.2-.5-1.9-2-1.9h-1.6l-.7 4.1zm11.2-3.4c2.8 0 4.4 1.3 4.1 3.7l-1.1 7.6h-2.7l.2-1.2c-.9.9-2 1.4-3.4 1.4-2 0-3.3-1.2-3-3.1.3-2.2 2.2-3.4 5.5-3.4h1.6l.1-.6c.2-1-.4-1.6-1.7-1.6-1 0-2 .3-3 .8l-.5-2.1c1.3-.9 2.7-1.5 4-1.5zm1.2 6.8h-1.2c-1.5 0-2.4.5-2.6 1.4-.1.7.4 1.2 1.2 1.2 1.2 0 2.3-.9 2.6-2.2v-.4zm6.4-6.6l1.7 7.1 3.1-7.1h3l-5.7 12c-.9 1.9-1.9 2.6-3.7 2.6-.5 0-1.1-.1-1.6-.2l.5-2.2c.3.1.6.1.9.1.7 0 1.1-.3 1.5-1.1l.4-.8-3.1-10.4h3z" fill="#003087" />
+    <path d="M68.2 7.4h5.9c3.1 0 4.9 1.6 4.5 4.4-.5 3.1-2.8 4.8-6.1 4.8h-2.1l-.9 5.4h-3l1.7-14.6zm3.3 6.7h1.6c1.6 0 2.5-.8 2.7-2.2.2-1.2-.5-1.9-2-1.9h-1.6l-.7 4.1zm11.2-3.4c2.8 0 4.4 1.3 4.1 3.7l-1.1 7.6h-2.7l.2-1.2c-.9.9-2 1.4-3.4 1.4-2 0-3.3-1.2-3-3.1.3-2.2 2.2-3.4 5.5-3.4h1.6l.1-.6c.2-1-.4-1.6-1.7-1.6-1 0-2 .3-3 .8l-.5-2.1c1.3-.9 2.7-1.5 4-1.5zm1.2 6.8h-1.2c-1.5 0-2.4.5-2.6 1.4-.1.7.4 1.2 1.2 1.2 1.2 0 2.3-.9 2.6-2.2v-.4zm7.7-10.4h2.9L92.2 22h-2.9l2.3-14.9z" fill="#0079C1" />
+  </svg>
+);
+
+// Official Razorpay Prism Brand Mark SVG
+const RazorpayBrandMark: React.FC<{ className?: string }> = ({ className = "h-7 w-7" }) => (
+  <svg className={className} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Razorpay">
+    <rect width="32" height="32" rx="7" fill="#072654" />
+    <path d="M18.6 6L11.4 20.5H15.8L18.4 15.2L22 6H18.6Z" fill="#3395FF" />
+    <path d="M12.6 15.8L9 25.5H13.3L16.7 18.8L12.6 15.8Z" fill="#FFFFFF" />
   </svg>
 );
 
@@ -176,34 +137,35 @@ const DebitCardMethodIcon: React.FC = () => (
     <rect x="3" y="7" width="30" height="22" rx="4" fill="#1D4ED8" />
     <rect x="3" y="12" width="30" height="4" fill="#0F172A" />
     <rect x="7" y="19" width="7.5" height="5" rx="1" fill="#F59E0B" />
-    <circle cx="24.5" cy="22.5" r="2.75" fill="#EF4444" />
-    <circle cx="27.5" cy="22.5" r="2.75" fill="#FBBF24" fillOpacity="0.92" />
+    <circle cx="24.5" cy="22.5" r="2.75" fill="#EB001B" />
+    <circle cx="27.5" cy="22.5" r="2.75" fill="#F79E1B" fillOpacity="0.92" />
   </svg>
 );
 
 const NetBankingMethodIcon: React.FC = () => (
   <svg className="w-8 h-8" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <polygon points="18,4 32,12 4,12" fill="#0D4C3C" />
-    <rect x="7" y="14" width="4" height="11" rx="1" fill="#2D5A4A" />
-    <rect x="16" y="14" width="4" height="11" rx="1" fill="#2D5A4A" />
-    <rect x="25" y="14" width="4" height="11" rx="1" fill="#2D5A4A" />
-    <rect x="4" y="27" width="28" height="3.5" rx="1.5" fill="#7AA05A" />
+    <polygon points="18,4 32,12 4,12" fill="#072654" />
+    <rect x="7" y="14" width="4" height="11" rx="1" fill="#2B84EA" />
+    <rect x="16" y="14" width="4" height="11" rx="1" fill="#2B84EA" />
+    <rect x="25" y="14" width="4" height="11" rx="1" fill="#2B84EA" />
+    <rect x="4" y="27" width="28" height="3.5" rx="1.5" fill="#072654" />
   </svg>
 );
 
-// Authentic Supported Payment Logos Row for Razorpay Payment Card (no individual icon boxes)
+// Authentic Supported Payment SVG Logos Row for Razorpay Card (consistent proportions, official brand colors)
 const RazorpaySupportedLogosRow: React.FC = () => (
-  <div className="flex items-center justify-between sm:justify-start gap-2.5 sm:gap-4 pt-3 mt-3 border-t border-[#2B84EA]/15 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-    {/* PhonePe */}
-    <span className="inline-flex items-center gap-1 shrink-0" title="PhonePe">
+  <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-4 pt-3 mt-3 border-t border-[#2B84EA]/15 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    {/* PhonePe Authentic SVG Logo */}
+    <span className="inline-flex items-center gap-1.5 shrink-0" title="PhonePe">
       <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <circle cx="12" cy="12" r="11" fill="#5F259F" />
-        <path d="M15.8 7.5h-2.1l-2.9 4.7V7.5H8.9v9h1.9v-3.1l2.8-4.1v7.2h1.9V7.5h.3z" fill="#FFFFFF" />
+        <path d="M6.5 8.5H17.5M14.2 8.5V16.8M14.2 10.6C13.6 10.3 12.9 10.2 12.1 10.2C10.1 10.2 8.7 11.4 8.7 13.1C8.7 14.7 10.1 15.8 11.9 15.8C12.8 15.8 13.6 15.4 14.2 14.9" stroke="#FFFFFF" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M12.2 5.4L14.3 8.4" stroke="#FFFFFF" strokeWidth="1.65" strokeLinecap="round" />
       </svg>
-      <span className="text-[10px] font-bold text-[#5F259F]">PhonePe</span>
+      <span className="text-[11px] font-bold text-[#5F259F]">PhonePe</span>
     </span>
 
-    {/* Google Pay */}
+    {/* Google Pay SVG Logo */}
     <span className="inline-flex items-center gap-1 shrink-0" title="Google Pay">
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.3z" fill="#4285F4" />
@@ -211,13 +173,16 @@ const RazorpaySupportedLogosRow: React.FC = () => (
         <path d="M6.2 13.7c-.2-.6-.3-1.2-.3-1.7s.1-1.1.3-1.7V7.7H2.9C2.3 9 2 10.5 2 12s.3 3 .9 4.3l3.3-2.6z" fill="#FBBC05" />
         <path d="M12 6c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8 2 4.6 4.3 2.9 7.7l3.3 2.6C7 7.8 9.3 6 12 6z" fill="#EA4335" />
       </svg>
-      <span className="text-[10px] font-bold text-neutral-700">GPay</span>
+      <span className="text-[11px] font-bold text-[#3C4043]">GPay</span>
     </span>
 
-    {/* Paytm */}
+    {/* Paytm Authentic SVG Badge */}
     <span className="inline-flex items-center shrink-0" title="Paytm">
-      <span className="text-[11px] font-black tracking-tight text-[#002970]">Pay</span>
-      <span className="text-[11px] font-black tracking-tight text-[#00BAF2]">tm</span>
+      <svg className="h-4 w-auto" viewBox="0 0 64 20" fill="none" aria-hidden="true">
+        <path d="M2 14V4h4.4c2.1 0 3.4 1.1 3.4 2.9 0 1.9-1.3 3-3.4 3H4.3V14H2zm2.3-6h1.9c.9 0 1.4-.4 1.4-1.1s-.5-1.1-1.4-1.1H4.3V8zm6.7 6c-1.4 0-2.3-.8-2.3-2 0-1.3 1-2.1 2.7-2.2l1.6-.1v-.3c0-.7-.4-1-1.2-1-.6 0-1.1.2-1.4.6l-1.5-.9c.6-.9 1.6-1.4 3-1.4 2 0 3.2 1 3.2 2.9V14h-2.1v-.8c-.5.6-1.2.9-2 .9zm.6-1.6c.8 0 1.4-.5 1.4-1.2v-.4l-1.3.1c-.7 0-1.1.3-1.1.8 0 .4.4.7 1 .7zm6.7 4.2l.8-2.1-2.7-7.7h2.3l1.5 5 1.5-5h2.2l-3.4 9.8h-2.2z" fill="#002970" />
+        <path d="M30.5 14.1c-1.7 0-2.5-.8-2.5-2.5V8.5h-1.2V6.8H28V4.8h2.2v2h1.6v1.7h-1.6v2.9c0 .6.3.9.9.9.3 0 .5 0 .8-.1v1.7c-.4.1-.9.2-1.4.2zm3-.1V6.8h2.1v.9c.5-.7 1.2-1.1 2.1-1.1 1 0 1.7.4 2.1 1.2.6-.8 1.4-1.2 2.4-1.2 1.5 0 2.5 1 2.5 2.7V14h-2.2V9.7c0-.9-.4-1.4-1.1-1.4-.8 0-1.2.6-1.2 1.5V14h-2.1V9.7c0-.9-.4-1.4-1.1-1.4-.8 0-1.3.6-1.3 1.5V14h-2.2z" fill="#00BAF2" />
+        <rect x="2" y="16.5" width="43" height="2" rx="1" fill="#00BAF2" />
+      </svg>
     </span>
 
     {/* UPI */}
@@ -229,15 +194,15 @@ const RazorpaySupportedLogosRow: React.FC = () => (
       <span className="text-[10px] font-extrabold text-neutral-700">UPI</span>
     </span>
 
-    {/* Debit / Credit Cards */}
+    {/* Debit / Credit Cards (Visa & Mastercard) */}
     <span className="inline-flex items-center gap-1 shrink-0" title="Debit & Credit Cards">
-      <svg className="w-5 h-4" viewBox="0 0 28 20" fill="none" aria-hidden="true">
-        <rect width="28" height="20" rx="3" fill="#1D4ED8" />
-        <rect y="4.5" width="28" height="3" fill="#0F172A" />
-        <circle cx="19" cy="13.5" r="2.2" fill="#EF4444" />
-        <circle cx="21.5" cy="13.5" r="2.2" fill="#FBBF24" />
+      <svg className="w-6 h-4" viewBox="0 0 32 20" fill="none" aria-hidden="true">
+        <rect width="32" height="20" rx="3" fill="#1A1F71" />
+        <circle cx="19" cy="10" r="4.2" fill="#EB001B" />
+        <circle cx="24" cy="10" r="4.2" fill="#F79E1B" fillOpacity="0.92" />
+        <path d="M5 13.5L7 6.5H9.2L7.2 13.5H5ZM10.8 6.5L9.2 13.5H7.2" fill="#FFFFFF" />
       </svg>
-      <span className="text-[10px] font-semibold text-neutral-600">Cards</span>
+      <span className="text-[10px] font-semibold text-neutral-700">Cards</span>
     </span>
 
     {/* Net Banking */}
@@ -249,7 +214,7 @@ const RazorpaySupportedLogosRow: React.FC = () => (
         <rect x="17" y="10" width="2.5" height="7" fill="#2B84EA" />
         <rect x="2.5" y="18.5" width="19" height="2.5" rx="1" fill="#0C2340" />
       </svg>
-      <span className="text-[10px] font-semibold text-neutral-600">NetBanking</span>
+      <span className="text-[10px] font-semibold text-neutral-700">NetBanking</span>
     </span>
   </div>
 );
@@ -313,19 +278,10 @@ export const CheckoutPage: React.FC = () => {
   const [addressLine2, setAddressLine2] = useState(""); // Apartment / Suite / Department
   const [taxId, setTaxId] = useState("");
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
-  const [saveAddressToAccount, setSaveAddressToAccount] = useState(false);
-
-  // Saved addresses for authenticated customers (strictly deduplicated, max 2 distinct)
-  const [savedAddresses, setSavedAddresses] = useState<SavedAddressItem[]>([]);
-  const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | null>(null);
+  const [serverShippingINR, setServerShippingINR] = useState<number>(0);
+  const [shippingExplanation, setShippingExplanation] = useState<string>("");
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
   const [isDeletingCartItem, setIsDeletingCartItem] = useState(false);
-  const deliveryAddressSectionRef = useRef<HTMLDivElement | null>(null);
-
-  const distinctSavedAddresses = useMemo(
-    () => dedupeSavedAddresses(savedAddresses).slice(0, 2),
-    [savedAddresses]
-  );
 
   const handleRequestRemoveCartItem = (productId: string) => {
     if (isDeletingCartItem) return;
@@ -389,7 +345,7 @@ export const CheckoutPage: React.FC = () => {
     return Math.min(raw, maxDiscountINR);
   }, [subtotalINR, appliedCoupon, exchangeRates]);
 
-  const shippingCostINR = selectedShippingMethod.costUSD / (exchangeRates["USD"] || 0.01156);
+  const shippingCostINR = serverShippingINR;
   const taxINR = 0;
   const grandTotalINR = Math.max(0, subtotalINR - discountINR + shippingCostINR + taxINR);
 
@@ -466,25 +422,35 @@ export const CheckoutPage: React.FC = () => {
     } catch {}
   }, [user?.id, fullName, email, phone, activeCountry.name, countryCode, state, stateCode, city, postalCode, addressLine1, addressLine2, taxId, deliveryInstructions]);
 
-  // Load saved addresses for authenticated customer
+  // Recalculate trusted server delivery charge whenever items, quantities, destination, or currency changes
   useEffect(() => {
-    async function loadSaved() {
-      if (!user?.id) {
-        setSavedAddresses([]);
-        return;
-      }
-      try {
-        const res = await fetch(`/api/customer/addresses?userId=${encodeURIComponent(user.id)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && Array.isArray(data.addresses)) {
-            setSavedAddresses(dedupeSavedAddresses(data.addresses));
-          }
-        }
-      } catch {}
+    let cancelled = false;
+    if (items.length === 0) {
+      setServerShippingINR(0);
+      setShippingExplanation("");
+      return;
     }
-    loadSaved();
-  }, [user?.id]);
+    fetch("/api/shipping/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity })),
+        shippingCountryCode: countryCode || currentCountry?.code || "IN",
+        currency: currentCurrency || "INR"
+      })
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.success) {
+          setServerShippingINR(Number(data.shippingINR || 0));
+          setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [items, countryCode, currentCountry?.code, currentCurrency]);
 
   // Pure live step validation (enforces step progression & prevents skipping steps)
   const isCartStepValid = useMemo(
@@ -1016,44 +982,7 @@ export const CheckoutPage: React.FC = () => {
   const handleContinueToPayment = async () => {
     if (!validateCheckoutForm()) return;
 
-    // Checkout addresses remain temporary in frontend/session state by default.
-    // Only save if user explicitly opted in on a genuinely new, non-duplicate address.
-    const currentKey = getCheckoutAddressKey({
-      fullName: fullName.trim(),
-      addressLine1: addressLine1.trim(),
-      addressLine2: addressLine2.trim(),
-      city: city.trim(),
-      state: state.trim(),
-      postalCode: postalCode.trim(),
-      countryCode,
-      country: activeCountry.name
-    });
-    const alreadyExistsInSaved = savedAddresses.some(
-      (a) => getCheckoutAddressKey(a) === currentKey
-    );
-
-    if (user?.id && saveAddressToAccount && !selectedSavedAddressId && !alreadyExistsInSaved) {
-      fetch("/api/customer/addresses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user.id,
-          address: {
-            fullName: fullName.trim(),
-            phone: phone.trim(),
-            addressLine1: addressLine1.trim(),
-            addressLine2: addressLine2.trim(),
-            city: city.trim(),
-            state: state.trim(),
-            postalCode: postalCode.trim(),
-            country: activeCountry.name,
-            countryCode,
-            isDefaultShipping: savedAddresses.length === 0
-          }
-        })
-      }).catch(() => {});
-    }
-
+    // Checkout delivery details remain strictly in temporary checkout state (no profile saved-address persistence)
     setErrorMessage("");
     setCurrentStep(3);
     setPaymentSubView("details");
@@ -1706,23 +1635,30 @@ export const CheckoutPage: React.FC = () => {
             <div className="space-y-2.5 text-sm">
               <div className="flex items-center justify-between text-neutral-600">
                 <span>Subtotal</span>
-                <span className="font-semibold text-[#171717] font-mono">{formatPrice(subtotalINR)}</span>
+                <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(subtotalINR)}</span>
               </div>
               {appliedCoupon && discountINR > 0 && (
                 <div className="flex items-center justify-between text-emerald-700">
                   <span>Discount</span>
-                  <span className="font-semibold font-mono">−{formatPrice(discountINR)}</span>
+                  <span className="font-semibold tabular-nums">−{formatPrice(discountINR)}</span>
                 </div>
               )}
-              <div className="flex items-center justify-between text-neutral-600">
-                <span>Delivery Charge</span>
-                <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
-                  {shippingCostINR > 0 ? formatPrice(shippingCostINR) : "FREE"}
-                </span>
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between text-neutral-600">
+                  <span>Delivery Charge</span>
+                  {shippingCostINR > 0 ? (
+                    <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingCostINR)}</span>
+                  ) : (
+                    <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">FREE</span>
+                  )}
+                </div>
+                {shippingExplanation && (
+                  <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
+                )}
               </div>
               <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
-                <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
-                <span className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
+                <span className="text-lg sm:text-xl font-extrabold text-[#DC2626]">Total</span>
+                <span className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums">
                   {formatPrice(grandTotalINR)}
                 </span>
               </div>
@@ -1829,153 +1765,56 @@ export const CheckoutPage: React.FC = () => {
               </div>
             </section>
 
-            {/* SECTION B — DELIVERY ADDRESS (Non-card clean section) */}
-            <div ref={deliveryAddressSectionRef}>
-              <AmazonCascadingAddressForm
-                step={2}
-                data={{
-                  firstName: fullName.trim().split(/\s+/)[0] || "",
-                  lastName: fullName.trim().split(/\s+/).slice(1).join(" ") || "",
-                  fullName,
-                  phone,
-                  phoneCountryCode: activeCountry.dialCode,
-                  phoneIso: countryCode,
-                  country: activeCountry.name,
-                  countryCode,
-                  state,
-                  stateCode,
-                  city,
-                  postalCode,
-                  email,
-                  streetAddress: addressLine1,
-                  additionalAddress: addressLine2,
-                  taxId
-                }}
-                onChange={(updated) => {
-                  if (updated.countryCode !== undefined) {
-                    setCountryCode(updated.countryCode);
-                    setLocationNotice(null);
-                  }
-                  if (updated.state !== undefined) {
-                    setState(updated.state);
-                    setLocationNotice(null);
-                  }
-                  if (updated.stateCode !== undefined) setStateCode(updated.stateCode);
-                  if (updated.city !== undefined) setCity(updated.city);
-                  if (updated.postalCode !== undefined) setPostalCode(updated.postalCode);
-                  if (updated.streetAddress !== undefined) setAddressLine1(updated.streetAddress);
-                  if (updated.additionalAddress !== undefined) setAddressLine2(updated.additionalAddress);
-                  if (updated.taxId !== undefined) setTaxId(updated.taxId);
-                }}
-                onCountryChange={(selected) => {
-                  setCountryCode(selected.code);
-                  if (selected.currency && selected.currency !== currentCurrency) {
-                    setCurrencyManually(selected.currency);
-                  }
+            {/* SECTION B — DELIVERY ADDRESS (5 essential fields + Use My Current Location, no saved addresses) */}
+            <AmazonCascadingAddressForm
+              step={2}
+              showOptionalFields={false}
+              data={{
+                firstName: fullName.trim().split(/\s+/)[0] || "",
+                lastName: fullName.trim().split(/\s+/).slice(1).join(" ") || "",
+                fullName,
+                phone,
+                phoneCountryCode: activeCountry.dialCode,
+                phoneIso: countryCode,
+                country: activeCountry.name,
+                countryCode,
+                state,
+                stateCode,
+                city,
+                postalCode,
+                email,
+                streetAddress: addressLine1,
+                additionalAddress: addressLine2,
+                taxId
+              }}
+              onChange={(updated) => {
+                if (updated.countryCode !== undefined) {
+                  setCountryCode(updated.countryCode);
                   setLocationNotice(null);
-                }}
-                isGeolocating={isGeolocating}
-                onDetectLocation={() => {
-                  setSelectedSavedAddressId(null);
-                  setSaveAddressToAccount(false);
-                  handleDirectDetectLocation();
-                }}
-                locationNotice={locationNotice}
-                onDismissLocationNotice={() => setLocationNotice(null)}
-                deliveryInstructions={deliveryInstructions}
-                onDeliveryInstructionsChange={setDeliveryInstructions}
-                saveAddressToAccount={user?.id ? saveAddressToAccount : undefined}
-                onSaveAddressChange={user?.id ? setSaveAddressToAccount : undefined}
-                topSlot={
-                  distinctSavedAddresses.length > 0 ? (
-                    <div className="mb-4 pb-4 border-b border-neutral-100">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">
-                          Saved Addresses
-                        </span>
-                        {selectedSavedAddressId && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedSavedAddressId(null);
-                              setSaveAddressToAccount(false);
-                              setAddressLine1("");
-                              setAddressLine2("");
-                              setCity("");
-                              setState("");
-                              setPostalCode("");
-                            }}
-                            className="text-2xs font-semibold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline cursor-pointer"
-                          >
-                            Enter Different Address
-                          </button>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {distinctSavedAddresses.map((addr) => {
-                          const isMatched =
-                            selectedSavedAddressId === addr.id ||
-                            (normalizeCheckoutAddrPart(addr.addressLine1) === normalizeCheckoutAddrPart(addressLine1) &&
-                              normalizeCheckoutAddrPart(addr.city) === normalizeCheckoutAddrPart(city) &&
-                              normalizeCheckoutAddrPart(addr.postalCode) === normalizeCheckoutAddrPart(postalCode));
-                          const applySavedAddress = () => {
-                            if (addr.fullName) setFullName(addr.fullName);
-                            if (addr.phone) setPhone(addr.phone);
-                            if (addr.countryCode) setCountryCode(addr.countryCode);
-                            setState(addr.state || "");
-                            setCity(addr.city || "");
-                            setPostalCode(addr.postalCode || "");
-                            setAddressLine1(addr.addressLine1 || "");
-                            setAddressLine2(addr.addressLine2 || "");
-                            setSelectedSavedAddressId(addr.id);
-                            setSaveAddressToAccount(false);
-                          };
-                          return (
-                            <div
-                              key={addr.id}
-                              onClick={applySavedAddress}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  applySavedAddress();
-                                }
-                              }}
-                              className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-2 ${
-                                isMatched
-                                  ? "border-[#7AA05A] bg-[#F4F7F2]/60 ring-1 ring-[#7AA05A]/30"
-                                  : "border-neutral-200 hover:border-neutral-300 bg-white"
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="font-bold text-xs text-[#171717] truncate">{addr.fullName}</div>
-                                <div className="text-2xs text-neutral-500 truncate mt-0.5">
-                                  {[addr.addressLine1, addr.city, addr.postalCode].filter(Boolean).join(", ")}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  applySavedAddress();
-                                  const streetInput = deliveryAddressSectionRef.current?.querySelector<HTMLInputElement>("input[type='text']");
-                                  streetInput?.focus();
-                                }}
-                                className="inline-flex items-center gap-1 text-2xs font-bold text-[#2D5A4A] hover:text-[#7AA05A] hover:underline shrink-0 cursor-pointer py-0.5 px-1"
-                              >
-                                <Edit3 size={11} />
-                                <span>Edit</span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null
                 }
-              />
-            </div>
+                if (updated.state !== undefined) {
+                  setState(updated.state);
+                  setLocationNotice(null);
+                }
+                if (updated.stateCode !== undefined) setStateCode(updated.stateCode);
+                if (updated.city !== undefined) setCity(updated.city);
+                if (updated.postalCode !== undefined) setPostalCode(updated.postalCode);
+                if (updated.streetAddress !== undefined) setAddressLine1(updated.streetAddress);
+                if (updated.additionalAddress !== undefined) setAddressLine2(updated.additionalAddress);
+                if (updated.taxId !== undefined) setTaxId(updated.taxId);
+              }}
+              onCountryChange={(selected) => {
+                setCountryCode(selected.code);
+                if (selected.currency && selected.currency !== currentCurrency) {
+                  setCurrencyManually(selected.currency);
+                }
+                setLocationNotice(null);
+              }}
+              isGeolocating={isGeolocating}
+              onDetectLocation={handleDirectDetectLocation}
+              locationNotice={locationNotice}
+              onDismissLocationNotice={() => setLocationNotice(null)}
+            />
 
             <div className="flex justify-end pt-2">
               <button
@@ -2076,33 +1915,40 @@ export const CheckoutPage: React.FC = () => {
               <div className="space-y-2.5 text-sm">
                 <div className="flex items-center justify-between text-neutral-600">
                   <span>Subtotal</span>
-                  <span className="font-semibold text-[#171717] font-mono">{formatPrice(subtotalINR)}</span>
+                  <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(subtotalINR)}</span>
                 </div>
 
                 {appliedCoupon && discountINR > 0 && (
                   <div className="flex items-center justify-between text-emerald-700">
                     <span>Discount</span>
-                    <span className="font-semibold font-mono">−{formatPrice(discountINR)}</span>
+                    <span className="font-semibold tabular-nums">−{formatPrice(discountINR)}</span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between text-neutral-600">
-                  <span>Delivery Charge</span>
-                  <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
-                    {shippingCostINR > 0 ? formatPrice(shippingCostINR) : "FREE"}
-                  </span>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between text-neutral-600">
+                    <span>Delivery Charge</span>
+                    {shippingCostINR > 0 ? (
+                      <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingCostINR)}</span>
+                    ) : (
+                      <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">FREE</span>
+                    )}
+                  </div>
+                  {shippingExplanation && (
+                    <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
+                  )}
                 </div>
 
                 {taxINR > 0 && (
                   <div className="flex items-center justify-between text-neutral-600">
                     <span>Tax</span>
-                    <span className="font-semibold text-[#171717] font-mono">{formatPrice(taxINR)}</span>
+                    <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(taxINR)}</span>
                   </div>
                 )}
 
                 <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
-                  <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
-                  <span className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
+                  <span className="text-lg sm:text-xl font-extrabold text-[#DC2626]">Total</span>
+                  <span className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums">
                     {formatPrice(grandTotalINR)}
                   </span>
                 </div>
@@ -2126,37 +1972,27 @@ export const CheckoutPage: React.FC = () => {
                     setPaymentSubView("details");
                     sessionStorage.setItem("drmedex_payment_subview", "details");
                   }}
-                  className="p-2 -ml-2 rounded-xl hover:bg-neutral-100 text-neutral-700 transition-colors cursor-pointer"
+                  className="p-2 -ml-2 rounded-xl hover:bg-neutral-100 text-[#2D5A4A] transition-colors cursor-pointer"
                   aria-label="Return to payment details"
                 >
-                  <ArrowLeft size={18} />
+                  <ArrowLeft size={18} className="text-[#2D5A4A]" />
                 </button>
-                <h1 className="text-xl sm:text-2xl font-black text-[#171717] tracking-tight">
+                <h1 className="text-xl sm:text-2xl font-black text-[#2D5A4A] tracking-tight">
                   Payment Methods
                 </h1>
               </div>
 
-              <div className="mt-2 pl-8 inline-flex items-center gap-1.5 text-red-600 font-bold text-xs sm:text-sm font-mono tabular-nums">
+              <div className="mt-2 pl-8 inline-flex items-center gap-1.5 text-red-600 font-bold text-xs sm:text-sm tabular-nums">
                 <Clock size={14} className="shrink-0" />
                 <span>Remaining Time: {formattedRemainingTime}</span>
               </div>
             </div>
 
-            {/* Clean Amount Row (No Order ID / Ref) */}
+            {/* Clean Single Payable Amount Row */}
             <div className="flex items-baseline justify-between py-1">
               <span className="text-sm sm:text-base font-bold text-neutral-600">Amount</span>
-              <div className="text-right">
-                <div className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
-                  {sessionPayableDisplay}
-                </div>
-                {activePaymentSession?.eligibility.providers.PAYPAL.eligible &&
-                  activePaymentSession?.eligibility.providers.PAYPAL.currency &&
-                  activePaymentSession.eligibility.providers.PAYPAL.currency !== "INR" && (
-                    <div className="text-xs text-neutral-500 font-mono">
-                      PayPal settlement: {activePaymentSession.pricing.grandTotal.toFixed(2)}{" "}
-                      {activePaymentSession.pricing.currency}
-                    </div>
-                  )}
+              <div className="text-xl sm:text-2xl font-extrabold text-[#111111] tabular-nums">
+                {sessionPayableDisplay}
               </div>
             </div>
 
@@ -2211,17 +2047,13 @@ export const CheckoutPage: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src="/images/razorpay-mark.png"
-                          alt="Razorpay"
-                          className="h-7 w-auto object-contain shrink-0"
-                        />
+                        <RazorpayBrandMark className="h-8 w-8 shrink-0" />
                         <div className="min-w-0">
                           <div className="text-base font-extrabold text-[#072654] group-hover:text-[#1D4ED8] transition-colors">
                             Pay with Razorpay
                           </div>
                           <div className="text-xs text-neutral-500 mt-0.5">
-                            Secure payments using UPI, Cards and Net Banking.
+                            Tap to pay securely with Razorpay
                           </div>
                         </div>
                       </div>
@@ -2229,7 +2061,7 @@ export const CheckoutPage: React.FC = () => {
                         {isRazorpayLoading ? (
                           <Loader2 size={18} className="animate-spin text-[#2B84EA]" />
                         ) : (
-                          <ArrowRight size={18} className="text-[#2B84EA] group-hover:translate-x-0.5 transition-transform" />
+                          <ArrowRight size={18} className="text-[#2B84EA] animate-payment-arrow" />
                         )}
                       </div>
                     </div>
@@ -2252,7 +2084,7 @@ export const CheckoutPage: React.FC = () => {
                           Pay with PayPal
                         </div>
                         <div className="text-xs text-neutral-500 mt-0.5">
-                          {activePaymentSession.eligibility.providers.PAYPAL.reason}
+                          Tap to continue with PayPal
                         </div>
                       </div>
                     </div>
@@ -2260,7 +2092,7 @@ export const CheckoutPage: React.FC = () => {
                       {isPaypalLoading ? (
                         <Loader2 size={18} className="animate-spin" />
                       ) : (
-                        <ArrowRight size={18} className="group-hover:translate-x-0.5 transition-transform" />
+                        <ArrowRight size={18} className="text-[#0079C1] animate-payment-arrow" />
                       )}
                     </div>
                   </button>
@@ -2301,7 +2133,7 @@ export const CheckoutPage: React.FC = () => {
                 <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-neutral-500">
                   TOTAL AMOUNT
                 </div>
-                <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight truncate">
+                <div className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums leading-tight truncate">
                   {formatPrice(grandTotalINR)}
                 </div>
               </div>
@@ -2332,7 +2164,7 @@ export const CheckoutPage: React.FC = () => {
             aria-label="Payment action bar"
           >
             <div className="max-w-4xl mx-auto sm:px-2 lg:px-4 flex items-center justify-between gap-4">
-              <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight">
+              <div className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums leading-tight">
                 {formatPrice(grandTotalINR)}
               </div>
 
@@ -2432,11 +2264,7 @@ export const CheckoutPage: React.FC = () => {
         <SmartLocationPrompt
           isOpen={showLocationPrompt}
           onClose={() => setShowLocationPrompt(false)}
-          onLocationDetected={(loc) => {
-            setSelectedSavedAddressId(null);
-            setSaveAddressToAccount(false);
-            handleLocationDetected(loc, true);
-          }}
+          onLocationDetected={(loc) => handleLocationDetected(loc, true)}
         />
 
         <ConfirmCartDeleteDialog

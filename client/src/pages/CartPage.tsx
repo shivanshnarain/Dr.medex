@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ShoppingCart, ArrowRight } from "lucide-react";
 import { useCart } from "../context/CartContext";
@@ -16,9 +16,40 @@ export const CartPage: React.FC = () => {
     baseSubtotalUSD,
     discountUSD
   } = useCart();
-  const { formatPrice } = useCurrency();
+  const { formatPrice, currentCountry, currentCurrency } = useCurrency();
+  const [shippingINR, setShippingINR] = useState<number>(0);
+  const [shippingExplanation, setShippingExplanation] = useState<string>("");
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (items.length === 0) {
+      setShippingINR(0);
+      setShippingExplanation("");
+      return;
+    }
+    fetch("/api/shipping/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity })),
+        shippingCountryCode: currentCountry?.code || "IN",
+        currency: currentCurrency || "INR"
+      })
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.success) {
+          setShippingINR(Number(data.shippingINR || 0));
+          setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [items, currentCountry?.code, currentCurrency]);
 
   const handleRequestRemove = useCallback((productId: string) => {
     if (isDeletingItem) return;
@@ -41,7 +72,7 @@ export const CartPage: React.FC = () => {
     }
   }, [pendingDeleteProductId, isDeletingItem, removeFromCart]);
 
-  const finalSubtotalUSD = Math.max(0, baseSubtotalUSD - discountUSD);
+  const finalSubtotalINR = Math.max(0, baseSubtotalUSD - discountUSD + shippingINR);
   const hasValidCartItems = items.length > 0 && items.every((it) => Boolean(it.product?.id) && it.quantity >= 1);
 
   if (items.length === 0) {
@@ -122,26 +153,33 @@ export const CartPage: React.FC = () => {
         <div className="space-y-2.5 text-sm">
           <div className="flex items-center justify-between text-neutral-600">
             <span>Subtotal</span>
-            <span className="font-semibold text-[#171717] font-mono">
+            <span className="font-semibold text-[#171717] tabular-nums">
               {formatPrice(baseSubtotalUSD)}
             </span>
           </div>
           {discountUSD > 0 && (
             <div className="flex items-center justify-between text-emerald-700">
               <span>Discount</span>
-              <span className="font-semibold font-mono">−{formatPrice(discountUSD)}</span>
+              <span className="font-semibold tabular-nums">−{formatPrice(discountUSD)}</span>
             </div>
           )}
-          <div className="flex items-center justify-between text-neutral-600">
-            <span>Delivery Charge</span>
-            <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
-              FREE
-            </span>
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-neutral-600">
+              <span>Delivery Charge</span>
+              {shippingINR > 0 ? (
+                <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingINR)}</span>
+              ) : (
+                <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">FREE</span>
+              )}
+            </div>
+            {shippingExplanation && (
+              <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
+            )}
           </div>
           <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
-            <span className="text-base sm:text-lg font-extrabold text-[#2D5A4A]">Total</span>
-            <span className="text-xl sm:text-2xl font-black text-[#111111] font-mono">
-              {formatPrice(finalSubtotalUSD)}
+            <span className="text-lg sm:text-xl font-extrabold text-[#DC2626]">Total</span>
+            <span className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums">
+              {formatPrice(finalSubtotalINR)}
             </span>
           </div>
         </div>
@@ -163,8 +201,8 @@ export const CartPage: React.FC = () => {
             <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-neutral-500">
               TOTAL AMOUNT
             </div>
-            <div className="text-lg sm:text-2xl font-black text-[#111111] font-mono leading-tight truncate">
-              {formatPrice(finalSubtotalUSD)}
+            <div className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums leading-tight truncate">
+              {formatPrice(finalSubtotalINR)}
             </div>
           </div>
 

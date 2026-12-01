@@ -14,7 +14,171 @@ const shiprocketService = require("./shiprocketService");
 
 const ORDERS_COLLECTION = "orders";
 const ADDRESSES_COLLECTION = "customer_addresses";
+const SETTINGS_COLLECTION = "site_settings";
+const DELIVERY_CONFIG_KEY = "delivery_charge_config";
 const PAYMENT_SESSION_TTL_MS = 15 * 60 * 1000; // 15-minute payment session lifetime
+
+const DEFAULT_DELIVERY_CHARGE_CONFIG = {
+  enabled: false,
+  chargeType: "FREE", // FREE | FIXED | WEIGHT_BASED | DIMENSION_BASED
+  fixedAmountINR: 0,
+  weightBaseChargeINR: 0,
+  weightThresholdKg: 5,
+  weightAdditionalPerUnitINR: 0,
+  weightUnitKg: 1,
+  dimensionBaseChargeINR: 0,
+  dimensionDivisor: 5000,
+  dimensionRatePerUnitINR: 0,
+  explanation: "",
+  updatedAt: null,
+  updatedBy: null
+};
+
+let cachedDeliveryConfig = { ...DEFAULT_DELIVERY_CHARGE_CONFIG };
+let cachedDeliveryConfigTime = 0;
+
+function sanitizeDeliveryConfig(raw = {}) {
+  const validTypes = new Set(["FREE", "FIXED", "WEIGHT_BASED", "DIMENSION_BASED"]);
+  const typeUpper = String(raw.chargeType || "FREE").toUpperCase();
+  const nonNeg = (v, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  return {
+    enabled: Boolean(raw.enabled),
+    chargeType: validTypes.has(typeUpper) ? typeUpper : "FREE",
+    fixedAmountINR: nonNeg(raw.fixedAmountINR, 0),
+    weightBaseChargeINR: nonNeg(raw.weightBaseChargeINR, 0),
+    weightThresholdKg: Math.max(0, nonNeg(raw.weightThresholdKg, 5)),
+    weightAdditionalPerUnitINR: nonNeg(raw.weightAdditionalPerUnitINR, 0),
+    weightUnitKg: Math.max(0.1, nonNeg(raw.weightUnitKg, 1)),
+    dimensionBaseChargeINR: nonNeg(raw.dimensionBaseChargeINR, 0),
+    dimensionDivisor: Math.max(100, nonNeg(raw.dimensionDivisor, 5000)),
+    dimensionRatePerUnitINR: nonNeg(raw.dimensionRatePerUnitINR, 0),
+    explanation: typeof raw.explanation === "string" ? raw.explanation.trim().slice(0, 400) : "",
+    updatedAt: raw.updatedAt || null,
+    updatedBy: raw.updatedBy || null
+  };
+}
+
+async function getDeliveryChargeConfig(forceRefresh = false) {
+  if (!forceRefresh && cachedDeliveryConfigTime > 0 && Date.now() - cachedDeliveryConfigTime < 30000) {
+    return { ...cachedDeliveryConfig };
+  }
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    const doc = await db.collection(SETTINGS_COLLECTION).findOne({ key: DELIVERY_CONFIG_KEY });
+    if (doc && doc.config) {
+      cachedDeliveryConfig = sanitizeDeliveryConfig(doc.config);
+      cachedDeliveryConfigTime = Date.now();
+      return { ...cachedDeliveryConfig };
+    }
+  } catch (err) {
+    // Fallback cleanly to cached/default config when offline
+  }
+  cachedDeliveryConfigTime = Date.now();
+  return { ...cachedDeliveryConfig };
+}
+
+async function updateDeliveryChargeConfig(updates = {}, adminEmail = "Admin") {
+  const current = await getDeliveryChargeConfig(true);
+  const next = sanitizeDeliveryConfig({
+    ...current,
+    ...updates,
+    updatedAt: new Date().toISOString(),
+    updatedBy: adminEmail
+  });
+  cachedDeliveryConfig = next;
+  cachedDeliveryConfigTime = Date.now();
+
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(SETTINGS_COLLECTION).updateOne(
+      { key: DELIVERY_CONFIG_KEY },
+      { $set: { key: DELIVERY_CONFIG_KEY, config: next, updatedAt: next.updatedAt } },
+      { upsert: true }
+    );
+  } catch (err) {
+    console.warn("[OrderService] Failed persisting delivery charge config to MongoDB:", err.message);
+  }
+  return { ...next };
+}
+
+function parseNumericMetric(val) {
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
+  if (typeof val === "string") {
+    const m = val.match(/(\d+(?:\.\d+)?)/);
+    if (m) {
+      const parsed = Number(m[1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return null;
+}
+
+function extractProductMetrics(prod = {}) {
+  const weightKg =
+    parseNumericMetric(prod.weightKg) ||
+    parseNumericMetric(prod.packageWeightKg) ||
+    parseNumericMetric(prod.weight) ||
+    1;
+
+  let volumeCm3 = null;
+  if (prod.lengthCm && prod.widthCm && prod.heightCm) {
+    const l = parseNumericMetric(prod.lengthCm);
+    const w = parseNumericMetric(prod.widthCm);
+    const h = parseNumericMetric(prod.heightCm);
+    if (l && w && h) volumeCm3 = l * w * h;
+  } else if (typeof prod.dimensions === "string" || typeof prod.packageDimensions === "string") {
+    const dimStr = String(prod.packageDimensions || prod.dimensions);
+    const nums = dimStr.match(/\d+(?:\.\d+)?/g);
+    if (nums && nums.length >= 3) {
+      volumeCm3 = Number(nums[0]) * Number(nums[1]) * Number(nums[2]);
+    }
+  }
+  if (!volumeCm3 || !Number.isFinite(volumeCm3) || volumeCm3 <= 0) {
+    volumeCm3 = 40 * 30 * 25; // Conservative 30,000 cm³ standard medical parcel default
+  }
+  return { weightKg, volumeCm3 };
+}
+
+function calculateDeliveryCharge(configInput, itemMetrics = []) {
+  const cfg = sanitizeDeliveryConfig(configInput || DEFAULT_DELIVERY_CHARGE_CONFIG);
+  if (!cfg.enabled || cfg.chargeType === "FREE") {
+    return {
+      shippingINR: 0,
+      chargeType: "FREE",
+      explanation: cfg.explanation || ""
+    };
+  }
+
+  let shippingINR = 0;
+  if (cfg.chargeType === "FIXED") {
+    shippingINR = cfg.fixedAmountINR;
+  } else if (cfg.chargeType === "WEIGHT_BASED") {
+    const totalWeightKg = itemMetrics.reduce(
+      (sum, m) => sum + (m.weightKg || 1) * (m.quantity || 1),
+      0
+    );
+    const extraKg = Math.max(0, totalWeightKg - cfg.weightThresholdKg);
+    const extraUnits = extraKg > 0 ? Math.ceil(extraKg / (cfg.weightUnitKg || 1)) : 0;
+    shippingINR = cfg.weightBaseChargeINR + extraUnits * cfg.weightAdditionalPerUnitINR;
+  } else if (cfg.chargeType === "DIMENSION_BASED") {
+    const totalVolUnits = itemMetrics.reduce(
+      (sum, m) => sum + ((m.volumeCm3 || 30000) / (cfg.dimensionDivisor || 5000)) * (m.quantity || 1),
+      0
+    );
+    shippingINR = cfg.dimensionBaseChargeINR + Math.ceil(totalVolUnits) * cfg.dimensionRatePerUnitINR;
+  }
+
+  return {
+    shippingINR: Math.max(0, Number(shippingINR.toFixed(2))),
+    chargeType: cfg.chargeType,
+    explanation: cfg.explanation || ""
+  };
+}
 
 let indexesEnsured = false;
 
@@ -40,7 +204,7 @@ async function ensureIndexes() {
 /**
  * Validate order payload using trusted server-side data
  */
-function validateAndCalculateOrder(payload) {
+function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
   if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
     throw new Error("Order must contain at least one item.");
   }
@@ -58,6 +222,7 @@ function validateAndCalculateOrder(payload) {
   // 2. Fetch current catalogue products and calculate trusted item totals in base INR
   let totalBaseINR = 0;
   const validatedItems = [];
+  const itemMetrics = [];
 
   for (const item of payload.items) {
     const prodId = item.productId || item.id;
@@ -103,6 +268,7 @@ function validateAndCalculateOrder(payload) {
       displayCurrency: requestedCurrency,
       image: (prod.images && prod.images[0]) || item.image || ""
     });
+    itemMetrics.push({ ...extractProductMetrics(prod), quantity: qty });
   }
 
   // 3. Validate and apply coupon if present
@@ -124,12 +290,17 @@ function validateAndCalculateOrder(payload) {
     }
   }
 
-  // 4. Calculate shipping
-  // Free standard shipping or express rate
+  // 4. Calculate shipping from trusted admin configuration (ignoring client-forged shipping amounts)
   const usdRate = currencyService.getRateForCurrency("USD") || 0.01156;
-  const shippingINR = payload.shippingMethod?.costUSD
-    ? (payload.shippingMethod.costUSD / usdRate)
-    : 0;
+  const activeShippingConfig = shippingConfigOverride || cachedDeliveryConfig;
+  const shippingCalc = calculateDeliveryCharge(activeShippingConfig, itemMetrics);
+  const shippingINR = shippingConfigOverride
+    ? shippingCalc.shippingINR
+    : activeShippingConfig?.enabled
+      ? shippingCalc.shippingINR
+      : payload.shippingMethod?.costUSD
+        ? (payload.shippingMethod.costUSD / usdRate)
+        : 0;
 
   // 5. Tax & Grand total in INR
   const taxINR = 0; // Applicable statutory tax/GST included in catalog pricing
@@ -148,6 +319,8 @@ function validateAndCalculateOrder(payload) {
       baseSubtotalINR: totalBaseINR,
       discountINR,
       shippingINR,
+      shippingChargeType: shippingCalc.chargeType,
+      shippingExplanation: shippingCalc.explanation || "",
       taxINR,
       grandTotalINR,
       subtotal: subtotalPayment,
@@ -178,7 +351,8 @@ function generateOrderNumber() {
 async function createPendingOrder(payload) {
   await ensureIndexes();
   await currencyService.syncLiveRates().catch(() => {});
-  const { items, pricing } = validateAndCalculateOrder(payload);
+  const shippingConfig = await getDeliveryChargeConfig();
+  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig);
 
   const orderNumber = generateOrderNumber();
   const nowMs = Date.now();
@@ -382,7 +556,8 @@ async function createOrRetrieveCheckoutSession(payload) {
   await currencyService.syncLiveRates().catch(() => {});
 
   // Validate stock & calculate trusted server-side pricing
-  const { items, pricing } = validateAndCalculateOrder(payload);
+  const shippingConfig = await getDeliveryChargeConfig();
+  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig);
   const cleanSessionId = payload.checkoutSessionId ? String(payload.checkoutSessionId).trim() : null;
   const refreshExpired = Boolean(payload.refreshExpired);
 
@@ -1522,6 +1697,11 @@ async function resendInvoiceEmail(orderNumber) {
 
 module.exports = {
   PAYMENT_SESSION_TTL_MS,
+  DEFAULT_DELIVERY_CHARGE_CONFIG,
+  sanitizeDeliveryConfig,
+  getDeliveryChargeConfig,
+  updateDeliveryChargeConfig,
+  calculateDeliveryCharge,
   validateAndCalculateOrder,
   createPendingOrder,
   createOrRetrieveCheckoutSession,

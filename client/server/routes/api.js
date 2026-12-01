@@ -533,6 +533,44 @@ router.get("/track/:orderId", (req, res) => {
 });
 
 // PAYMENT PROVIDER ELIGIBILITY & 15-MINUTE CHECKOUT SESSION ENDPOINTS
+router.get("/shipping/config", async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, max-age=0");
+    const config = await orderService.getDeliveryChargeConfig();
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipping/quote", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const config = await orderService.getDeliveryChargeConfig();
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      return res.json({
+        success: true,
+        shippingINR: config.enabled && config.chargeType === "FIXED" ? config.fixedAmountINR : 0,
+        chargeType: config.enabled ? config.chargeType : "FREE",
+        explanation: config.explanation || ""
+      });
+    }
+    const { pricing } = orderService.validateAndCalculateOrder(
+      { items: body.items, currency: body.currency || "INR", couponCode: body.couponCode },
+      config
+    );
+    res.json({
+      success: true,
+      shippingINR: pricing.shippingINR,
+      shippingChargeType: pricing.shippingChargeType,
+      explanation: pricing.shippingExplanation || config.explanation || "",
+      pricing
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 router.get("/payment/eligibility", (req, res) => {
   try {
     const { shippingCountryCode, billingCountryCode, currency } = req.query;
@@ -652,23 +690,49 @@ router.post("/payment/paypal/create-order", async (req, res) => {
   let pendingOrder = null;
   const createdFreshOrder = !req.body?.orderNumber;
   try {
-    // Evaluate full PayPal eligibility (merchant country, restrictions, gateway config)
+    let existingOrder = null;
+    if (req.body?.orderNumber) {
+      existingOrder = await orderService.getOrder(req.body.orderNumber);
+      if (!existingOrder) {
+        return res.status(404).json({ success: false, message: "Pending order not found." });
+      }
+      if (existingOrder.payment?.status === "PAID") {
+        return res.status(400).json({ success: false, message: "Order is already paid." });
+      }
+      if (orderService.isOrderSessionExpired(existingOrder)) {
+        await orderService.markOrderAsExpired(existingOrder.orderNumber);
+        return res.status(410).json({
+          success: false,
+          expired: true,
+          message: "Your 15-minute payment session has expired. Please refresh your payment session."
+        });
+      }
+    }
+
+    // Evaluate full PayPal eligibility against authoritative order or submitted country (never trusting blind overrides)
     const customerCountry = String(
+      existingOrder?.shippingAddress?.countryCode ||
+      existingOrder?.customer?.countryCode ||
       req.body?.shippingAddress?.countryCode ||
       req.body?.customer?.countryCode ||
       req.body?.countryCode ||
       ""
     ).trim().toUpperCase();
     const billingCountry = String(
-      req.body?.billingSameAsShipping === false
+      existingOrder?.billingAddress?.countryCode ||
+      (req.body?.billingSameAsShipping === false
         ? (req.body?.billingAddress?.countryCode || customerCountry)
-        : customerCountry
+        : customerCountry)
     ).trim().toUpperCase();
 
+    if (!customerCountry) {
+      return res.status(400).json({ success: false, message: "Delivery country is required to determine PayPal eligibility." });
+    }
+
     const eligibility = paymentEligibilityService.evaluateEligibility({
-      shippingCountryCode: customerCountry || "US",
-      billingCountryCode: billingCountry || customerCountry || "US",
-      requestedCurrency: req.body?.currency || "USD"
+      shippingCountryCode: customerCountry,
+      billingCountryCode: billingCountry || customerCountry,
+      requestedCurrency: existingOrder?.pricing?.displayCurrency || req.body?.currency || "USD"
     });
 
     if (!eligibility.providers.PAYPAL.eligible) {
@@ -691,23 +755,6 @@ router.post("/payment/paypal/create-order", async (req, res) => {
 
     // Reuse active checkout session order if supplied (prevents duplicate orders & enforces 15m expiry)
     if (req.body?.orderNumber || req.body?.checkoutSessionId) {
-      if (req.body?.orderNumber) {
-        const existingOrder = await orderService.getOrder(req.body.orderNumber);
-        if (!existingOrder) {
-          return res.status(404).json({ success: false, message: "Pending order not found." });
-        }
-        if (existingOrder.payment?.status === "PAID") {
-          return res.status(400).json({ success: false, message: "Order is already paid." });
-        }
-        if (orderService.isOrderSessionExpired(existingOrder)) {
-          await orderService.markOrderAsExpired(existingOrder.orderNumber);
-          return res.status(410).json({
-            success: false,
-            expired: true,
-            message: "Your 15-minute payment session has expired. Please refresh your payment session."
-          });
-        }
-      }
       pendingOrder = await orderService.createOrRetrieveCheckoutSession({
         ...req.body,
         paymentProvider: "PAYPAL",
@@ -1322,27 +1369,71 @@ router.get("/payment/razorpay/config", (req, res) => {
 // Server-side order creation using trusted server-calculated total
 router.post("/payment/razorpay/create-order", async (req, res) => {
   try {
+    let existingOrder = null;
+    if (req.body?.orderNumber) {
+      existingOrder = await orderService.getOrder(req.body.orderNumber);
+      if (!existingOrder) {
+        return res.status(404).json({ success: false, message: "Pending order not found." });
+      }
+      if (existingOrder.payment?.status === "PAID") {
+        return res.status(400).json({ success: false, message: "Order is already paid." });
+      }
+      if (orderService.isOrderSessionExpired(existingOrder)) {
+        await orderService.markOrderAsExpired(existingOrder.orderNumber);
+        return res.status(410).json({
+          success: false,
+          expired: true,
+          message: "Your 15-minute payment session has expired. Please refresh your payment session."
+        });
+      }
+    } else if (req.body?.checkoutSessionId) {
+      existingOrder = await orderService.getOrderBySessionId(req.body.checkoutSessionId);
+      if (existingOrder && existingOrder.payment?.status === "PAID") {
+        return res.status(400).json({ success: false, message: "Order is already paid." });
+      }
+      if (existingOrder && orderService.isOrderSessionExpired(existingOrder)) {
+        await orderService.markOrderAsExpired(existingOrder.orderNumber);
+        return res.status(410).json({
+          success: false,
+          expired: true,
+          message: "Your 15-minute payment session has expired. Please refresh your payment session."
+        });
+      }
+    }
+
+    // Authoritative destination validation (prevent client from spoofing country on international order)
     const customerCountry = String(
+      existingOrder?.shippingAddress?.countryCode ||
+      existingOrder?.customer?.countryCode ||
       req.body?.shippingAddress?.countryCode ||
       req.body?.customer?.countryCode ||
       req.body?.countryCode ||
-      "IN"
+      ""
     ).trim().toUpperCase();
     const billingCountry = String(
-      req.body?.billingSameAsShipping === false
+      existingOrder?.billingAddress?.countryCode ||
+      (req.body?.billingSameAsShipping === false
         ? (req.body?.billingAddress?.countryCode || customerCountry)
-        : customerCountry
+        : customerCountry)
     ).trim().toUpperCase();
+
+    if (!customerCountry) {
+      return res.status(400).json({
+        success: false,
+        message: "Delivery country is required to determine Razorpay eligibility."
+      });
+    }
 
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode: customerCountry,
-      billingCountryCode: billingCountry,
-      requestedCurrency: req.body?.currency || "INR"
+      billingCountryCode: billingCountry || customerCountry,
+      requestedCurrency: existingOrder?.pricing?.displayCurrency || req.body?.currency || "INR"
     });
 
     if (!eligibility.providers.RAZORPAY.eligible) {
-      return res.status(400).json({
+      return res.status(403).json({
         success: false,
+        code: "GATEWAY_INELIGIBLE",
         message: eligibility.providers.RAZORPAY.reason || "Razorpay is unavailable for this transaction."
       });
     }
@@ -1355,23 +1446,6 @@ router.post("/payment/razorpay/create-order", async (req, res) => {
 
     let pendingOrder = null;
     if (req.body?.orderNumber || req.body?.checkoutSessionId) {
-      if (req.body?.orderNumber) {
-        const existingOrder = await orderService.getOrder(req.body.orderNumber);
-        if (!existingOrder) {
-          return res.status(404).json({ success: false, message: "Pending order not found." });
-        }
-        if (existingOrder.payment?.status === "PAID") {
-          return res.status(400).json({ success: false, message: "Order is already paid." });
-        }
-        if (orderService.isOrderSessionExpired(existingOrder)) {
-          await orderService.markOrderAsExpired(existingOrder.orderNumber);
-          return res.status(410).json({
-            success: false,
-            expired: true,
-            message: "Your 15-minute payment session has expired. Please refresh your payment session."
-          });
-        }
-      }
       pendingOrder = await orderService.createOrRetrieveCheckoutSession(payload);
     } else {
       pendingOrder = await orderService.createPendingOrder(payload);

@@ -3443,4 +3443,30 @@ router.post("/storage/retry-operation/:opId", requireAdmin, async (req, res) => 
   }
 });
 
+// DELIVERY CHARGE SETTINGS
+router.get("/shipping-config", requireAdmin, async (req, res) => {
+  try {
+    const config = await orderService.getDeliveryChargeConfig(true);
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipping-config", requireAdmin, async (req, res) => {
+  try {
+    const updated = await orderService.updateDeliveryChargeConfig(req.body || {}, req.admin?.email || "Admin");
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction({
+        action: "UPDATE_DELIVERY_CONFIG",
+        adminEmail: req.admin?.email || "Admin",
+        details: updated
+      });
+    }
+    res.json({ success: true, config: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 module.exports = router;

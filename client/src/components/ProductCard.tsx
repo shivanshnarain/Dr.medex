@@ -319,8 +319,8 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({
       {/* 3. PRODUCT INFORMATION & ACTION (dark moss green category, black name, moss-green button) */}
       <div className="pt-3 sm:pt-3.5 px-0.5 pb-0.5 flex-1 flex flex-col justify-between">
         <div className="flex-1 flex flex-col">
-          {/* Category / Subcategory Label in Dark Moss Green (#7AA05A) */}
-          <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-[#7AA05A] mb-1.5 shrink-0">
+          {/* Category / Subcategory Label in Dark Brand Green (#2D5A4A) */}
+          <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-[#2D5A4A] mb-1.5 shrink-0">
             {categoryLabel}
           </div>
 

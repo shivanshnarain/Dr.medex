@@ -343,3 +343,23 @@
     transition: none !important;
   }
 }
+
+/* Subtle horizontal nudge animation for clickable Payment Method directional arrows */
+@keyframes paymentArrowNudge {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+}
+
+.animate-payment-arrow {
+  animation: paymentArrowNudge 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-payment-arrow {
+    animation: none !important;
+  }
+}

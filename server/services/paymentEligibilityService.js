@@ -126,15 +126,9 @@ function evaluateEligibility({
     rzpCurrency = config.razorpayBaseCurrency || "INR";
     rzpReason = "Eligible for domestic INR payments (UPI, Cards, Net Banking).";
   } else {
-    // International destination with Indian Razorpay merchant account
-    if (config.razorpayInternationalEnabled) {
-      rzpEligible = true;
-      rzpCurrency = RAZORPAY_INTL_CURRENCIES.has(reqCurrency) ? reqCurrency : "USD";
-      rzpReason = `Eligible for international card payments via Razorpay (${rzpCurrency}).`;
-    } else {
-      rzpEligible = false;
-      rzpReason = "International card processing is not activated on the Razorpay merchant configuration for cross-border destinations.";
-    }
+    // Strict country routing: Razorpay must NEVER be displayed or routed for international destinations
+    rzpEligible = false;
+    rzpReason = "Razorpay is only available for domestic Indian (INR) orders. International orders require an eligible international payment gateway.";
   }
 
   // --- Evaluate PayPal Eligibility ---
@@ -148,7 +142,7 @@ function evaluateEligibility({
   } else if (config.merchantCountry === "IN" && (shipCountry === "IN" || billCountry === "IN")) {
     // RBI & PayPal India compliance: Indian merchant accounts cannot accept domestic INR / IN-to-IN PayPal payments
     ppEligible = false;
-    ppReason = "PayPal is unavailable for domestic Indian transactions under Indian payment gateway regulations.";
+    ppReason = "PayPal is unavailable for domestic Indian transactions under Indian payment gateway regulations. Please pay using Razorpay.";
   } else if (PAYPAL_UNSUPPORTED_COUNTRIES.has(shipCountry) || PAYPAL_UNSUPPORTED_COUNTRIES.has(billCountry)) {
     ppEligible = false;
     ppReason = `PayPal services are restricted or unavailable for transactions involving ${shipCountry}.`;
