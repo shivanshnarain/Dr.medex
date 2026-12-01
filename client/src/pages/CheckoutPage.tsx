@@ -104,24 +104,28 @@ function getOrCreateCheckoutSessionId(): string {
   }
 }
 
-// Official PayPal Brand Logo SVG (Double-P Monogram + PayPal Wordmark)
+// Official PayPal Brand Logo (Authentic Transparent Asset + Brand Wordmark)
 const PayPalBrandLogo: React.FC<{ className?: string }> = ({ className = "h-7 w-auto" }) => (
-  <svg className={className} viewBox="0 0 118 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="PayPal">
-    <path d="M9.6 3.2h7.6c4.2 0 6.8 2 6.1 6.1-.8 4.9-4.1 7.4-8.4 7.4H12l-1.4 8.6a.9.9 0 01-.9.75H6.1a.7.7 0 01-.7-.82L8.7 4.08a1 1 0 01.9-.88z" fill="#003087" />
-    <path d="M23.5 9.1c.2-1.1 0-1.9-.4-2.6-.7 3.8-3.3 5.9-7.5 5.9H13L11.3 23h-2l-.5 3a.7.7 0 00.7.8h3.2a.9.9 0 00.9-.75l1-6.5h2.2c4.1 0 7-2 7.8-6.4.4-1.8.2-3.1-.1-4.1z" fill="#0079C1" />
-    <path d="M12.9 12.4h2.7c3.6 0 6-1.6 7-5 .5-.2.5.4.6.8-.9 3.7-3.6 5.6-7.7 5.6h-2.8l-.8 4.9h-.9l.9-6.3z" fill="#00457C" />
-    <path d="M35.5 7.4h5.9c3.1 0 4.9 1.6 4.5 4.4-.5 3.1-2.8 4.8-6.1 4.8h-2.1l-.9 5.4h-3l1.7-14.6zm3.3 6.7h1.6c1.6 0 2.5-.8 2.7-2.2.2-1.2-.5-1.9-2-1.9h-1.6l-.7 4.1zm11.2-3.4c2.8 0 4.4 1.3 4.1 3.7l-1.1 7.6h-2.7l.2-1.2c-.9.9-2 1.4-3.4 1.4-2 0-3.3-1.2-3-3.1.3-2.2 2.2-3.4 5.5-3.4h1.6l.1-.6c.2-1-.4-1.6-1.7-1.6-1 0-2 .3-3 .8l-.5-2.1c1.3-.9 2.7-1.5 4-1.5zm1.2 6.8h-1.2c-1.5 0-2.4.5-2.6 1.4-.1.7.4 1.2 1.2 1.2 1.2 0 2.3-.9 2.6-2.2v-.4zm6.4-6.6l1.7 7.1 3.1-7.1h3l-5.7 12c-.9 1.9-1.9 2.6-3.7 2.6-.5 0-1.1-.1-1.6-.2l.5-2.2c.3.1.6.1.9.1.7 0 1.1-.3 1.5-1.1l.4-.8-3.1-10.4h3z" fill="#003087" />
-    <path d="M68.2 7.4h5.9c3.1 0 4.9 1.6 4.5 4.4-.5 3.1-2.8 4.8-6.1 4.8h-2.1l-.9 5.4h-3l1.7-14.6zm3.3 6.7h1.6c1.6 0 2.5-.8 2.7-2.2.2-1.2-.5-1.9-2-1.9h-1.6l-.7 4.1zm11.2-3.4c2.8 0 4.4 1.3 4.1 3.7l-1.1 7.6h-2.7l.2-1.2c-.9.9-2 1.4-3.4 1.4-2 0-3.3-1.2-3-3.1.3-2.2 2.2-3.4 5.5-3.4h1.6l.1-.6c.2-1-.4-1.6-1.7-1.6-1 0-2 .3-3 .8l-.5-2.1c1.3-.9 2.7-1.5 4-1.5zm1.2 6.8h-1.2c-1.5 0-2.4.5-2.6 1.4-.1.7.4 1.2 1.2 1.2 1.2 0 2.3-.9 2.6-2.2v-.4zm7.7-10.4h2.9L92.2 22h-2.9l2.3-14.9z" fill="#0079C1" />
-  </svg>
+  <span className="inline-flex items-center gap-1.5 shrink-0" aria-label="PayPal">
+    <img
+      src="/images/paypal-logo.png"
+      alt="PayPal"
+      className={`${className} object-contain`}
+    />
+    <span className="text-[19px] font-black tracking-tight leading-none select-none">
+      <span className="text-[#003087]">Pay</span>
+      <span className="text-[#0079C1]">Pal</span>
+    </span>
+  </span>
 );
 
-// Official Razorpay Prism Brand Mark SVG
-const RazorpayBrandMark: React.FC<{ className?: string }> = ({ className = "h-7 w-7" }) => (
-  <svg className={className} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Razorpay">
-    <rect width="32" height="32" rx="7" fill="#072654" />
-    <path d="M18.6 6L11.4 20.5H15.8L18.4 15.2L22 6H18.6Z" fill="#3395FF" />
-    <path d="M12.6 15.8L9 25.5H13.3L16.7 18.8L12.6 15.8Z" fill="#FFFFFF" />
-  </svg>
+// Official Razorpay Authentic Brand Mark (Transparent PNG Asset)
+const RazorpayBrandMark: React.FC<{ className?: string }> = ({ className = "h-7 w-auto" }) => (
+  <img
+    src="/images/razorpay-logo.png"
+    alt="Razorpay"
+    className={`${className} object-contain shrink-0`}
+  />
 );
 
 // Borderless Colourful Payment Category Icons for Step 3 Pay Online Section (UPI, Debit Card, Net Banking)
@@ -223,7 +227,7 @@ export const CheckoutPage: React.FC = () => {
   const navigate = useNavigate();
   const routeLocation = useLocation();
   const { items, appliedCoupon, clearCart, updateQuantity, removeFromCart } = useCart();
-  const { currentCountry, currentCurrency, formatPrice, exchangeRates, setCurrencyManually } = useCurrency();
+  const { currentCountry, currentCurrency, formatPrice, exchangeRates, setCountry } = useCurrency();
   const { user, signIn } = useAuth();
 
   // Primary 3-step checkout state: 1 = CART, 2 = CHECKOUT, 3 = PAYMENT
@@ -376,7 +380,8 @@ export const CheckoutPage: React.FC = () => {
           if (draft.taxId) setTaxId((prev) => prev || draft.taxId);
           if (draft.deliveryInstructions) setDeliveryInstructions((prev) => prev || draft.deliveryInstructions);
 
-          if (!hasFreshDetectedLocation) {
+          const matchesCurrentCountry = !draft.countryCode || draft.countryCode === (currentCountry?.code || "IN");
+          if (!hasFreshDetectedLocation && matchesCurrentCountry) {
             if (draft.countryCode) setCountryCode(draft.countryCode);
             if (draft.state) setState((prev) => prev || draft.state);
             if (draft.stateCode) setStateCode((prev) => prev || draft.stateCode);
@@ -528,6 +533,30 @@ export const CheckoutPage: React.FC = () => {
     }
   }, [routeLocation.search, isCartStepValid]);
 
+  // Keep Checkout country strictly aligned with global authoritative CurrencyContext country
+  useEffect(() => {
+    const hasFreshDetectedLocation = Boolean((routeLocation.state as any)?.detectedLocation);
+    if (!hasFreshDetectedLocation && currentCountry?.code && currentCountry.code !== countryCode) {
+      setCountryCode(currentCountry.code);
+    }
+  }, [currentCountry?.code]);
+
+  // Clear stale payment session if currency preference changes
+  useEffect(() => {
+    if (
+      activePaymentSession &&
+      activePaymentSession.pricing?.displayCurrency &&
+      activePaymentSession.pricing.displayCurrency !== currentCurrency
+    ) {
+      sessionStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
+      sessionStorage.removeItem("drmedex_payment_subview");
+      setActivePaymentSession(null);
+      if (paymentSubView === "providers") {
+        setPaymentSubView("details");
+      }
+    }
+  }, [currentCurrency, activePaymentSession, paymentSubView]);
+
   // Rehydrate active server payment session on page reload (Part 6)
   useEffect(() => {
     const params = new URLSearchParams(routeLocation.search);
@@ -542,7 +571,10 @@ export const CheckoutPage: React.FC = () => {
     fetch(`/api/checkout/session/${encodeURIComponent(storedOrderNumber)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!data || !data.success || data.paymentStatus === "PAID") {
+        const sessionDisplayCurrency = data?.pricing?.displayCurrency;
+        const mismatchesCurrency =
+          Boolean(sessionDisplayCurrency) && sessionDisplayCurrency !== currentCurrency;
+        if (!data || !data.success || data.paymentStatus === "PAID" || mismatchesCurrency) {
           sessionStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
           sessionStorage.removeItem("drmedex_payment_subview");
           return;
@@ -596,10 +628,7 @@ export const CheckoutPage: React.FC = () => {
     if (loc.fallback) {
       if (newCountryCode && (explicitRefresh || !countryCode)) {
         setCountryCode(newCountryCode);
-        const cMeta = getCountryByCode(newCountryCode);
-        if (cMeta?.currency && cMeta.currency !== currentCurrency) {
-          setCurrencyManually(cMeta.currency);
-        }
+        setCountry(newCountryCode);
       }
       setLocationNotice(
         newCountryCode
@@ -618,10 +647,7 @@ export const CheckoutPage: React.FC = () => {
 
     if (newCountryCode) {
       setCountryCode(newCountryCode);
-      const cMeta = getCountryByCode(newCountryCode);
-      if (cMeta?.currency && cMeta.currency !== currentCurrency) {
-        setCurrencyManually(cMeta.currency);
-      }
+      setCountry(newCountryCode);
     }
     if (shouldApply) {
       if (newState) setState(newState);
@@ -1755,6 +1781,7 @@ export const CheckoutPage: React.FC = () => {
                       onCountryChange={(newPhoneCode) => {
                         if (!addressLine1.trim() && newPhoneCode !== countryCode) {
                           setCountryCode(newPhoneCode);
+                          setCountry(newPhoneCode);
                         }
                       }}
                       required
@@ -1790,6 +1817,7 @@ export const CheckoutPage: React.FC = () => {
               onChange={(updated) => {
                 if (updated.countryCode !== undefined) {
                   setCountryCode(updated.countryCode);
+                  setCountry(updated.countryCode);
                   setLocationNotice(null);
                 }
                 if (updated.state !== undefined) {
@@ -1805,9 +1833,7 @@ export const CheckoutPage: React.FC = () => {
               }}
               onCountryChange={(selected) => {
                 setCountryCode(selected.code);
-                if (selected.currency && selected.currency !== currentCurrency) {
-                  setCurrencyManually(selected.currency);
-                }
+                setCountry(selected.code);
                 setLocationNotice(null);
               }}
               isGeolocating={isGeolocating}
@@ -2047,7 +2073,7 @@ export const CheckoutPage: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-3 min-w-0">
-                        <RazorpayBrandMark className="h-8 w-8 shrink-0" />
+                        <RazorpayBrandMark className="h-7 w-auto" />
                         <div className="min-w-0">
                           <div className="text-base font-extrabold text-[#072654] group-hover:text-[#1D4ED8] transition-colors">
                             Pay with Razorpay

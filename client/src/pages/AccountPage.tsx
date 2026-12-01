@@ -21,7 +21,10 @@ import {
   Eye,
   EyeOff,
   Bell,
-  HelpCircle
+  HelpCircle,
+  Globe,
+  Navigation,
+  X
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useAdminAuth } from "../context/AdminAuthContext";
@@ -29,6 +32,7 @@ import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { useCurrency } from "../context/CurrencyContext";
 import { Logo } from "../components/Logo";
+import { CUSTOMER_AVATARS, DEFAULT_AVATAR_ID, getAvatarById } from "../data/avatars";
 import {
   getPushStatus,
   subscribeToPush,
@@ -97,6 +101,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const [editFullName, setEditFullName] = useState(user?.fullName || "");
   const [editPhone, setEditPhone] = useState(user?.phone || "");
   const [editInstitution, setEditInstitution] = useState(user?.institutionName || "");
+  const [editAvatarId, setEditAvatarId] = useState<string>(user?.avatarId || DEFAULT_AVATAR_ID);
+  const [isEditingProfileCard, setIsEditingProfileCard] = useState(false);
+  const [isSavingProfileCard, setIsSavingProfileCard] = useState(false);
+  const [profileCardMessage, setProfileCardMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Location detection for country-based currency
+  const [isLocatingCountry, setIsLocatingCountry] = useState(false);
+  const [locationCountryNotice, setLocationCountryNotice] = useState<{
+    type: "success" | "error" | "info";
+    text: string;
+  } | null>(null);
 
   // Email update state
   const [editEmail, setEditEmail] = useState(user?.email || "");
@@ -104,6 +122,21 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const [emailUpdateSuccess, setEmailUpdateSuccess] = useState<string | null>(null);
   const [emailUpdateError, setEmailUpdateError] = useState<string | null>(null);
   const [isEditingEmail, setIsEditingEmail] = useState(false);
+
+  useEffect(() => {
+    const p = searchParams.get("tab");
+    if (
+      p === "orders" ||
+      p === "wishlist" ||
+      p === "faqs" ||
+      p === "quotes" ||
+      p === "addresses" ||
+      p === "notifications" ||
+      p === "profile"
+    ) {
+      setActiveTab(p);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (initialAuthTab) {
@@ -121,6 +154,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
       setEditPhone(user.phone || "");
       setEditInstitution(user.institutionName || "");
       setEditEmail(user.email || "");
+      setEditAvatarId(user.avatarId || DEFAULT_AVATAR_ID);
     }
   }, [user]);
 
@@ -143,6 +177,148 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const [newAddrCity, setNewAddrCity] = useState("");
   const [newAddrState, setNewAddrState] = useState("");
   const [newAddrPostal, setNewAddrPostal] = useState("");
+
+  const handleOpenInlineProfileEditor = () => {
+    setEditFullName(user?.fullName || "");
+    setEditPhone(user?.phone || "");
+    setEditEmail(user?.email || "");
+    setEditAvatarId(user?.avatarId || DEFAULT_AVATAR_ID);
+    setProfileCardMessage(null);
+    setEmailUpdateError(null);
+    setEmailUpdateSuccess(null);
+    setIsEditingProfileCard(true);
+  };
+
+  const handleCancelInlineProfileEditor = () => {
+    setEditFullName(user?.fullName || "");
+    setEditPhone(user?.phone || "");
+    setEditEmail(user?.email || "");
+    setEditAvatarId(user?.avatarId || DEFAULT_AVATAR_ID);
+    setProfileCardMessage(null);
+    setIsEditingProfileCard(false);
+  };
+
+  const handleSaveInlineProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setProfileCardMessage(null);
+
+    const cleanName = editFullName.trim();
+    const cleanPhone = editPhone.trim();
+    const cleanEmail = editEmail.trim().toLowerCase();
+
+    if (!cleanName) {
+      setProfileCardMessage({ type: "error", text: "Please enter your full name." });
+      return;
+    }
+
+    setIsSavingProfileCard(true);
+    try {
+      await updateProfile({
+        fullName: cleanName,
+        phone: cleanPhone,
+        institutionName: editInstitution.trim(),
+        avatarId: editAvatarId || DEFAULT_AVATAR_ID
+      });
+
+      if (cleanEmail && cleanEmail !== (user.email || "").toLowerCase()) {
+        const emailRes = await updateEmail(cleanEmail);
+        if (!emailRes.success) {
+          setProfileCardMessage({
+            type: "error",
+            text: emailRes.error || "Profile updated, but email change failed."
+          });
+          setIsSavingProfileCard(false);
+          return;
+        }
+        if (emailRes.pendingVerification) {
+          setProfileCardMessage({
+            type: "success",
+            text: `Profile saved. A confirmation link has been sent to ${emailRes.newEmail || cleanEmail} to verify your updated email.`
+          });
+          setIsSavingProfileCard(false);
+          return;
+        }
+      }
+
+      setProfileCardMessage({
+        type: "success",
+        text: "Profile & avatar updated successfully."
+      });
+      setIsEditingProfileCard(false);
+      setTimeout(() => setProfileCardMessage(null), 4000);
+    } catch (err: any) {
+      setProfileCardMessage({
+        type: "error",
+        text: err?.message || "Unable to save profile changes right now."
+      });
+    } finally {
+      setIsSavingProfileCard(false);
+    }
+  };
+
+  const handleDetectAccountCountry = () => {
+    if (isLocatingCountry) return;
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setLocationCountryNotice({
+        type: "error",
+        text: "Browser location is unavailable on this device. Please select your country manually from the dropdown."
+      });
+      return;
+    }
+
+    setIsLocatingCountry(true);
+    setLocationCountryNotice({
+      type: "info",
+      text: "Requesting location permission to detect your country & currency..."
+    });
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          const { latitude, longitude } = position.coords;
+          const res = await fetch("/api/location/reverse-geocode", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ lat: latitude, lng: longitude })
+          });
+          const data = await res.json();
+          const resolvedCode = (data?.location?.countryCode || data?.countryCode || "").toUpperCase();
+          if (res.ok && resolvedCode) {
+            setCountry(resolvedCode);
+            setLocationCountryNotice({
+              type: "success",
+              text: `Location detected: ${data?.location?.country || resolvedCode}. Sitewide prices updated automatically.`
+            });
+            setTimeout(() => setLocationCountryNotice(null), 5000);
+          } else {
+            setLocationCountryNotice({
+              type: "error",
+              text: "Could not resolve your country from coordinates. Please choose your country manually."
+            });
+          }
+        } catch {
+          setLocationCountryNotice({
+            type: "error",
+            text: "Location lookup failed. Your manual country selection remains active."
+          });
+        } finally {
+          setIsLocatingCountry(false);
+        }
+      },
+      (geoErr) => {
+        setIsLocatingCountry(false);
+        const denied = geoErr.code === geoErr.PERMISSION_DENIED;
+        setLocationCountryNotice({
+          type: "info",
+          text: denied
+            ? "Location permission denied. You can select your country and currency manually anytime."
+            : "Unable to read your device location. Please select your country manually."
+        });
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -738,64 +914,40 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         {/* Account Top Summary */}
         <div className="bg-white rounded-2xl border border-[#EAEAEA] p-6 sm:p-8 shadow-2xs mb-8">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-[#2D5A4A] text-white flex items-center justify-center font-bold text-2xl shadow-xs">
-                {user?.fullName ? user.fullName.charAt(0).toUpperCase() : "C"}
-              </div>
-              <div className="min-w-0">
-                <div className="text-2xs font-extrabold uppercase tracking-wider text-[#7AA05A]">
-                  Welcome Back
-                </div>
-                <h1 className="text-2xl sm:text-3xl font-black text-[#111111] tracking-tight break-words">
-                  Hi, {user?.fullName || firstName}!
-                </h1>
-                <div className="text-xs sm:text-[13px] text-neutral-600 mt-1.5 space-y-0.5">
-                  <div className="break-all">{user?.email}</div>
-                  {user?.phone && (
-                    <div className="font-medium text-neutral-700">{user.phone}</div>
-                  )}
-                </div>
-              </div>
-            </div>
+          {/* Top Action Header Row: Explore Products (top-left) + Edit Profile (top-right, no Logout here) */}
+          <div className="flex items-center justify-between gap-3 flex-wrap mb-6">
+            <Link
+              to="/shop-all"
+              className="px-4 py-2 bg-[#E8F1E9] hover:bg-[#DCEADA] text-[#2D5A4A] rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-2 border border-[#7AA05A]/25"
+            >
+              <ShoppingBag size={14} className="text-[#2D5A4A]" />
+              <span>Explore Products</span>
+            </Link>
 
             <div className="flex items-center gap-2.5 flex-wrap">
-              {/* Edit Profile Button */}
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTab("profile");
-                  document.getElementById("account-tab-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  if (isEditingProfileCard) {
+                    handleCancelInlineProfileEditor();
+                  } else {
+                    handleOpenInlineProfileEditor();
+                  }
                 }}
-                className="px-4 py-2.5 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                  isEditingProfileCard
+                    ? "bg-[#2D5A4A] text-white"
+                    : "bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/25"
+                }`}
               >
                 <Edit2 size={13} />
-                <span>Edit Profile</span>
-              </button>
-
-              {/* Explore Products Button */}
-              <Link
-                to="/shop-all"
-                className="px-4 py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl text-xs font-bold transition-colors flex items-center gap-2"
-              >
-                <ShoppingBag size={14} />
-                <span>Explore Products</span>
-              </Link>
-
-              {/* Logout Button */}
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="px-4 py-2.5 border border-neutral-300 hover:border-neutral-400 text-neutral-700 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
-              >
-                <LogOut size={14} />
-                <span>Logout</span>
+                <span>{isEditingProfileCard ? "Editing Profile" : "Edit Profile"}</span>
               </button>
 
               {isAdminAuthenticated && (
                 <Link
                   to="/admin"
-                  className="px-4 py-2.5 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-2"
+                  className="px-4 py-2 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-2"
                 >
                   <span>⚡ Admin Console</span>
                 </Link>
@@ -803,31 +955,290 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </div>
           </div>
 
-          {/* Country & Currency Selector Bar */}
-          <div className="mt-5 pt-5 border-t border-[#EAEAEA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs font-semibold text-neutral-600">
-              Delivery &amp; Pricing Country
-              <span className="ml-2 text-2xs font-bold text-[#2D5A4A] bg-[#EAF5EF] px-2 py-0.5 rounded-full">
-                {currentCountry.currency} ({currentCountry.symbol})
-              </span>
+          {/* Customer Greeting + Selected Avatar */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
+            {(() => {
+              const displayedAvatar = getAvatarById(
+                isEditingProfileCard ? editAvatarId : user?.avatarId
+              );
+              return (
+                <img
+                  src={displayedAvatar.src}
+                  alt={user?.fullName || "Customer Avatar"}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs shrink-0 bg-[#EAF5EF]"
+                />
+              );
+            })()}
+            <div className="min-w-0">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#111111]">
+                WELCOME BACK
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight break-words mt-0.5">
+                <span className="text-[#2D5A4A]">Hi,</span>{" "}
+                <span className="text-[#7AA05A]">{user?.fullName || firstName}!</span>
+              </h1>
+              <div className="text-xs sm:text-[13px] text-neutral-600 mt-1.5 space-y-0.5">
+                <div className="break-all font-medium">{user?.email}</div>
+                {user?.phone && (
+                  <div className="font-medium text-neutral-700">{user.phone}</div>
+                )}
+              </div>
             </div>
-            <div className="w-full sm:w-72">
-              <label htmlFor="account-country-select" className="sr-only">
-                Select delivery and pricing country
-              </label>
-              <select
-                id="account-country-select"
-                value={currentCountry.code}
-                onChange={(e) => setCountry(e.target.value)}
-                className="w-full px-3 py-2 border border-[#EAEAEA] hover:border-[#7AA05A] rounded-xl bg-white text-xs font-bold text-[#111111] focus:outline-none focus:border-[#2D5A4A] transition-colors cursor-pointer"
+          </div>
+
+          {/* Save / Error Feedback Banner */}
+          {profileCardMessage && !isEditingProfileCard && (
+            <div
+              className={`mt-4 p-3 rounded-xl text-xs font-semibold flex items-start gap-2 border ${
+                profileCardMessage.type === "success"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-rose-50 border-rose-200 text-rose-800"
+              }`}
+            >
+              {profileCardMessage.type === "success" ? (
+                <Check size={15} className="shrink-0 mt-0.5 text-emerald-600" />
+              ) : (
+                <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600" />
+              )}
+              <span>{profileCardMessage.text}</span>
+            </div>
+          )}
+
+          {/* Expandable Inline Profile & 25-Avatar Editor inside the SAME Top Profile Card */}
+          {isEditingProfileCard && (
+            <form
+              onSubmit={handleSaveInlineProfile}
+              className="mt-6 pt-6 border-t border-[#EAEAEA] space-y-5 animate-in fade-in duration-200"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#111111]">
+                    Customize Avatar &amp; Profile Details
+                  </h2>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">
+                    Choose 1 of 25 avatars and update your contact information below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelInlineProfileEditor}
+                  aria-label="Close profile editor"
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {profileCardMessage && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold flex items-start gap-2 border ${
+                    profileCardMessage.type === "success"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-rose-50 border-rose-200 text-rose-800"
+                  }`}
+                >
+                  {profileCardMessage.type === "success" ? (
+                    <Check size={15} className="shrink-0 mt-0.5 text-emerald-600" />
+                  ) : (
+                    <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600" />
+                  )}
+                  <span>{profileCardMessage.text}</span>
+                </div>
+              )}
+
+              {/* 25-Avatar Selectable Grid */}
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="text-xs font-bold text-[#111111]">
+                    Select Profile Avatar (25 Options)
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#2D5A4A]">
+                    Selected: #{editAvatarId.replace("avatar-", "")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-2.5 sm:gap-3.5 max-w-md">
+                  {CUSTOMER_AVATARS.map((av) => {
+                    const isSelected = editAvatarId === av.id;
+                    return (
+                      <button
+                        key={av.id}
+                        type="button"
+                        onClick={() => setEditAvatarId(av.id)}
+                        aria-label={`Select ${av.label}`}
+                        aria-pressed={isSelected}
+                        className={`relative rounded-full p-0.5 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#2D5A4A] ${
+                          isSelected
+                            ? "ring-2 ring-[#2D5A4A] bg-[#EAF5EF] scale-[1.04] shadow-xs"
+                            : "border border-transparent hover:border-[#7AA05A]/60 opacity-90 hover:opacity-100"
+                        }`}
+                      >
+                        <img
+                          src={av.src}
+                          alt={av.label}
+                          loading="lazy"
+                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover mx-auto"
+                        />
+                        {isSelected && (
+                          <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#2D5A4A] text-white flex items-center justify-center shadow-xs">
+                            <Check size={10} strokeWidth={3} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Name, Email Address, Phone Number */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div>
+                  <label htmlFor="profile-edit-fullname" className="block font-bold text-neutral-700 mb-1.5">
+                    Full Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="profile-edit-fullname"
+                    type="text"
+                    required
+                    value={editFullName}
+                    onChange={(e) => setEditFullName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className="w-full px-3 py-2.5 border border-[#EAEAEA] rounded-xl bg-white text-[#111111] focus:outline-none focus:border-[#2D5A4A]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="profile-edit-email" className="block font-bold text-neutral-700 mb-1.5">
+                    Email Address <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="profile-edit-email"
+                    type="email"
+                    required
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    placeholder="name@hospital.org"
+                    className="w-full px-3 py-2.5 border border-[#EAEAEA] rounded-xl bg-white text-[#111111] focus:outline-none focus:border-[#2D5A4A]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="profile-edit-phone" className="block font-bold text-neutral-700 mb-1.5">
+                    Phone Number ({currentCountry.dialCode})
+                  </label>
+                  <input
+                    id="profile-edit-phone"
+                    type="tel"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder={`${currentCountry.dialCode} 00000 00000`}
+                    className="w-full px-3 py-2.5 border border-[#EAEAEA] rounded-xl bg-white text-[#111111] focus:outline-none focus:border-[#2D5A4A]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCancelInlineProfileEditor}
+                  disabled={isSavingProfileCard}
+                  className="px-4 py-2 border border-[#EAEAEA] rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingProfileCard}
+                  className="px-5 py-2 bg-[#2D5A4A] hover:bg-[#23473a] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingProfileCard ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check size={13} />
+                      <span>Save Changes</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Country & Currency Selector Bar + Explicit Location Detection */}
+          <div className="mt-5 pt-5 border-t border-[#EAEAEA] space-y-2.5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-neutral-700 flex items-center flex-wrap gap-2">
+                  <Globe size={14} className="text-[#2D5A4A]" />
+                  <span>Delivery &amp; Pricing Country</span>
+                  <span className="text-2xs font-bold text-[#2D5A4A] bg-[#EAF5EF] px-2.5 py-0.5 rounded-full">
+                    {currentCountry.currency} ({currentCountry.symbol})
+                  </span>
+                </div>
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Allow location permission to auto-detect your country &amp; local prices, or select manually.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="w-full sm:w-64">
+                  <label htmlFor="account-country-select" className="sr-only">
+                    Select delivery and pricing country
+                  </label>
+                  <select
+                    id="account-country-select"
+                    value={currentCountry.code}
+                    onChange={(e) => {
+                      setCountry(e.target.value);
+                      setLocationCountryNotice(null);
+                    }}
+                    className="w-full px-3 py-2 border border-[#EAEAEA] hover:border-[#7AA05A] rounded-xl bg-white text-xs font-bold text-[#111111] focus:outline-none focus:border-[#2D5A4A] transition-colors cursor-pointer"
+                  >
+                    {countries.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.name} — {c.currency} ({c.symbol})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDetectAccountCountry}
+                  disabled={isLocatingCountry}
+                  className="px-3.5 py-2 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/30 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  {isLocatingCountry ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" />
+                      <span>Detecting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Navigation size={13} />
+                      <span>Use My Location</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {locationCountryNotice && (
+              <div
+                className={`px-3 py-2 rounded-xl text-[11px] font-medium flex items-center gap-2 border ${
+                  locationCountryNotice.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : locationCountryNotice.type === "error"
+                    ? "bg-rose-50 border-rose-200 text-rose-800"
+                    : "bg-neutral-50 border-neutral-200 text-neutral-700"
+                }`}
               >
-                {countries.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.flag} {c.name} — {c.currency} ({c.symbol})
-                  </option>
-                ))}
-              </select>
-            </div>
+                <MapPin size={13} className="shrink-0" />
+                <span>{locationCountryNotice.text}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -957,7 +1368,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                                 </div>
                               </div>
                               <span className="font-bold text-neutral-800 whitespace-nowrap">
-                                {ord.pricing.currency} {it.convertedUnitPrice * it.quantity}
+                                {ord.pricing.currency} {(((it as any).unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * it.quantity).toLocaleString()}
                               </span>
                             </div>
                           ))}
@@ -1188,183 +1599,61 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               </div>
             )}
 
-            {/* PROFILE TAB */}
+            {/* PROFILE TAB — Clean Account Overview (editing happens inline on top profile card) */}
             {activeTab === "profile" && (
-              <div className="space-y-8">
-                {/* 1. Customer Email Address (Login ID) Section */}
-                <div className="p-6 bg-[#FAFAFA] rounded-2xl border border-[#EAEAEA] space-y-4">
-                  <div className="flex items-center justify-between flex-wrap gap-2 pb-3.5 border-b border-[#EAEAEA]">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-[#2D5A4A]/10 text-[#2D5A4A] flex items-center justify-center">
-                        <Mail size={16} />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-bold text-[#111111]">Account Email Address</h3>
-                        <p className="text-2xs text-neutral-500">Your primary login identifier and verification email</p>
-                      </div>
-                    </div>
-
-                    {!isEditingEmail && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditEmail(user?.email || "");
-                          setEmailUpdateError(null);
-                          setEmailUpdateSuccess(null);
-                          setIsEditingEmail(true);
-                        }}
-                        className="px-3.5 py-1.5 bg-white border border-[#EAEAEA] hover:border-neutral-300 rounded-lg text-xs font-bold text-[#111111] transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                      >
-                        <Edit2 size={12} />
-                        <span>Update Email</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Feedback Alerts */}
-                  {emailUpdateError && (
-                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-start gap-2">
-                      <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-600" />
-                      <span className="leading-relaxed font-medium">{emailUpdateError}</span>
-                    </div>
-                  )}
-
-                  {emailUpdateSuccess && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-start gap-2">
-                      <Check size={15} className="shrink-0 mt-0.5 text-emerald-600" />
-                      <span className="leading-relaxed font-semibold">{emailUpdateSuccess}</span>
-                    </div>
-                  )}
-
-                  {!isEditingEmail ? (
-                    <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-[#EAEAEA]">
-                      <div>
-                        <div className="text-3xs font-semibold uppercase text-neutral-400">Current Login Email</div>
-                        <div className="text-sm font-bold text-[#111111] font-mono mt-0.5">{user?.email}</div>
-                      </div>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#2D5A4A]/10 text-[#2D5A4A] rounded-md text-3xs font-bold">
-                        <ShieldCheck size={12} />
-                        <span>Verified Account</span>
-                      </span>
-                    </div>
-                  ) : (
-                    <form onSubmit={handleUpdateEmail} className="space-y-3.5 text-xs">
-                      <div>
-                        <label className="block font-bold text-neutral-700 mb-1">
-                          New Email Address <span className="text-rose-500">*</span>
-                        </label>
-                        <input
-                          type="email"
-                          required
-                          value={editEmail}
-                          onChange={(e) => setEditEmail(e.target.value)}
-                          placeholder="doctor@institution.org"
-                          className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white text-[#111111] focus:outline-none focus:border-[#2D5A4A]"
-                        />
-                        <p className="text-2xs text-neutral-500 mt-1">
-                          A confirmation link will be dispatched if email verification is active. Your displayed login email synchronizes upon verification.
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsEditingEmail(false);
-                            setEditEmail(user?.email || "");
-                            setEmailUpdateError(null);
-                          }}
-                          className="px-4 py-2 border border-[#EAEAEA] rounded-lg text-neutral-600 hover:bg-neutral-100 font-semibold cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={isUpdatingEmail}
-                          className="px-5 py-2 bg-[#2D5A4A] hover:bg-[#23473a] text-white font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
-                        >
-                          {isUpdatingEmail ? (
-                            <>
-                              <Loader2 size={13} className="animate-spin" />
-                              <span>Updating...</span>
-                            </>
-                          ) : (
-                            <span>Save Email Address</span>
-                          )}
-                        </button>
-                      </div>
-                    </form>
-                  )}
+              <div className="space-y-5">
+                <div className="flex items-center justify-between flex-wrap gap-3 pb-3.5 border-b border-[#EAEAEA]">
+                  <h3 className="text-base font-bold text-[#111111]">Personal Information</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleOpenInlineProfileEditor();
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    className="px-3.5 py-1.5 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit2 size={12} />
+                    <span>Edit Profile</span>
+                  </button>
                 </div>
 
-                {/* 2. Practitioner & Facility Preferences Section */}
-                <form onSubmit={handleSaveProfile} className="space-y-4 text-xs max-w-lg">
-                  <h3 className="text-base font-bold text-[#111111] pb-3.5 border-b border-[#EAEAEA]">
-                    Practitioner & Facility Preferences
-                  </h3>
-
-                  {profileSuccess && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-                      <Check size={15} className="text-emerald-600" />
-                      <span>Profile preferences saved successfully.</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                      Full Name
                     </div>
-                  )}
-
-                  <div>
-                    <label className="block font-bold text-neutral-700 mb-1.5">Full Legal / Clinical Name</label>
-                    <input
-                      type="text"
-                      value={editFullName}
-                      onChange={(e) => setEditFullName(e.target.value)}
-                      className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white text-[#111111] focus:outline-none focus:border-[#111111]"
-                    />
+                    <div className="text-sm font-bold text-[#111111] mt-1">
+                      {user?.fullName || "Customer"}
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block font-bold text-neutral-700 mb-1.5">Phone Number</label>
-                    <input
-                      type="tel"
-                      value={editPhone}
-                      onChange={(e) => setEditPhone(e.target.value)}
-                      placeholder="+1 (555) 000-0000"
-                      className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white text-[#111111] focus:outline-none focus:border-[#111111]"
-                    />
+                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                      Email Address
+                    </div>
+                    <div className="text-sm font-bold text-[#111111] mt-1 break-all">
+                      {user?.email}
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block font-bold text-neutral-700 mb-1.5">Institution Name</label>
-                    <input
-                      type="text"
-                      value={editInstitution}
-                      onChange={(e) => setEditInstitution(e.target.value)}
-                      className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white text-[#111111] focus:outline-none focus:border-[#111111]"
-                    />
+                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                      Phone Number
+                    </div>
+                    <div className="text-sm font-bold text-[#111111] mt-1">
+                      {user?.phone || "Not added"}
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block font-bold text-neutral-700 mb-1.5">Preferred Currency & Jurisdiction</label>
-                    <select
-                      value={currentCountry.code}
-                      onChange={(e) => setCountry(e.target.value)}
-                      className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white font-bold text-[#111111] focus:outline-none focus:border-[#111111]"
-                    >
-                      {countries.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.flag} {c.name} ({c.currency})
-                        </option>
-                      ))}
-                    </select>
+                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                      Delivery &amp; Pricing Country
+                    </div>
+                    <div className="text-sm font-bold text-[#111111] mt-1">
+                      {currentCountry.flag} {currentCountry.name} ({currentCountry.currency} {currentCountry.symbol})
+                    </div>
                   </div>
-
-                  <div className="pt-2">
-                    <button
-                      type="submit"
-                      className="px-5 py-2.5 bg-[#111111] hover:bg-[#1F7A4D] text-white font-bold rounded-lg transition-colors cursor-pointer"
-                    >
-                      Save Changes
-                    </button>
-                  </div>
-                </form>
+                </div>
               </div>
             )}
 

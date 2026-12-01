@@ -100,6 +100,7 @@ function AppContent() {
   const location = useLocation();
   const isAdminRoute = location.pathname.startsWith("/admin");
   const isCheckoutRoute = location.pathname.startsWith("/checkout");
+  const isAccountRoute = location.pathname.startsWith("/account");
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-900 antialiased selection:bg-neutral-200 selection:text-neutral-900 overflow-x-clip">
@@ -191,8 +192,8 @@ function AppContent() {
       {/* Interactive Slide-out Cart Drawer (customer only) */}
       {!isAdminRoute && <CartDrawer />}
 
-      {/* Institutional Medical Equipment Footer (customer only, hidden on checkout) */}
-      {!isAdminRoute && !isCheckoutRoute && <Footer />}
+      {/* Institutional Medical Equipment Footer (customer only, hidden on checkout and account) */}
+      {!isAdminRoute && !isCheckoutRoute && !isAccountRoute && <Footer />}
     </div>
   );
 }

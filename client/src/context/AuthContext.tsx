@@ -13,6 +13,7 @@ export interface UserProfile {
   email: string;
   phone: string;
   institutionName: string;
+  avatarId?: string;
   role: "super_admin" | "admin" | "manager" | "buyer";
   country: string;
   countryCode: string;
@@ -59,6 +60,7 @@ function mapSupabaseUserToProfile(sbUser: SupabaseUser, prevProfile?: UserProfil
   const email = sbUser.email || "";
   const fullName = meta.full_name || prevProfile?.fullName || email.split("@")[0] || "Customer";
   const phone = meta.phone || prevProfile?.phone || "";
+  const avatarId = meta.avatar_id || prevProfile?.avatarId || "avatar-01";
 
   return {
     id: sbUser.id,
@@ -66,6 +68,7 @@ function mapSupabaseUserToProfile(sbUser: SupabaseUser, prevProfile?: UserProfil
     email,
     phone,
     institutionName: prevProfile?.institutionName || "",
+    avatarId,
     role: "buyer",
     country: prevProfile?.country || "United States",
     countryCode: prevProfile?.countryCode || "US",
@@ -664,11 +667,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // Synchronize to Supabase Auth user metadata
-    if (updates.fullName || updates.phone) {
+    if (updates.fullName !== undefined || updates.phone !== undefined || updates.avatarId !== undefined) {
       await supabase.auth.updateUser({
         data: {
           full_name: updated.fullName,
-          phone: updated.phone
+          phone: updated.phone,
+          avatar_id: updated.avatarId || "avatar-01"
         }
       });
     }

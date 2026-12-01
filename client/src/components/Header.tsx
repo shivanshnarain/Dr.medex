@@ -29,6 +29,7 @@ import { getCategories, clearCategoriesCache } from "../services/productService"
 import rawFallbackCategories from "../data/fallbackCategories.json";
 import { Logo } from "./Logo";
 import { optimizeCloudinaryUrl } from "../lib/imageUtils";
+import { getAvatarById } from "../data/avatars";
 
 interface SearchCategoryMatch {
   id: string;
@@ -915,7 +916,9 @@ export const Header: React.FC = () => {
             </button>
 
             {/* Circular Login/Account Icon (No dropdown arrow on mobile) */}
-            {user ? (
+            {user ? (() => {
+              const customerAvatar = getAvatarById(user.avatarId);
+              return (
               <div className="relative" ref={userMenuRef}>
                 <button
                   type="button"
@@ -925,9 +928,11 @@ export const Header: React.FC = () => {
                   aria-label="Customer Account Menu"
                   aria-expanded={isUserMenuOpen}
                 >
-                  <div className="w-6 h-6 sm:w-5 sm:h-5 rounded-full bg-[#2D5A4A]/10 text-[#2D5A4A] flex items-center justify-center">
-                    <User size={14} />
-                  </div>
+                  <img
+                    src={customerAvatar.src}
+                    alt={user.fullName || "Customer Avatar"}
+                    className="w-7 h-7 sm:w-6 sm:h-6 rounded-full object-cover border border-[#2D5A4A]/20 shrink-0"
+                  />
                   <span className="hidden md:inline text-neutral-700 group-hover:text-[#2D5A4A] font-medium max-w-[130px] truncate">
                     Hi, {user.fullName ? user.fullName.split(" ")[0].replace(/^Dr\.?\s*/i, "") : user.email?.split("@")[0]}
                   </span>
@@ -941,15 +946,29 @@ export const Header: React.FC = () => {
 
                 {/* Compact Customer Menu Dropdown */}
                 {isUserMenuOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-2xl shadow-xl border border-neutral-200 py-2 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
-                    <div className="px-4 py-2.5 border-b border-neutral-100">
-                      <div className="text-3xs font-extrabold uppercase tracking-wider text-[#7AA05A] mb-0.5">
-                        Verified Customer
+                  <div className="absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] bg-white rounded-2xl shadow-xl border border-neutral-200 py-2 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
+                    <div className="px-4 py-3 border-b border-neutral-100 flex items-center gap-3">
+                      <img
+                        src={customerAvatar.src}
+                        alt={user.fullName || "Customer Avatar"}
+                        className="w-10 h-10 rounded-full object-cover border border-[#7AA05A]/40 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#2D5A4A] mb-0.5">
+                          WELCOME TO DR.MEDEX
+                        </div>
+                        <p className="text-xs font-bold text-neutral-900 truncate">
+                          {user.fullName || "Customer"}
+                        </p>
+                        <p className="text-[11px] font-medium text-neutral-500 truncate">
+                          {user.email}
+                        </p>
+                        {user.phone && (
+                          <p className="text-[11px] font-medium text-neutral-500 truncate">
+                            {user.phone}
+                          </p>
+                        )}
                       </div>
-                      <p className="text-xs font-bold text-neutral-900 truncate">
-                        {user.fullName || "Customer"}
-                      </p>
-                      <p className="text-2xs text-neutral-500 truncate">{user.email}</p>
                     </div>
 
                     <div className="py-1">
@@ -995,7 +1014,8 @@ export const Header: React.FC = () => {
                   </div>
                 )}
               </div>
-            ) : isAdminAuthenticated ? (
+              );
+            })() : isAdminAuthenticated ? (
               <Link
                 to="/admin"
                 className="w-9 h-9 sm:w-auto sm:h-auto rounded-full flex items-center justify-center sm:gap-1.5 sm:px-2.5 sm:py-1 bg-[#167A4A]/10 text-[#167A4A] hover:bg-[#167A4A]/20 transition-all text-xs font-bold border border-[#167A4A]/30 cursor-pointer"

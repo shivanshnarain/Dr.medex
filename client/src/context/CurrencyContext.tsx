@@ -1,9 +1,12 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { Country } from "../types";
+import { getCountryByCode } from "../data/geo/geoService";
 
 interface CurrencyContextType {
   currentCountry: Country;
   currentCurrency: string;
+  locale: string;
+  exchangeRateSource: string;
   exchangeRates: Record<string, number>;
   countries: Country[];
   setCountry: (countryCode: string) => void;
@@ -32,6 +35,38 @@ const defaultFallbackRatesAgainstINR: Record<string, number> = {
   CHF: 0.01042
 };
 
+const CURRENCY_LOCALE_MAP: Record<string, string> = {
+  INR: "en-IN",
+  USD: "en-US",
+  GBP: "en-GB",
+  EUR: "de-DE",
+  AED: "en-AE",
+  SAR: "en-SA",
+  CAD: "en-CA",
+  AUD: "en-AU",
+  ZAR: "en-ZA",
+  NGN: "en-NG",
+  SGD: "en-SG",
+  JPY: "ja-JP",
+  CHF: "de-CH"
+};
+
+const CURRENCY_SYMBOL_MAP: Record<string, string> = {
+  INR: "₹",
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  AED: "AED ",
+  SAR: "SAR ",
+  CAD: "CA$",
+  AUD: "A$",
+  ZAR: "R",
+  NGN: "₦",
+  SGD: "S$",
+  JPY: "¥",
+  CHF: "CHF "
+};
+
 const defaultCountry: Country = {
   code: "IN",
   name: "India",
@@ -49,17 +84,178 @@ const defaultCountry: Country = {
   regulatoryStandards: "CDSCO / ISO 13485:2016"
 };
 
+const INITIAL_COUNTRIES: Country[] = [
+  defaultCountry,
+  {
+    code: "US",
+    name: "United States",
+    flag: "🇺🇸",
+    currency: "USD",
+    symbol: "$",
+    dialCode: "+1",
+    postalLabel: "ZIP Code",
+    stateLabel: "State",
+    postalRegex: "^[0-9]{5}(?:-[0-9]{4})?$",
+    defaultRate: 0.01156,
+    voltage: "120V / 60Hz",
+    plugType: "Type A / B",
+    leadTimeAirDays: "3–5 Days",
+    regulatoryStandards: "FDA 510(k) / ISO 13485"
+  },
+  {
+    code: "GB",
+    name: "United Kingdom",
+    flag: "🇬🇧",
+    currency: "GBP",
+    symbol: "£",
+    dialCode: "+44",
+    postalLabel: "Postcode",
+    stateLabel: "County / Region",
+    postalRegex: "^[A-Z]{1,2}[0-9R][0-9A-Z]?\\s?[0-9][ABD-HJLNP-UW-Z]{2}$",
+    defaultRate: 0.00922,
+    voltage: "230V / 50Hz",
+    plugType: "Type G",
+    leadTimeAirDays: "3–5 Days",
+    regulatoryStandards: "UKCA / MHRA Approved"
+  },
+  {
+    code: "DE",
+    name: "Germany",
+    flag: "🇩🇪",
+    currency: "EUR",
+    symbol: "€",
+    dialCode: "+49",
+    postalLabel: "Postleitzahl (PLZ)",
+    stateLabel: "Bundesland",
+    postalRegex: "^[0-9]{5}$",
+    defaultRate: 0.01093,
+    voltage: "230V / 50Hz",
+    plugType: "Type C / F",
+    leadTimeAirDays: "3–5 Days",
+    regulatoryStandards: "CE Marked / MDR (EU) 2017/745"
+  },
+  {
+    code: "FR",
+    name: "France",
+    flag: "🇫🇷",
+    currency: "EUR",
+    symbol: "€",
+    dialCode: "+33",
+    postalLabel: "Postal Code",
+    stateLabel: "Region",
+    postalRegex: "^[0-9]{5}$",
+    defaultRate: 0.01093,
+    voltage: "230V / 50Hz",
+    plugType: "Type C / E",
+    leadTimeAirDays: "3–5 Days",
+    regulatoryStandards: "ANSM / MDR (EU) 2017/745"
+  },
+  {
+    code: "CA",
+    name: "Canada",
+    flag: "🇨🇦",
+    currency: "CAD",
+    symbol: "CA$",
+    dialCode: "+1",
+    postalLabel: "Postal Code",
+    stateLabel: "Province / Territory",
+    postalRegex: "^[A-Za-z][0-9][A-Za-z][ -]?[0-9][A-Za-z][0-9]$",
+    defaultRate: 0.01653,
+    voltage: "120V / 60Hz",
+    plugType: "Type A / B",
+    leadTimeAirDays: "3–6 Days",
+    regulatoryStandards: "Health Canada / ISO 13485"
+  },
+  {
+    code: "AU",
+    name: "Australia",
+    flag: "🇦🇺",
+    currency: "AUD",
+    symbol: "A$",
+    dialCode: "+61",
+    postalLabel: "Postcode",
+    stateLabel: "State / Territory",
+    postalRegex: "^[0-9]{4}$",
+    defaultRate: 0.01835,
+    voltage: "230V / 50Hz",
+    plugType: "Type I",
+    leadTimeAirDays: "4–6 Days",
+    regulatoryStandards: "TGA Listed / ISO 13485"
+  },
+  {
+    code: "AE",
+    name: "United Arab Emirates",
+    flag: "🇦🇪",
+    currency: "AED",
+    symbol: "AED",
+    dialCode: "+971",
+    postalLabel: "PO Box / Emirate",
+    stateLabel: "Emirate",
+    postalRegex: "^.*$",
+    defaultRate: 0.04246,
+    voltage: "230V / 50Hz",
+    plugType: "Type G",
+    leadTimeAirDays: "2–4 Days",
+    regulatoryStandards: "MOHAP Approved / ISO 13485"
+  }
+];
+
+function resolveCountryByCode(countryCode: string, countryList: Country[]): Country {
+  const upper = (countryCode || "IN").trim().toUpperCase();
+  const inList = countryList.find((c) => c.code === upper);
+  if (inList) return inList;
+
+  const inInitial = INITIAL_COUNTRIES.find((c) => c.code === upper);
+  if (inInitial) return inInitial;
+
+  const geo = getCountryByCode(upper);
+  if (geo) {
+    const rawCurr = (geo.currency || "USD").toUpperCase();
+    const supportedCurr = defaultFallbackRatesAgainstINR[rawCurr] ? rawCurr : "USD";
+    const sym = CURRENCY_SYMBOL_MAP[supportedCurr]?.trim() || geo.symbol || "$";
+    return {
+      code: geo.code,
+      name: geo.name,
+      flag: geo.flag || "🌐",
+      currency: supportedCurr,
+      symbol: sym,
+      dialCode: geo.dialCode || "+1",
+      postalLabel: geo.postalLabel || "Postal Code",
+      stateLabel: geo.stateLabel || "State / Province",
+      postalRegex: geo.postalRegex || "^.*$",
+      defaultRate: defaultFallbackRatesAgainstINR[supportedCurr] || 0.01156,
+      voltage: "110V–240V / 50–60Hz",
+      plugType: "Regional Medical Adapter",
+      leadTimeAirDays: "4–7 Days",
+      regulatoryStandards: "ISO 13485:2016 / CE / WHO GMP"
+    };
+  }
+
+  return defaultCountry;
+}
+
+function getInitialCountryState(): Country {
+  try {
+    const savedCode = typeof window !== "undefined" ? localStorage.getItem("drmedex_country") : null;
+    if (savedCode) {
+      return resolveCountryByCode(savedCode, INITIAL_COUNTRIES);
+    }
+  } catch {}
+  return defaultCountry;
+}
+
 const CurrencyContext = createContext<CurrencyContextType | undefined>(undefined);
 
 export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [countries, setCountries] = useState<Country[]>([defaultCountry]);
-  const [currentCountry, setCurrentCountryState] = useState<Country>(defaultCountry);
-  const [currentCurrency, setCurrentCurrencyState] = useState<string>("INR");
+  const initialCountry = getInitialCountryState();
+  const [countries, setCountries] = useState<Country[]>(INITIAL_COUNTRIES);
+  const [currentCountry, setCurrentCountryState] = useState<Country>(initialCountry);
+  const [currentCurrency, setCurrentCurrencyState] = useState<string>(initialCountry.currency || "INR");
   const [exchangeRates, setExchangeRates] = useState<Record<string, number>>(defaultFallbackRatesAgainstINR);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Load countries and exchange rates
+  // Load authoritative countries and live exchange rates from backend
   useEffect(() => {
     async function initData() {
       try {
@@ -70,23 +266,25 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         if (countryRes.ok) {
           const countryData = await countryRes.json();
-          if (countryData.success && countryData.countries && countryData.countries.length > 0) {
+          if (countryData.success && Array.isArray(countryData.countries) && countryData.countries.length > 0) {
             setCountries(countryData.countries);
 
-            // Check saved preference in localStorage
             const savedCode = localStorage.getItem("drmedex_country");
             if (savedCode) {
-              const matched = countryData.countries.find((c: Country) => c.code === savedCode);
-              if (matched) {
-                setCurrentCountryState(matched);
-                const savedCurr = localStorage.getItem("drmedex_currency");
-                setCurrentCurrencyState(savedCurr || matched.currency);
-              }
+              const matched = resolveCountryByCode(savedCode, countryData.countries);
+              setCurrentCountryState(matched);
+              setCurrentCurrencyState(matched.currency);
+              try {
+                localStorage.setItem("drmedex_currency", matched.currency);
+              } catch {}
             } else {
-              // Default to India (INR)
               const india = countryData.countries.find((c: Country) => c.code === "IN") || countryData.countries[0];
               setCurrentCountryState(india);
               setCurrentCurrencyState(india.currency || "INR");
+              try {
+                localStorage.setItem("drmedex_country", india.code);
+                localStorage.setItem("drmedex_currency", india.currency || "INR");
+              } catch {}
             }
           }
         }
@@ -114,33 +312,31 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const setCountry = (countryCode: string) => {
-    const selected = countries.find((c) => c.code === countryCode);
-    if (selected) {
-      setCurrentCountryState(selected);
-      setCurrentCurrencyState(selected.currency);
-      try {
-        localStorage.setItem("drmedex_country", selected.code);
-        localStorage.setItem("drmedex_currency", selected.currency);
-        // Keep active checkout draft country aligned without triggering any server/DB writes
-        const rawDraft = localStorage.getItem("drmedex_guest_checkout_v4");
-        if (rawDraft) {
-          const parsedDraft = JSON.parse(rawDraft);
-          if (parsedDraft && typeof parsedDraft === "object") {
-            parsedDraft.countryCode = selected.code;
-            parsedDraft.country = selected.name;
-            localStorage.setItem("drmedex_guest_checkout_v4", JSON.stringify(parsedDraft));
-          }
+    const selected = resolveCountryByCode(countryCode, countries);
+    setCurrentCountryState(selected);
+    setCurrentCurrencyState(selected.currency);
+    try {
+      localStorage.setItem("drmedex_country", selected.code);
+      localStorage.setItem("drmedex_currency", selected.currency);
+      const rawDraft = localStorage.getItem("drmedex_guest_checkout_v4");
+      if (rawDraft) {
+        const parsedDraft = JSON.parse(rawDraft);
+        if (parsedDraft && typeof parsedDraft === "object") {
+          parsedDraft.countryCode = selected.code;
+          parsedDraft.country = selected.name;
+          localStorage.setItem("drmedex_guest_checkout_v4", JSON.stringify(parsedDraft));
         }
-      } catch (err) {
-        console.warn("[CurrencyContext] Failed to save country:", err);
       }
+    } catch (err) {
+      console.warn("[CurrencyContext] Failed to save country:", err);
     }
   };
 
   const setCurrencyManually = (currencyCode: string) => {
-    setCurrentCurrencyState(currencyCode);
+    const normalized = (currencyCode || "INR").toUpperCase();
+    setCurrentCurrencyState(normalized);
     try {
-      localStorage.setItem("drmedex_currency", currencyCode);
+      localStorage.setItem("drmedex_currency", normalized);
     } catch (err) {
       console.warn("[CurrencyContext] Failed to save currency:", err);
     }
@@ -162,33 +358,23 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const getSymbol = (): string => {
     const code = (currentCurrency || "INR").toUpperCase();
+    if (CURRENCY_SYMBOL_MAP[code]) return CURRENCY_SYMBOL_MAP[code];
     const matched = countries.find((c) => c.currency === code);
     if (matched && matched.symbol) return matched.symbol;
-    if (code === "INR") return "₹";
-    if (code === "USD") return "$";
-    if (code === "EUR") return "€";
-    if (code === "GBP") return "£";
-    if (code === "AED") return "AED ";
-    if (code === "SAR") return "SAR ";
-    if (code === "CAD") return "CA$";
-    if (code === "AUD") return "A$";
-    if (code === "ZAR") return "R";
-    if (code === "NGN") return "₦";
-    if (code === "SGD") return "S$";
-    if (code === "JPY") return "¥";
     return `${code} `;
   };
+
+  const locale = CURRENCY_LOCALE_MAP[(currentCurrency || "INR").toUpperCase()] || "en-US";
 
   const formatPrice = (inrAmount: number, options?: { forceDecimals?: boolean }): string => {
     if (typeof inrAmount !== "number" || isNaN(inrAmount) || inrAmount <= 0) return "Quote";
     const code = (currentCurrency || "INR").toUpperCase();
     const converted = convertPrice(inrAmount);
     const symbol = getSymbol();
-    
-    // Formatting decimals: preserve exact 2 decimals if present or if forceDecimals
-    const hasDecimals = (converted % 1 !== 0) || options?.forceDecimals || code === "INR";
+
+    const hasDecimals = (converted % 1 !== 0) || options?.forceDecimals || code === "INR" || code === "USD" || code === "GBP" || code === "EUR";
     const decimals = code === "JPY" ? 0 : (hasDecimals ? 2 : 0);
-    const formattedNum = converted.toLocaleString(undefined, {
+    const formattedNum = converted.toLocaleString(locale, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals
     });
@@ -200,21 +386,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!product) return "Quote";
     if (product.priceStatus === "PRICE_NOT_AVAILABLE") return "Contact for Price";
 
-    const code = (currentCurrency || "INR").toUpperCase();
-
-    // If USD and explicit reference USD price exists, preserve it exactly
-    if (code === "USD" && product.referencePricing) {
-      if (type === "regular" && typeof product.referencePricing.referenceRegularUSD === "number") {
-        return `$${product.referencePricing.referenceRegularUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      }
-      if ((type === "sale" || type === "base") && typeof product.referencePricing.referenceSaleUSD === "number") {
-        return `$${product.referencePricing.referenceSaleUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      }
-    }
-
     let inrVal = product.basePrice;
     if (type === "regular") {
-      inrVal = product.regularPrice || (product.referencePricing?.referenceRegularINR ?? product.basePrice);
+      inrVal = product.regularPrice || product.originalPrice || product.basePrice;
     } else if (type === "sale") {
       inrVal = product.salePrice || product.basePrice;
     }
@@ -227,6 +401,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       value={{
         currentCountry,
         currentCurrency,
+        locale,
+        exchangeRateSource: "ExchangeRate-API (open.er-api.com)",
         exchangeRates,
         countries,
         setCountry,
@@ -245,9 +421,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 };
 
 export const useCurrency = () => {
-  const context = useContext(CurrencyContext);
-  if (!context) {
-    throw new Error("useCurrency must be used within a CurrencyProvider");
-  }
-  return context;
+  const ctx = useContext(CurrencyContext);
+  if (!ctx) throw new Error("useCurrency must be used within CurrencyProvider");
+  return ctx;
 };
