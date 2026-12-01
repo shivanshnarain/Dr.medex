@@ -67,7 +67,45 @@ router.get("/products", async (req, res) => {
       list = list.filter(p => p.subcategory === req.query.subcategory || (Array.isArray(p.subcategories) && p.subcategories.includes(req.query.subcategory)));
     }
 
-    res.json({ success: true, count: list.length, products: list });
+    const isSummary = req.query.summary === "1" || req.query.summary === "true" || req.query.fields === "summary";
+    const responseProducts = isSummary
+      ? list.map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          title: p.title || p.productName || "",
+          productName: p.productName || p.title || "",
+          sku: p.sku || p.SKU || "",
+          brand: p.brand || "",
+          category: p.category,
+          categoryName: p.categoryName,
+          subcategory: p.subcategory,
+          subcategories: Array.isArray(p.subcategories) ? p.subcategories : undefined,
+          shortDescription: p.shortDescription || "",
+          applications: Array.isArray(p.applications) ? p.applications.slice(0, 6) : [],
+          primaryImage: p.primaryImage || "",
+          images: Array.isArray(p.images) ? p.images : [],
+          galleryImages: Array.isArray(p.galleryImages) ? p.galleryImages : [],
+          basePrice: Number(p.basePrice || 0),
+          salePrice: p.salePrice !== undefined ? Number(p.salePrice) : undefined,
+          regularPrice: p.regularPrice !== undefined ? Number(p.regularPrice) : undefined,
+          originalPrice: p.originalPrice !== undefined ? Number(p.originalPrice) : undefined,
+          discountPercentage: p.discountPercentage !== undefined ? Number(p.discountPercentage) : undefined,
+          priceStatus: p.priceStatus,
+          referencePricing: p.referencePricing,
+          rating: p.rating,
+          reviewsCount: p.reviewsCount,
+          stock: p.stock,
+          stockQuantity: p.stockQuantity,
+          stockStatus: p.stockStatus,
+          status: p.status,
+          reviewStatus: p.reviewStatus,
+          badge: p.badge,
+          featured: p.featured,
+          _isSummary: true
+        }))
+      : list;
+
+    res.json({ success: true, count: responseProducts.length, products: responseProducts });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

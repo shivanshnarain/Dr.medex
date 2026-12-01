@@ -365,10 +365,12 @@ export const HomePage: React.FC = () => {
           ) : displayedProducts.length > 0 ? (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
-                {displayedProducts.map((prod) => (
+                {displayedProducts.map((prod, idx) => (
                   <ProductCard
                     key={prod.id}
                     product={prod}
+                    priority={idx < 4}
+                    highPriority={idx < 2}
                     onQuickView={setQuickViewProduct}
                     onOpenQuote={handleOpenQuote}
                   />

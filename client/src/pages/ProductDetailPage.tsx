@@ -32,7 +32,7 @@ import {
   getCachedProductBySlugSync,
   getProductsByCategory
 } from "../services/productService";
-import { extractImageUrl, optimizeCloudinaryUrl } from "../lib/imageUtils";
+import { extractImageUrl, optimizeCloudinaryUrl, getCloudinarySrcSet } from "../lib/imageUtils";
 
 /**
  * Pure title parser: separates brand prefix from descriptive title
@@ -444,6 +444,7 @@ export const ProductDetailPage: React.FC = () => {
   const { addToCart, closeDrawer } = useCart();
 
   const initialFromNav = (location.state as any)?.initialProduct as Product | undefined;
+  const initialPrimaryImageSrc = (location.state as any)?.initialPrimaryImageSrc as string | undefined;
   const initialProduct = (initialFromNav && (initialFromNav.slug === slug || initialFromNav.id === slug))
     ? initialFromNav
     : (slug ? getCachedProductBySlugSync(slug) : null);
@@ -457,6 +458,9 @@ export const ProductDetailPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(() => !initialProduct);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [failedImageIndices, setFailedImageIndices] = useState<Record<number, boolean>>({});
+  const [primaryHeroLoaded, setPrimaryHeroLoaded] = useState(false);
+  const [allowSecondaryLoads, setAllowSecondaryLoads] = useState(false);
+  const primaryHeroImgRef = useRef<HTMLImageElement | null>(null);
   const { triggerBuyNow, isProcessing: isSubmittingBuy } = useBuyNow();
 
   // Gallery autoplay & swipe/scroll-snap interaction state
@@ -480,10 +484,16 @@ export const ProductDetailPage: React.FC = () => {
 
   useEffect(() => {
     setFailedImageIndices({});
+    setPrimaryHeroLoaded(false);
+    setAllowSecondaryLoads(false);
     pendingSlideTargetRef.current = null;
     if (galleryTrackRef.current) {
       galleryTrackRef.current.scrollTo({ left: 0, behavior: "auto" });
     }
+    const timer = setTimeout(() => {
+      setAllowSecondaryLoads(true);
+    }, 350);
+    return () => clearTimeout(timer);
   }, [product?.id]);
 
   // Quote modal (for related product cards)
@@ -546,7 +556,17 @@ export const ProductDetailPage: React.FC = () => {
 
   useEffect(() => {
     const cancelledRef = { current: false };
+    let relatedTimer: ReturnType<typeof setTimeout> | null = null;
     if (!slug) return;
+
+    const scheduleRelatedLoad = (prod: Product) => {
+      if (relatedTimer) clearTimeout(relatedTimer);
+      relatedTimer = setTimeout(() => {
+        if (!cancelledRef.current) {
+          loadRelatedProducts(prod, cancelledRef);
+        }
+      }, 150);
+    };
 
     const run = async () => {
       const cached = (initialFromNav && (initialFromNav.slug === slug || initialFromNav.id === slug))
@@ -556,7 +576,7 @@ export const ProductDetailPage: React.FC = () => {
       if (cached) {
         setProduct(cached);
         setIsLoading(false);
-        loadRelatedProducts(cached, cancelledRef);
+        scheduleRelatedLoad(cached);
       } else {
         setIsLoading(true);
       }
@@ -571,7 +591,7 @@ export const ProductDetailPage: React.FC = () => {
         if (prod) {
           setProduct(prod);
           setIsLoading(false);
-          loadRelatedProducts(prod, cancelledRef);
+          scheduleRelatedLoad(prod);
         } else if (!cached) {
           setProduct(null);
         }
@@ -592,6 +612,7 @@ export const ProductDetailPage: React.FC = () => {
     run();
     return () => {
       cancelledRef.current = true;
+      if (relatedTimer) clearTimeout(relatedTimer);
     };
   }, [slug, loadRelatedProducts]);
 
@@ -647,6 +668,40 @@ export const ProductDetailPage: React.FC = () => {
   const galleryThumbnails = React.useMemo(() => {
     return productImages.slice(0, 5);
   }, [productImages]);
+
+  // Immediately inject a high-priority preload hint for the primary hero product image
+  const primaryHeroRawUrl = productImages[0] || "";
+  useEffect(() => {
+    if (!primaryHeroRawUrl || typeof document === "undefined") return;
+    const href = optimizeCloudinaryUrl(primaryHeroRawUrl, 900);
+    const srcSet = getCloudinarySrcSet(primaryHeroRawUrl, [600, 900, 1200]);
+
+    const link = document.createElement("link");
+    link.rel = "preload";
+    link.as = "image";
+    link.href = href;
+    if (srcSet) {
+      link.setAttribute("imagesrcset", srcSet);
+      link.setAttribute("imagesizes", "(max-width: 1023px) 92vw, 560px");
+    }
+    link.setAttribute("fetchpriority", "high");
+    document.head.appendChild(link);
+
+    return () => {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+    };
+  }, [primaryHeroRawUrl]);
+
+  // Synchronously detect if the primary hero image was already decoded from cache
+  useEffect(() => {
+    const img = primaryHeroImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setPrimaryHeroLoaded(true);
+      setAllowSecondaryLoads(true);
+    }
+  }, [primaryHeroRawUrl]);
 
   // Programmatically scroll horizontal gallery track to target slide index
   const scrollToSlide = useCallback((idx: number, instant: boolean = false) => {
@@ -1198,7 +1253,7 @@ export const ProductDetailPage: React.FC = () => {
                       className="relative inline-flex items-center justify-center shrink-0 cursor-pointer p-0 bg-transparent border-0 focus:outline-none"
                     >
                       <img
-                        src={optimizeCloudinaryUrl(img, isSelected ? 1200 : 200)}
+                        src={optimizeCloudinaryUrl(img, 200)}
                         alt={`${productTitle} thumbnail ${idx + 1}`}
                         className={`block h-16 xl:h-20 w-auto max-w-[76px] xl:max-w-[92px] object-contain rounded-[6px] bg-white select-none pointer-events-none transition-all duration-200 ${
                           isSelected
@@ -1242,48 +1297,96 @@ export const ProductDetailPage: React.FC = () => {
                     WebkitOverflowScrolling: "touch"
                   }}
                 >
-                  {productImages.map((imgUrl, idx) => (
-                    <div
-                      key={`${imgUrl}-${idx}`}
-                      role="group"
-                      aria-roledescription="slide"
-                      aria-label={`${idx + 1} of ${productImages.length}`}
-                      className="w-full shrink-0 snap-center flex items-center justify-center"
-                    >
-                      {!failedImageIndices[idx] ? (
-                        <img
-                          src={optimizeCloudinaryUrl(imgUrl, 1200)}
-                          alt={`${productTitle} - Angle ${idx + 1}`}
-                          draggable={false}
-                          // @ts-ignore
-                          fetchPriority={idx === 0 ? "high" : "low"}
-                          loading={idx === 0 ? "eager" : "lazy"}
-                          decoding="async"
-                          className="product-gallery-main-image block w-full h-auto max-w-full object-contain object-center rounded-[8px] border-none select-none"
-                          style={{
-                            display: "block",
-                            width: "100%",
-                            height: "auto",
-                            maxWidth: "100%",
-                            objectFit: "contain",
-                            objectPosition: "center",
-                            borderRadius: "8px",
-                            border: "none",
-                            boxSizing: "border-box"
-                          }}
-                          onError={() =>
-                            setFailedImageIndices((prev) => ({ ...prev, [idx]: true }))
-                          }
-                        />
-                      ) : (
-                        <div className="w-full aspect-square rounded-[8px] bg-neutral-50 flex flex-col items-center justify-center text-neutral-400 p-8 border border-dashed border-neutral-200">
-                          <Package className="w-16 h-16 stroke-[1.2] text-neutral-300 mb-2" />
-                          <span className="text-sm font-semibold text-neutral-700 text-center break-words">{productTitle}</span>
-                          <span className="text-xs text-neutral-400 mt-1">Image Pending Administrative Verification</span>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                  {productImages.map((imgUrl, idx) => {
+                    const isPrimarySlide = idx === 0;
+                    const shouldRenderImg = isPrimarySlide || allowSecondaryLoads || activeImageIndex > 0;
+                    const slideSrc = optimizeCloudinaryUrl(imgUrl, 900);
+                    const slideSrcSet = isPrimarySlide
+                      ? getCloudinarySrcSet(imgUrl, [600, 900, 1200])
+                      : getCloudinarySrcSet(imgUrl, [600, 900]);
+                    const showInstantBackdrop =
+                      isPrimarySlide &&
+                      !primaryHeroLoaded &&
+                      Boolean(initialPrimaryImageSrc) &&
+                      initialPrimaryImageSrc !== slideSrc;
+
+                    return (
+                      <div
+                        key={`${imgUrl}-${idx}`}
+                        role="group"
+                        aria-roledescription="slide"
+                        aria-label={`${idx + 1} of ${productImages.length}`}
+                        className="relative w-full shrink-0 snap-center flex items-center justify-center"
+                      >
+                        {!failedImageIndices[idx] ? (
+                          shouldRenderImg ? (
+                            <>
+                              {isPrimarySlide && !primaryHeroLoaded && !showInstantBackdrop && (
+                                <div
+                                  className="absolute inset-0 bg-neutral-100 animate-pulse rounded-[8px]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {showInstantBackdrop && (
+                                <img
+                                  src={initialPrimaryImageSrc}
+                                  alt=""
+                                  aria-hidden="true"
+                                  draggable={false}
+                                  loading="eager"
+                                  decoding="sync"
+                                  className="absolute inset-0 w-full h-full object-contain object-center rounded-[8px] border-none select-none pointer-events-none"
+                                />
+                              )}
+                              <img
+                                ref={isPrimarySlide ? primaryHeroImgRef : undefined}
+                                src={slideSrc}
+                                srcSet={slideSrcSet}
+                                sizes="(max-width: 1023px) 92vw, 560px"
+                                width={1024}
+                                height={1536}
+                                alt={`${productTitle} - Angle ${idx + 1}`}
+                                draggable={false}
+                                // @ts-ignore
+                                fetchPriority={isPrimarySlide ? "high" : "low"}
+                                loading={isPrimarySlide ? "eager" : "lazy"}
+                                decoding={isPrimarySlide ? "sync" : "async"}
+                                className="product-gallery-main-image relative z-1 block w-full h-auto max-w-full object-contain object-center rounded-[8px] border-none select-none"
+                                style={{
+                                  display: "block",
+                                  width: "100%",
+                                  height: "auto",
+                                  maxWidth: "100%",
+                                  objectFit: "contain",
+                                  objectPosition: "center",
+                                  borderRadius: "8px",
+                                  border: "none",
+                                  boxSizing: "border-box"
+                                }}
+                                onLoad={() => {
+                                  if (isPrimarySlide) {
+                                    setPrimaryHeroLoaded(true);
+                                    setAllowSecondaryLoads(true);
+                                  }
+                                }}
+                                onError={() =>
+                                  setFailedImageIndices((prev) => ({ ...prev, [idx]: true }))
+                                }
+                              />
+                            </>
+                          ) : (
+                            <div className="w-full aspect-[2/3] rounded-[8px] bg-neutral-100/80" aria-hidden="true" />
+                          )
+                        ) : (
+                          <div className="w-full aspect-square rounded-[8px] bg-neutral-50 flex flex-col items-center justify-center text-neutral-400 p-8 border border-dashed border-neutral-200">
+                            <Package className="w-16 h-16 stroke-[1.2] text-neutral-300 mb-2" />
+                            <span className="text-sm font-semibold text-neutral-700 text-center break-words">{productTitle}</span>
+                            <span className="text-xs text-neutral-400 mt-1">Image Pending Administrative Verification</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="w-full aspect-square rounded-[8px] bg-neutral-50 flex flex-col items-center justify-center text-neutral-400 p-8 border border-dashed border-neutral-200">

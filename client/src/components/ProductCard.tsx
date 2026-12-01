@@ -5,13 +5,24 @@ import { Product } from "../types";
 import { useWishlist } from "../context/WishlistContext";
 import { useCurrency } from "../context/CurrencyContext";
 import { renderBrandTitle } from "./BrandTitle";
-import { optimizeCloudinaryUrl, extractImageUrl } from "../lib/imageUtils";
+import { optimizeCloudinaryUrl, getCloudinarySrcSet } from "../lib/imageUtils";
 import { prewarmProduct } from "../services/productService";
+
+const preloadedImageUrls = new Set<string>();
+function preloadImageOnce(url: string) {
+  if (!url || typeof window === "undefined" || preloadedImageUrls.has(url)) return;
+  preloadedImageUrls.add(url);
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+}
 
 interface ProductCardProps {
   product: Product;
   onQuickView?: (product: Product) => void;
   onOpenQuote?: (product: Product) => void;
+  priority?: boolean;
+  highPriority?: boolean;
 }
 
 // Category display mapping for DR.MEDEX taxonomy
@@ -33,7 +44,11 @@ const CATEGORY_NAMES: Record<string, string> = {
   "general medical equipment": "GENERAL MEDICAL EQUIPMENT",
 };
 
-export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) => {
+export const ProductCard: React.FC<ProductCardProps> = React.memo(({
+  product,
+  priority = false,
+  highPriority = false
+}) => {
   const { toggleWishlist, isInWishlist } = useWishlist();
   const { formatProductPrice } = useCurrency();
 
@@ -61,23 +76,32 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) 
   const displayTitle = product.title || product.productName || "Medical Equipment";
 
   const [imageFailed, setImageFailed] = useState(false);
+  const [primaryLoaded, setPrimaryLoaded] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+  const primaryImgRef = useRef<HTMLImageElement>(null);
 
-  // Authoritative Full Image List Resolution
+  // Authoritative Full Image List Resolution (keeps raw URL + standardized 600w card URL)
   const allImages = useMemo(() => {
-    const list: string[] = [];
+    const list: { raw: string; src: string; srcSet?: string }[] = [];
     const seen = new Set<string>();
 
     const addUrl = (raw: any) => {
       if (!raw) return;
       let u = "";
       if (typeof raw === "string") u = raw.trim();
-      else if (typeof raw === "object" && raw !== null && raw.url) u = String(raw.url).trim();
+      else if (typeof raw === "object" && raw !== null) {
+        const candidate = raw.secureUrl || raw.secure_url || raw.url || raw.src || "";
+        u = typeof candidate === "string" ? candidate.trim() : "";
+      }
       if (u && u !== "/placeholder-medical.png" && !seen.has(u)) {
         seen.add(u);
-        list.push(optimizeCloudinaryUrl(u, 600));
+        list.push({
+          raw: u,
+          src: optimizeCloudinaryUrl(u, 600),
+          srcSet: getCloudinarySrcSet(u, [400, 600])
+        });
       }
     };
 
@@ -107,7 +131,20 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) 
   }, [product]);
 
   const hasValidImage = allImages.length > 0 && !imageFailed;
-  const primaryImage = allImages[0] || "";
+  const primaryImageItem = allImages[0];
+  const primaryImage = primaryImageItem?.src || "";
+
+  useEffect(() => {
+    setImageFailed(false);
+    setPrimaryLoaded(false);
+  }, [primaryImage]);
+
+  useEffect(() => {
+    const img = primaryImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setPrimaryLoaded(true);
+    }
+  }, [primaryImage]);
 
   // Independent hover image transition: ONLY the card under the pointer transitions its images
   useEffect(() => {
@@ -141,13 +178,16 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) 
   const formattedSale = formatProductPrice(product, "sale");
   const formattedRegular = hasDiscount ? formatProductPrice(product, "regular") : "";
 
-  const handleMouseEnter = () => {
-    setIsHovered(true);
+  const prewarmIntent = () => {
     prewarmProduct(product);
     if (primaryImage) {
-      const img = new Image();
-      img.src = primaryImage;
+      preloadImageOnce(primaryImgRef.current?.currentSrc || primaryImage);
     }
+  };
+
+  const handleMouseEnter = () => {
+    setIsHovered(true);
+    prewarmIntent();
   };
 
   const handleMouseLeave = () => {
@@ -155,46 +195,70 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) 
     setCurrentImageIndex(0); // Restore original/default image immediately when pointer leaves
   };
 
+  const getLinkState = () => ({
+    initialProduct: product,
+    initialPrimaryImageSrc: primaryImgRef.current?.currentSrc || primaryImage
+  });
+
+  const visibleSlides = isHovered ? allImages : allImages.slice(0, 1);
+
   return (
     <div
       ref={cardRef}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onPointerDown={prewarmIntent}
+      onTouchStart={prewarmIntent}
       className="group relative bg-white rounded-2xl border border-neutral-200/90 hover:border-neutral-300 hover:shadow-md transition-all duration-200 flex flex-col justify-between h-full p-3 sm:p-4"
     >
       {/* 1. SQUARE PRODUCT IMAGE AREA (1:1 aspect ratio across all viewports, clean container without inner grey border, object-cover for true edge-to-edge square presentation) */}
       <div
-        className="product-card-image relative w-full aspect-square shrink-0 rounded-[16px] overflow-hidden bg-white border-none select-none p-0"
+        className="product-card-image relative w-full aspect-square shrink-0 rounded-[16px] overflow-hidden bg-neutral-100 border-none select-none p-0"
         style={{ aspectRatio: "1 / 1" }}
       >
         <Link
           to={productUrl}
-          state={{ initialProduct: product }}
+          state={getLinkState()}
           className="relative w-full h-full block overflow-hidden rounded-[16px] border-none"
           aria-label={displayTitle}
         >
           {hasValidImage ? (
             <>
-              {allImages.map((imgUrl, idx) => (
+              {!primaryLoaded && (
+                <div
+                  className="absolute inset-0 bg-neutral-100 animate-pulse rounded-[16px]"
+                  aria-hidden="true"
+                />
+              )}
+              {visibleSlides.map((imgItem, idx) => (
                 <img
-                  key={imgUrl}
-                  src={imgUrl}
+                  key={imgItem.src}
+                  ref={idx === 0 ? primaryImgRef : undefined}
+                  src={imgItem.src}
+                  srcSet={imgItem.srcSet}
+                  sizes="(max-width: 639px) 45vw, (max-width: 1023px) 31vw, 260px"
+                  width={400}
+                  height={400}
                   alt={`${displayTitle} - View ${idx + 1}`}
-                  className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500 ease-in-out group-hover:scale-105 block border-none rounded-[16px] ${
-                    idx === currentImageIndex ? "opacity-100 z-1" : "opacity-0 z-0 pointer-events-none"
+                  className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-300 ease-in-out group-hover:scale-105 block border-none rounded-[16px] ${
+                    idx === currentImageIndex && (idx !== 0 || primaryLoaded)
+                      ? "opacity-100 z-1"
+                      : "opacity-0 z-0 pointer-events-none"
                   }`}
                   style={{ objectFit: "cover", objectPosition: "center" }}
-                  loading={idx === 0 ? "eager" : "lazy"}
+                  loading={idx === 0 && priority ? "eager" : "lazy"}
                   decoding="async"
+                  {...(idx === 0 && highPriority ? ({ fetchPriority: "high" } as any) : {})}
+                  onLoad={() => {
+                    if (idx === 0) setPrimaryLoaded(true);
+                  }}
                   onError={(e) => {
                     const target = e.currentTarget;
-                    if (target.dataset.triedFallback !== "true") {
+                    if (target.dataset.triedFallback !== "true" && imgItem.raw && target.src !== imgItem.raw) {
                       target.dataset.triedFallback = "true";
-                      const raw = extractImageUrl((product.images && product.images[idx]) || product.primaryImage);
-                      if (raw && target.src !== raw) {
-                        target.src = raw;
-                        return;
-                      }
+                      target.srcset = "";
+                      target.src = imgItem.raw;
+                      return;
                     }
                     if (allImages.length <= 1 || idx === currentImageIndex) {
                       setImageFailed(true);
@@ -264,7 +328,7 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) 
           <h3 className="text-xs sm:text-sm md:text-[14px] font-bold text-black leading-snug min-h-[4.25rem] sm:min-h-[4.75rem] hover:text-[#7AA05A] transition-colors break-words flex-1">
             <Link
               to={productUrl}
-              state={{ initialProduct: product }}
+              state={getLinkState()}
               title={displayTitle}
               className="hover:underline"
             >
@@ -293,7 +357,7 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({ product }) 
 
           <Link
             to={productUrl}
-            state={{ initialProduct: product }}
+            state={getLinkState()}
             className="w-full py-2.5 sm:py-3 px-4 bg-[#7AA05A] hover:bg-[#688a4c] active:bg-[#5a7842] focus:outline-none focus:ring-2 focus:ring-[#7AA05A]/40 text-white rounded-full text-xs sm:text-sm font-bold tracking-wide transition-colors duration-200 flex items-center justify-center text-center shadow-2xs cursor-pointer block"
           >
             Show Details

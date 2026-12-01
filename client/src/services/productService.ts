@@ -12,6 +12,50 @@ let lastCategoriesFetchTime = 0;
 const memoryProductBySlugCache = new Map<string, { product: Product; ts: number }>();
 const memoryCategoryProductsCache = new Map<string, { products: Product[]; ts: number }>();
 const CLIENT_CACHE_TTL_MS = 60000;
+const SESSION_SUMMARY_TTL_MS = 180000;
+const SESSION_ALL_PRODUCTS_KEY = "drmedex_summary_products_v1";
+const SESSION_CATEGORY_PREFIX = "drmedex_summary_cat_v1_";
+
+function readSessionCache<T>(key: string, maxAgeMs = SESSION_SUMMARY_TTL_MS): T | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.ts && Date.now() - parsed.ts < maxAgeMs && parsed.data) {
+      return parsed.data as T;
+    }
+  } catch {
+    // Ignore storage quota or Safari private mode errors
+  }
+  return null;
+}
+
+function writeSessionCache<T>(key: string, data: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
+  } catch {
+    // Ignore storage quota or Safari private mode errors
+  }
+}
+
+function clearSessionCaches(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(SESSION_ALL_PRODUCTS_KEY);
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k && k.startsWith(SESSION_CATEGORY_PREFIX)) {
+        toRemove.push(k);
+      }
+    }
+    toRemove.forEach((k) => window.sessionStorage.removeItem(k));
+  } catch {
+    // Ignore
+  }
+}
 
 // In-flight request deduplication maps/promises
 let productsInFlight: Promise<{ products: Product[]; isFallback: boolean; error?: string }> | null = null;
@@ -89,7 +133,65 @@ export function getCachedProductsSync(): Product[] | null {
   if (memoryProductsCache && memoryProductsCache.length > 0) {
     return memoryProductsCache;
   }
+  const sessionList = readSessionCache<Product[]>(SESSION_ALL_PRODUCTS_KEY);
+  if (Array.isArray(sessionList) && sessionList.length > 0) {
+    memoryProductsCache = sessionList;
+    for (const p of sessionList) {
+      cacheProductEntries(p);
+    }
+    return sessionList;
+  }
   return null;
+}
+
+export function getCachedCategoryProductsSync(categorySlug: string): Product[] | null {
+  if (!categorySlug) return getCachedProductsSync();
+  const cleanCat = categorySlug.toLowerCase().trim();
+
+  const memCat = memoryCategoryProductsCache.get(cleanCat);
+  if (memCat && memCat.products.length > 0) {
+    return memCat.products;
+  }
+
+  const allCached = getCachedProductsSync();
+  if (allCached && allCached.length > 0) {
+    const matches = allCached.filter(
+      (p) => p.category === categorySlug || p.category?.toLowerCase() === cleanCat
+    );
+    if (matches.length > 0) return matches;
+  }
+
+  const sessionCat = readSessionCache<Product[]>(`${SESSION_CATEGORY_PREFIX}${cleanCat}`);
+  if (Array.isArray(sessionCat) && sessionCat.length > 0) {
+    memoryCategoryProductsCache.set(cleanCat, { products: sessionCat, ts: Date.now() });
+    for (const p of sessionCat) {
+      cacheProductEntries(p);
+    }
+    return sessionCat;
+  }
+
+  return null;
+}
+
+function withAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 export function getCachedCategoriesSync(): Category[] | null {
@@ -117,7 +219,8 @@ export function getCachedProductBySlugSync(slug: string): Product | null {
  * Fetch all products with request deduplication, in-memory caching, and async fallback
  */
 export async function getProducts(
-  forceRefresh = false
+  forceRefresh = false,
+  options?: { signal?: AbortSignal }
 ): Promise<{ products: Product[]; isFallback: boolean; error?: string }> {
   const isFresh =
     memoryProductsCache &&
@@ -128,17 +231,18 @@ export async function getProducts(
   }
 
   if (!forceRefresh && productsInFlight) {
-    return productsInFlight;
+    return withAbortSignal(productsInFlight, options?.signal);
   }
 
   const run = (async (): Promise<{ products: Product[]; isFallback: boolean; error?: string }> => {
     try {
-      const res = await fetch("/api/products");
+      const res = await fetch("/api/products?summary=1");
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && Array.isArray(data.products) && data.products.length > 0) {
           memoryProductsCache = data.products;
           lastProductsFetchTime = Date.now();
+          writeSessionCache(SESSION_ALL_PRODUCTS_KEY, data.products);
           for (const p of data.products) {
             cacheProductEntries(p);
           }
@@ -149,8 +253,9 @@ export async function getProducts(
       console.warn("[productService] Live API fetch failed, activating catalogue fallback:", err.message);
     }
 
-    if (memoryProductsCache && memoryProductsCache.length > 0) {
-      return { products: memoryProductsCache, isFallback: false };
+    const syncFallback = getCachedProductsSync();
+    if (syncFallback && syncFallback.length > 0) {
+      return { products: syncFallback, isFallback: false };
     }
 
     const fallbackList = await getFallbackProducts();
@@ -170,10 +275,10 @@ export async function getProducts(
     productsInFlight = run.finally(() => {
       productsInFlight = null;
     });
-    return productsInFlight;
+    return withAbortSignal(productsInFlight, options?.signal);
   }
 
-  return run;
+  return withAbortSignal(run, options?.signal);
 }
 
 /**
@@ -239,7 +344,9 @@ export function clearProductsCache() {
   lastProductsFetchTime = 0;
   productsInFlight = null;
   memoryProductBySlugCache.clear();
+  memoryCategoryProductsCache.clear();
   sessionRandomShowcaseCache = null;
+  clearSessionCaches();
 }
 
 // Global cross-component and cross-tab catalogue synchronization listener
@@ -266,20 +373,24 @@ export async function getProductBySlug(
 
   const cleanSlug = normalizeLookupKey(slug);
 
-  // 1. Check dedicated slug cache (freshness checked within TTL)
+  // 1. Check dedicated slug cache (only use full non-summary products to avoid skipping description/specs)
   const slugCached = memoryProductBySlugCache.get(cleanSlug);
-  if (slugCached && Date.now() - slugCached.ts < CLIENT_CACHE_TTL_MS) {
+  if (
+    slugCached &&
+    !(slugCached.product as any)._isSummary &&
+    Date.now() - slugCached.ts < CLIENT_CACHE_TTL_MS
+  ) {
     return { product: slugCached.product, isFallback: false };
   }
 
-  // 2. Check full product list cache if populated & fresh
+  // 2. Check full product list cache if populated, fresh & non-summary
   if (
     memoryProductsCache &&
     memoryProductsCache.length > 0 &&
     Date.now() - lastProductsFetchTime < CLIENT_CACHE_TTL_MS
   ) {
     const cachedMatch = findProductMatch(memoryProductsCache, cleanSlug);
-    if (cachedMatch) {
+    if (cachedMatch && !(cachedMatch as any)._isSummary) {
       cacheProductEntries(cachedMatch, cleanSlug);
       return { product: cachedMatch, isFallback: false };
     }
@@ -334,12 +445,16 @@ export async function getProductBySlug(
 /**
  * Fetch products for a given category with cache reuse & in-flight deduplication
  */
-export async function getProductsByCategory(categorySlug: string): Promise<Product[]> {
+export async function getProductsByCategory(
+  categorySlug: string,
+  options?: { signal?: AbortSignal; forceRefresh?: boolean }
+): Promise<Product[]> {
   if (!categorySlug) return [];
   const cleanCat = categorySlug.toLowerCase().trim();
 
   // Reuse full products cache if fresh
   if (
+    !options?.forceRefresh &&
     memoryProductsCache &&
     memoryProductsCache.length > 0 &&
     Date.now() - lastProductsFetchTime < CLIENT_CACHE_TTL_MS
@@ -348,21 +463,22 @@ export async function getProductsByCategory(categorySlug: string): Promise<Produ
     if (matches.length > 0) return matches;
   }
 
-  const catCached = memoryCategoryProductsCache.get(cleanCat);
+  const catCached = !options?.forceRefresh ? memoryCategoryProductsCache.get(cleanCat) : undefined;
   if (catCached && Date.now() - catCached.ts < CLIENT_CACHE_TTL_MS) {
     return catCached.products;
   }
 
-  const existingFlight = categoryProductsInFlight.get(cleanCat);
-  if (existingFlight) return existingFlight;
+  const existingFlight = !options?.forceRefresh ? categoryProductsInFlight.get(cleanCat) : undefined;
+  if (existingFlight) return withAbortSignal(existingFlight, options?.signal);
 
   const run = (async (): Promise<Product[]> => {
     try {
-      const res = await fetch(`/api/products?category=${encodeURIComponent(categorySlug)}`);
+      const res = await fetch(`/api/products?category=${encodeURIComponent(categorySlug)}&summary=1`);
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && Array.isArray(data.products)) {
           memoryCategoryProductsCache.set(cleanCat, { products: data.products, ts: Date.now() });
+          writeSessionCache(`${SESSION_CATEGORY_PREFIX}${cleanCat}`, data.products);
           for (const p of data.products) {
             cacheProductEntries(p);
           }
@@ -370,7 +486,12 @@ export async function getProductsByCategory(categorySlug: string): Promise<Produ
         }
       }
     } catch {
-      // Fall back to async fallback chunk
+      // Fall back to session cache or async fallback chunk
+    }
+
+    const sessionCat = readSessionCache<Product[]>(`${SESSION_CATEGORY_PREFIX}${cleanCat}`, CLIENT_CACHE_TTL_MS * 30);
+    if (sessionCat && sessionCat.length > 0) {
+      return sessionCat;
     }
 
     const fallbackList = await getFallbackProducts();
@@ -381,11 +502,11 @@ export async function getProductsByCategory(categorySlug: string): Promise<Produ
     );
   })();
 
-const wrapped = run.finally(() => {
+  const wrapped = run.finally(() => {
     categoryProductsInFlight.delete(cleanCat);
   });
   categoryProductsInFlight.set(cleanCat, wrapped);
-  return wrapped;
+  return withAbortSignal(wrapped, options?.signal);
 }
 
 // Session-stable randomized homepage showcase cache (persists for current SPA session, refreshes on reload)

@@ -51,6 +51,24 @@ export function optimizeCloudinaryUrl(rawUrl: string, targetWidth?: number): str
   return result;
 }
 
+/**
+ * Generates responsive srcset candidates using standardized Cloudinary width buckets.
+ */
+export function getCloudinarySrcSet(rawUrl: string, widths: number[] = [400, 600]): string | undefined {
+  if (!rawUrl || typeof rawUrl !== "string") return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.includes("res.cloudinary.com/") || !trimmed.includes("/image/upload/")) {
+    return undefined;
+  }
+  const entries = widths
+    .map((w) => {
+      const url = optimizeCloudinaryUrl(trimmed, w);
+      return url ? `${url} ${w}w` : "";
+    })
+    .filter(Boolean);
+  return entries.length > 0 ? entries.join(", ") : undefined;
+}
+
 export const REQUIRED_PRODUCT_IMAGE_WIDTH = 1024;
 export const REQUIRED_PRODUCT_IMAGE_HEIGHT = 1536;
 

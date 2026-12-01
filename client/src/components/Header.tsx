@@ -461,10 +461,12 @@ export const Header: React.FC = () => {
   interface NavCategoryItem {
     id: string;
     label: string;
+    fullLabel: string;
     to: string;
+    categoryTo: string;
     categorySlug: string;
     hasSubmenu: boolean;
-    subcategories?: Array<{ label: string; to: string }>;
+    subcategories?: Array<{ label: string; slug: string; to: string; categoryTo: string }>;
   }
 
   // Canonical definition of the exact six navbar categories and their required order
@@ -540,14 +542,18 @@ export const Header: React.FC = () => {
             })
             .map((sub) => ({
               label: sub.name,
-              to: `/?category=${slug}&subcategory=${sub.slug}`
+              slug: sub.slug,
+              to: `/?category=${slug}&subcategory=${sub.slug}`,
+              categoryTo: `/category/${slug}?subcategory=${sub.slug}`
             }))
         : [];
 
       return {
         id: slug,
         label: spec.canonicalLabel,
+        fullLabel: matched?.name || spec.canonicalLabel,
         to: `/?category=${slug}`,
+        categoryTo: `/category/${slug}`,
         categorySlug: slug,
         hasSubmenu: subs.length > 0,
         subcategories: subs
@@ -556,10 +562,10 @@ export const Header: React.FC = () => {
   }, [categories]);
 
   // Check active state
-  const isNavActive = (item: NavCategoryItem) => {
+  const isNavActive = React.useCallback((item: NavCategoryItem) => {
     if (item.categorySlug) {
-      const searchParams = new URLSearchParams(location.search);
-      const searchCat = searchParams.get("category");
+      const sp = new URLSearchParams(location.search);
+      const searchCat = sp.get("category");
       if (searchCat) {
         const sc = searchCat.toLowerCase().trim();
         const ic = item.categorySlug.toLowerCase().trim();
@@ -567,13 +573,42 @@ export const Header: React.FC = () => {
         if (spec && spec.matchSlugs.includes(sc)) return true;
         return sc === ic || item.id.toLowerCase() === sc;
       }
-      return (
-        location.pathname === `/category/${item.categorySlug}` ||
-        location.pathname.startsWith(`/category/${item.categorySlug}/`)
-      );
+      const pathMatch = location.pathname.match(/^\/category\/([^/]+)/i);
+      if (pathMatch && pathMatch[1]) {
+        const pc = decodeURIComponent(pathMatch[1]).toLowerCase().trim();
+        const ic = item.categorySlug.toLowerCase().trim();
+        const spec = NAVBAR_CANONICAL_CATEGORIES.find((s) => s.canonicalLabel === item.label);
+        if (spec && spec.matchSlugs.includes(pc)) return true;
+        return pc === ic || item.id.toLowerCase() === pc;
+      }
     }
     return false;
-  };
+  }, [location.pathname, location.search]);
+
+  const activeSubcategorySlug = React.useMemo(() => {
+    const sp = new URLSearchParams(location.search);
+    return (sp.get("subcategory") || "").toLowerCase().trim();
+  }, [location.search]);
+
+  // Move active category to top of hamburger drawer list while preserving default order for inactive ones
+  const drawerCategories = React.useMemo(() => {
+    const activeItem = navCategories.find((item) => isNavActive(item));
+    if (!activeItem) return navCategories;
+    return [activeItem, ...navCategories.filter((item) => item.id !== activeItem.id)];
+  }, [navCategories, isNavActive]);
+
+  // Auto-expand the active category inside the hamburger menu whenever opened or route changes
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const activeItem = navCategories.find((item) => isNavActive(item));
+    setExpandedMobileCategory(activeItem ? activeItem.id : null);
+
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [isMobileMenuOpen, navCategories, isNavActive]);
 
   // Filter countries for modal
   const filteredCountries = countries.filter(
@@ -1449,52 +1484,82 @@ export const Header: React.FC = () => {
                   Equipment Categories
                 </div>
 
-                {navCategories.map((item) => {
+                {drawerCategories.map((item) => {
                   const active = isNavActive(item);
                   const isExpanded = expandedMobileCategory === item.id;
 
                   return (
                     <div key={item.id} className="border-b border-neutral-100 pb-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <Link
-                          to={active ? "/" : item.to}
+                          to={item.categoryTo}
                           onClick={() => setIsMobileMenuOpen(false)}
-                          className={`flex-1 py-2 px-3 rounded-xl transition-colors ${
+                          className={`flex-1 flex items-center justify-between gap-2 py-2.5 px-3 rounded-xl transition-colors ${
                             active
-                              ? "bg-[#7AA05A]/15 text-[#7AA05A] font-bold"
+                              ? "bg-[#EAF5EF] text-[#145A38] border border-[#1F7A4D]/25 font-bold"
                               : "hover:bg-neutral-50 text-neutral-800"
                           }`}
                         >
-                          {item.label}
+                          <span className="truncate">{item.fullLabel}</span>
+                          {active && (
+                            <Check size={15} strokeWidth={2.5} className="text-[#167A4A] shrink-0" aria-hidden="true" />
+                          )}
                         </Link>
                         {item.hasSubmenu && (
                           <button
                             type="button"
                             onClick={() => setExpandedMobileCategory(isExpanded ? null : item.id)}
-                            className="p-2 text-neutral-400 hover:text-neutral-700 cursor-pointer"
-                            aria-label={`Toggle ${item.label} subcategories`}
+                            className="p-2 text-neutral-500 hover:text-neutral-800 rounded-lg cursor-pointer shrink-0"
+                            aria-expanded={isExpanded}
+                            aria-label={`Toggle ${item.fullLabel} subcategories`}
                           >
                             <ChevronDown
                               size={16}
-                              className={`transition-transform duration-200 ${isExpanded ? "rotate-180 text-[#7AA05A]" : ""}`}
+                              className={`transition-transform duration-200 ${isExpanded ? "rotate-180 text-[#167A4A]" : ""}`}
                             />
                           </button>
                         )}
                       </div>
 
-                      {/* Mobile Submenu Accordion */}
-                      {item.hasSubmenu && isExpanded && item.subcategories && (
-                        <div className="pl-4 pr-2 py-1 space-y-1 bg-neutral-50 rounded-xl my-1">
-                          {item.subcategories.map((sub) => (
-                            <Link
-                              key={sub.to}
-                              to={sub.to}
-                              onClick={() => setIsMobileMenuOpen(false)}
-                              className="block py-1.5 px-2 text-[11px] font-medium text-neutral-700 hover:text-[#7AA05A] transition-colors"
-                            >
-                              • {sub.label}
-                            </Link>
-                          ))}
+                      {/* Mobile Submenu Accordion: Includes "All {Category Name}" + real subcategories */}
+                      {isExpanded && (
+                        <div className="pl-3 pr-2 py-1.5 space-y-0.5 bg-neutral-50/90 rounded-xl my-1">
+                          <Link
+                            to={item.categoryTo}
+                            onClick={() => setIsMobileMenuOpen(false)}
+                            className={`flex items-center justify-between py-1.5 px-2.5 rounded-lg text-[11px] transition-colors ${
+                              active && !activeSubcategorySlug
+                                ? "bg-[#EAF5EF] text-[#145A38] font-bold"
+                                : "font-medium text-neutral-700 hover:text-[#167A4A] hover:bg-white"
+                            }`}
+                          >
+                            <span>All {item.fullLabel}</span>
+                            {active && !activeSubcategorySlug && (
+                              <Check size={13} strokeWidth={2.5} className="text-[#167A4A] shrink-0" aria-hidden="true" />
+                            )}
+                          </Link>
+
+                          {item.subcategories &&
+                            item.subcategories.map((sub) => {
+                              const subActive = active && activeSubcategorySlug === sub.slug.toLowerCase().trim();
+                              return (
+                                <Link
+                                  key={sub.categoryTo}
+                                  to={sub.categoryTo}
+                                  onClick={() => setIsMobileMenuOpen(false)}
+                                  className={`flex items-center justify-between py-1.5 px-2.5 rounded-lg text-[11px] transition-colors ${
+                                    subActive
+                                      ? "bg-[#EAF5EF] text-[#145A38] font-bold"
+                                      : "font-medium text-neutral-700 hover:text-[#167A4A] hover:bg-white"
+                                  }`}
+                                >
+                                  <span>• {sub.label}</span>
+                                  {subActive && (
+                                    <Check size={13} strokeWidth={2.5} className="text-[#167A4A] shrink-0" aria-hidden="true" />
+                                  )}
+                                </Link>
+                              );
+                            })}
                         </div>
                       )}
                     </div>
@@ -1530,6 +1595,11 @@ export const Header: React.FC = () => {
                   </span>
                 </Link>
               </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-3 border-t border-neutral-100 bg-neutral-50/70 text-[11px] font-medium text-neutral-500 text-center shrink-0">
+              DR.MEDEX Global Certified Medical Equipment
             </div>
           </div>
         </div>,
