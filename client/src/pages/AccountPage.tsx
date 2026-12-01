@@ -22,6 +22,7 @@ import {
   HelpCircle,
   Globe,
   Navigation,
+  Truck,
   X
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -82,12 +83,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const [signupError, setSignupError] = useState<string | null>(null);
   const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"orders" | "wishlist" | "addresses" | "notifications" | "faqs">(() => {
+  const [activeTab, setActiveTab] = useState<"orders" | "wishlist" | "addresses" | "notifications" | "faqs" | null>(() => {
     const p = searchParams.get("tab");
     if (p === "orders" || p === "wishlist" || p === "faqs" || p === "addresses" || p === "notifications") {
       return p;
     }
-    return "orders";
+    return null;
   });
   const [profileSuccess, setProfileSuccess] = useState(false);
 
@@ -844,26 +845,52 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   // Formatted display name with first/last name spacing preserved
   const displayCustomerName = formatCustomerDisplayName(user?.fullName, user?.email);
 
-  const orders = [
-    {
-      id: "ord-1",
-      orderNumber: "MED-94021",
-      createdAt: new Date().toISOString(),
-      status: "IN TRANSIT (AIR)",
-      shippingMethod: { carrier: "DHL Express" },
-      payment: { status: "PAID" },
-      pricing: { currency: "USD", grandTotal: 3450 },
-      items: [
-        {
-          title: "High-Frequency Electrosurgical Unit (400W)",
-          sku: "ESU-400W-PRO",
-          quantity: 1,
-          convertedUnitPrice: 3450,
-          image: "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=300&q=80"
-        }
-      ]
+  // Real authenticated customer orders fetched from backend/MongoDB
+  const [orders, setOrders] = useState<any[]>([]);
+  const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id && !user?.email) {
+      setOrders([]);
+      return;
     }
-  ];
+    let mounted = true;
+    setIsLoadingOrders(true);
+    const params = new URLSearchParams();
+    if (user?.id) params.set("userId", user.id);
+    if (user?.email) params.set("email", user.email);
+
+    fetch(`/api/customer/orders?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!mounted) return;
+        if (data?.success && Array.isArray(data.orders)) {
+          setOrders(data.orders);
+        } else {
+          setOrders([]);
+        }
+      })
+      .catch(() => {
+        if (mounted) setOrders([]);
+      })
+      .finally(() => {
+        if (mounted) setIsLoadingOrders(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id, user?.email]);
+
+  const placedOrders = orders.filter((o) => {
+    const payStatus = String(o?.payment?.status || "").toUpperCase();
+    const ordStatus = String(o?.status || "").toUpperCase();
+    return (
+      payStatus === "PAID" ||
+      ["CONFIRMED", "PROCESSING", "SHIPPED", "IN_TRANSIT", "IN TRANSIT (AIR)", "DELIVERED"].includes(ordStatus)
+    );
+  });
+  const hasPlacedOrders = placedOrders.length > 0;
 
   const handleSaveNewAddress = (e: React.FormEvent) => {
     e.preventDefault();
@@ -894,10 +921,41 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
     <div className="w-full bg-[#FAFAFA] min-h-screen py-10 sm:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         {/* Account Top Summary */}
-        <div id="account-profile-card" className="bg-white rounded-2xl border border-[#EAEAEA] p-5 sm:p-7 shadow-2xs mb-8">
-          {/* Primary Profile Header: Avatar on LEFT + Welcome Back & Greeting on RIGHT in one horizontal row */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-row items-center gap-3.5 sm:gap-5 min-w-0 flex-1">
+        <div id="account-profile-card" className="bg-white rounded-2xl border border-[#EAEAEA] p-4 sm:p-7 shadow-2xs mb-8 overflow-hidden">
+          {/* Row 1: Edit Profile positioned at extreme TOP-RIGHT corner */}
+          <div className="flex items-center justify-end gap-2.5 mb-3">
+            {isAdminAuthenticated && (
+              <Link
+                to="/admin"
+                className="px-3.5 py-2 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5"
+              >
+                <span>⚡ Admin Console</span>
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (isEditingProfileCard) {
+                  handleCancelInlineProfileEditor();
+                } else {
+                  handleOpenInlineProfileEditor();
+                }
+              }}
+              className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                isEditingProfileCard
+                  ? "bg-[#2D5A4A] text-white"
+                  : "bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/25"
+              }`}
+            >
+              <Edit2 size={13} />
+              <span>{isEditingProfileCard ? "Editing Profile" : "Edit Profile"}</span>
+            </button>
+          </div>
+
+          {/* Row 2: Horizontal two-column layout — LEFT: Avatar + Email + Phone | RIGHT: Welcome Back + Hi, Name */}
+          <div className="flex flex-row items-start gap-3.5 sm:gap-6 min-w-0">
+            {/* LEFT COLUMN: Avatar aligned vertically with greeting + Email & Phone underneath */}
+            <div className="shrink-0 w-[138px] sm:w-[220px] min-w-0">
               {(() => {
                 const displayedAvatar = getAvatarById(
                   isEditingProfileCard ? editAvatarId : user?.avatarId
@@ -906,55 +964,29 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                   <img
                     src={displayedAvatar.src}
                     alt={displayCustomerName}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs shrink-0 bg-[#EAF5EF]"
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs bg-[#EAF5EF]"
                   />
                 );
               })()}
-              <div className="min-w-0 flex-1">
-                <div className="text-xs sm:text-[13px] font-extrabold tracking-wide text-[#111111]">
-                  Welcome Back
-                </div>
-                <h1 className="text-xl sm:text-3xl font-black tracking-tight break-words mt-0.5 leading-tight">
-                  <span className="text-[#2D5A4A]">Hi,</span>{" "}
-                  <span className="text-[#7AA05A]">{displayCustomerName}</span>
-                </h1>
-                <div className="text-xs sm:text-[13px] text-neutral-600 mt-1 space-y-0.5">
-                  <div className="break-all font-medium">{user?.email}</div>
-                  {user?.phone && (
-                    <div className="font-medium text-neutral-700">{user.phone}</div>
-                  )}
-                </div>
+              <div className="mt-2.5 space-y-0.5 text-[11px] sm:text-xs text-neutral-600">
+                <div className="font-medium break-all leading-snug">{user?.email}</div>
+                {user?.phone && (
+                  <div className="font-medium text-neutral-700 break-words leading-snug">
+                    {user.phone}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  if (isEditingProfileCard) {
-                    handleCancelInlineProfileEditor();
-                  } else {
-                    handleOpenInlineProfileEditor();
-                  }
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
-                  isEditingProfileCard
-                    ? "bg-[#2D5A4A] text-white"
-                    : "bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/25"
-                }`}
-              >
-                <Edit2 size={13} />
-                <span>{isEditingProfileCard ? "Editing Profile" : "Edit Profile"}</span>
-              </button>
-
-              {isAdminAuthenticated && (
-                <Link
-                  to="/admin"
-                  className="px-4 py-2 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-2"
-                >
-                  <span>⚡ Admin Console</span>
-                </Link>
-              )}
+            {/* RIGHT COLUMN: Welcome Back (black) directly above Hi, Name (dark green + light green) */}
+            <div className="flex-1 min-w-0 min-h-[64px] sm:min-h-[80px] flex flex-col justify-center">
+              <div className="text-xs sm:text-sm font-extrabold tracking-wide text-[#111111]">
+                Welcome Back
+              </div>
+              <h1 className="text-[17px] sm:text-3xl font-black tracking-tight mt-0.5 leading-snug break-words">
+                <span className="text-[#2D5A4A]">Hi,</span>{" "}
+                <span className="text-[#7AA05A] inline-block">{displayCustomerName}</span>
+              </h1>
             </div>
           </div>
 
@@ -1138,63 +1170,71 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </form>
           )}
 
-          {/* Country & Currency Selector Bar + Explicit Location Detection */}
-          <div className="mt-5 pt-5 border-t border-[#EAEAEA] space-y-2.5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Country & Currency Selector Bar + Use My Location + Conditional Track Your Order */}
+          <div className="mt-5 pt-5 border-t border-[#EAEAEA] space-y-3">
+            <div>
+              <div className="text-xs font-semibold text-neutral-700 flex items-center flex-wrap gap-2">
+                <Globe size={14} className="text-[#2D5A4A]" />
+                <span>Delivery &amp; Pricing Country</span>
+                <span className="text-2xs font-bold text-[#2D5A4A] bg-[#EAF5EF] px-2.5 py-0.5 rounded-full">
+                  {currentCountry.currency} ({currentCountry.symbol})
+                </span>
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-1">
+                Allow location permission to auto-detect your country &amp; local prices, or select manually.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 max-w-md">
               <div>
-                <div className="text-xs font-semibold text-neutral-700 flex items-center flex-wrap gap-2">
-                  <Globe size={14} className="text-[#2D5A4A]" />
-                  <span>Delivery &amp; Pricing Country</span>
-                  <span className="text-2xs font-bold text-[#2D5A4A] bg-[#EAF5EF] px-2.5 py-0.5 rounded-full">
-                    {currentCountry.currency} ({currentCountry.symbol})
-                  </span>
-                </div>
-                <p className="text-[11px] text-neutral-500 mt-1">
-                  Allow location permission to auto-detect your country &amp; local prices, or select manually.
-                </p>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <div className="w-full sm:w-64">
-                  <label htmlFor="account-country-select" className="sr-only">
-                    Select delivery and pricing country
-                  </label>
-                  <select
-                    id="account-country-select"
-                    value={currentCountry.code}
-                    onChange={(e) => {
-                      setCountry(e.target.value);
-                      setLocationCountryNotice(null);
-                    }}
-                    className="w-full px-3 py-2 border border-[#EAEAEA] hover:border-[#7AA05A] rounded-xl bg-white text-xs font-bold text-[#111111] focus:outline-none focus:border-[#2D5A4A] transition-colors cursor-pointer"
-                  >
-                    {countries.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.flag} {c.name} — {c.currency} ({c.symbol})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleDetectAccountCountry}
-                  disabled={isLocatingCountry}
-                  className="px-3.5 py-2 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/30 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                <label htmlFor="account-country-select" className="sr-only">
+                  Select delivery and pricing country
+                </label>
+                <select
+                  id="account-country-select"
+                  value={currentCountry.code}
+                  onChange={(e) => {
+                    setCountry(e.target.value);
+                    setLocationCountryNotice(null);
+                  }}
+                  className="w-full px-3 py-2.5 border border-[#EAEAEA] hover:border-[#7AA05A] rounded-xl bg-white text-xs font-bold text-[#111111] focus:outline-none focus:border-[#2D5A4A] transition-colors cursor-pointer"
                 >
-                  {isLocatingCountry ? (
-                    <>
-                      <Loader2 size={13} className="animate-spin" />
-                      <span>Detecting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Navigation size={13} />
-                      <span>Use My Location</span>
-                    </>
-                  )}
-                </button>
+                  {countries.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.flag} {c.name} — {c.currency} ({c.symbol})
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              <button
+                type="button"
+                onClick={handleDetectAccountCountry}
+                disabled={isLocatingCountry}
+                className="w-full px-4 py-2.5 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/30 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isLocatingCountry ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Detecting Location...</span>
+                  </>
+                ) : (
+                  <>
+                    <Navigation size={13} />
+                    <span>Use My Location</span>
+                  </>
+                )}
+              </button>
+
+              {hasPlacedOrders && (
+                <Link
+                  to={`/track-order?orderId=${encodeURIComponent(placedOrders[0].orderNumber)}`}
+                  className="w-full px-4 py-2.5 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/35 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Truck size={14} className="text-[#2D5A4A]" />
+                  <span>Track Your Order</span>
+                </Link>
+              )}
             </div>
 
             {locationCountryNotice && (
@@ -1214,10 +1254,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
           </div>
         </div>
 
-        {/* Account Tabbed Navigation */}
-        <div id="account-tab-panel" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Navigation Sidebar (3 cols) */}
-          <div className="lg:col-span-3 bg-white rounded-xl border border-[#EAEAEA] p-3 shadow-2xs space-y-1">
+        {/* Account Tabbed Navigation (Ends immediately at Sign Out when no panel is expanded) */}
+        <div
+          id="account-tab-panel"
+          className={activeTab !== null ? "grid grid-cols-1 lg:grid-cols-12 gap-8 items-start" : ""}
+        >
+          {/* Navigation Sidebar (ends immediately after Sign Out) */}
+          <div className={`${activeTab !== null ? "lg:col-span-3" : "w-full"} bg-white rounded-xl border border-[#EAEAEA] p-3 shadow-2xs space-y-1`}>
             <button
               type="button"
               onClick={() => {
@@ -1233,17 +1276,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("orders")}
+              onClick={() => setActiveTab((prev) => (prev === "orders" ? null : "orders"))}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "orders" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
               }`}
             >
               <Package size={16} />
-              <span>My Orders ({orders.length})</span>
+              <span>My Orders ({placedOrders.length})</span>
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("wishlist")}
+              onClick={() => setActiveTab((prev) => (prev === "wishlist" ? null : "wishlist"))}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "wishlist" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
               }`}
@@ -1253,7 +1296,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("faqs")}
+              onClick={() => setActiveTab((prev) => (prev === "faqs" ? null : "faqs"))}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "faqs" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
               }`}
@@ -1278,26 +1321,41 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </div>
           </div>
 
-          {/* Tab Content (9 cols) */}
+          {/* Tab Content (only mounted when customer explicitly selects My Orders, Saved Equipment, or FAQs) */}
+          {activeTab !== null && (
           <div className="lg:col-span-9 bg-white rounded-xl border border-[#EAEAEA] p-6 sm:p-8 shadow-2xs">
             {/* ORDERS TAB */}
             {activeTab === "orders" && (
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEAEA]">
-                  <h3 className="text-base font-bold text-[#111111]">Hospital Equipment Orders</h3>
-                  <Link to="/track-order" className="text-xs font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors">
-                    Track by Order # →
-                  </Link>
+                  <h3 className="text-base font-bold text-[#111111]">My Orders</h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(null)}
+                    className="text-xs font-semibold text-neutral-500 hover:text-[#111111] cursor-pointer"
+                  >
+                    Close
+                  </button>
                 </div>
 
-                {orders.length === 0 ? (
-                  <div className="py-12 text-center">
+                {isLoadingOrders ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-neutral-500">
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>Loading your orders...</span>
+                  </div>
+                ) : placedOrders.length === 0 ? (
+                  <div className="py-10 text-center">
                     <p className="text-sm font-semibold text-neutral-600">You haven’t placed any orders yet.</p>
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {orders.map((ord) => (
-                      <div key={ord.id} className="p-5 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] space-y-4">
+                    {placedOrders.map((ord) => {
+                      const orderCurr = ord.pricing?.displayCurrency || ord.pricing?.currency || "USD";
+                      const orderTotal = ord.pricing?.grandTotal ?? ord.pricing?.grandTotalDisplay ?? 0;
+                      const carrierLabel = ord.shippingMethod?.carrier || "Express Freight";
+                      const payStatus = ord.payment?.status || "PAID";
+                      return (
+                      <div key={ord.id || ord.orderNumber} className="p-5 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3.5 border-b border-[#EAEAEA]">
                           <div>
                             <div className="text-3xs font-bold text-neutral-400 uppercase tracking-wider">Order ID</div>
@@ -1309,20 +1367,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
 
                           <div className="flex items-center gap-2.5">
                             <span className="px-2.5 py-1 text-3xs font-extrabold uppercase bg-[#EAF5EF] border border-[#1F7A4D]/20 text-[#145A38] rounded-md">
-                              {ord.status}
+                              {ord.status || "CONFIRMED"}
                             </span>
                             <Link
-                              to={`/track-order?orderId=${ord.orderNumber}`}
+                              to={`/track-order?orderId=${encodeURIComponent(ord.orderNumber)}`}
                               className="px-3.5 py-1.5 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-lg text-2xs font-bold transition-colors"
                             >
-                              Track AWB
+                              Track Order
                             </Link>
                           </div>
                         </div>
 
                         {/* Items */}
                         <div className="space-y-2.5">
-                          {ord.items.map((it, idx) => (
+                          {(ord.items || []).map((it: any, idx: number) => (
                             <div key={idx} className="flex items-center justify-between text-xs">
                               <div className="flex items-center gap-3">
                                 <img
@@ -1338,7 +1396,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                                 </div>
                               </div>
                               <span className="font-bold text-neutral-800 whitespace-nowrap">
-                                {ord.pricing.currency} {(((it as any).unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * it.quantity).toLocaleString()}
+                                {orderCurr} {((it.unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * (it.quantity || 1)).toLocaleString()}
                               </span>
                             </div>
                           ))}
@@ -1346,14 +1404,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
 
                         <div className="pt-3.5 border-t border-[#EAEAEA] flex items-center justify-between text-xs">
                           <div className="text-3xs text-neutral-500">
-                            Carrier: <strong>{ord.shippingMethod.carrier}</strong> • Payment: <strong>{ord.payment.status}</strong>
+                            Carrier: <strong>{carrierLabel}</strong> • Payment: <strong>{payStatus}</strong>
                           </div>
                           <div className="font-black text-[#111111] text-sm">
-                            Total: {ord.pricing.currency} {ord.pricing.grandTotal.toLocaleString()}
+                            Total: {orderCurr} {Number(orderTotal).toLocaleString()}
                           </div>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1675,12 +1734,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                       />
                     </label>
 
-                    {/* Support & RFQ */}
+                    {/* Support */}
                     <label className="flex items-start justify-between p-4 rounded-xl border border-[#EAEAEA] bg-white hover:border-neutral-300 transition-colors cursor-pointer">
                       <div className="pr-4">
-                        <div className="text-xs font-bold text-[#111111]">B2B Quotes & Clinical Support</div>
+                        <div className="text-xs font-bold text-[#111111]">Customer & Clinical Support</div>
                         <div className="text-2xs text-neutral-500 mt-0.5">
-                          Direct engineering alerts when our biomedical team responds to your quotation or clinical inquiry.
+                          Direct engineering alerts when our biomedical team responds to your inquiry.
                         </div>
                       </div>
                       <input
@@ -1695,13 +1754,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                     <label className="flex items-start justify-between p-4 rounded-xl border border-[#EAEAEA] bg-white hover:border-neutral-300 transition-colors cursor-pointer">
                       <div className="pr-4">
                         <div className="text-xs font-bold text-[#111111] flex items-center gap-2">
-                          <span>Exclusive Institutional Offers & Procurement</span>
+                          <span>Exclusive Offers & Updates</span>
                           <span className="text-3xs font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
                             Opt-in
                           </span>
                         </div>
                         <div className="text-2xs text-neutral-500 mt-0.5">
-                          Bulk hospital purchasing discounts, tender announcements, and end-of-year medical pricing.
+                          Medical equipment releases and seasonal promotional offers.
                         </div>
                       </div>
                       <input
@@ -1716,6 +1775,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>

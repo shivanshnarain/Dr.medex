@@ -131,7 +131,7 @@ async function runTests() {
     assert.ok(src.includes("avatar_id: updated.avatarId"));
   });
 
-  await test("AccountPage implements horizontal avatar+greeting header, removes Explore Products, duplicate section, and B2B RFQs", async () => {
+  await test("AccountPage renders top-right Edit Profile, left avatar+email/phone & right Welcome Back greeting, ends at Sign Out, and conditional Track Your Order", async () => {
     const src = fs.readFileSync(
       path.join(__dirname, "../../client/src/pages/AccountPage.tsx"),
       "utf8"
@@ -146,6 +146,12 @@ async function runTests() {
     assert.ok(src.includes("formatCustomerDisplayName"));
     assert.ok(nameUtil.includes('shivanshnarain: "Shivansh Narain"'));
     assert.ok(!src.includes("Explore Products"));
+    assert.ok(!src.includes("Hospital Equipment Orders"));
+    assert.ok(!src.includes("Track by Order #"));
+    assert.ok(!src.includes("MED-94021"));
+    assert.ok(src.includes("{hasPlacedOrders && ("));
+    assert.ok(src.includes("Track Your Order"));
+    assert.ok(src.includes("activeTab !== null && ("));
     assert.ok(src.includes("Use My Location"));
     assert.ok(src.includes("handleDetectAccountCountry"));
     assert.ok(src.includes("CUSTOMER_AVATARS"));
