@@ -30,6 +30,7 @@ import rawFallbackCategories from "../data/fallbackCategories.json";
 import { Logo } from "./Logo";
 import { optimizeCloudinaryUrl } from "../lib/imageUtils";
 import { getAvatarById } from "../data/avatars";
+import { formatCustomerDisplayName, getCustomerFirstName } from "../utils/customerName";
 
 interface SearchCategoryMatch {
   id: string;
@@ -918,23 +919,25 @@ export const Header: React.FC = () => {
             {/* Circular Login/Account Icon (No dropdown arrow on mobile) */}
             {user ? (() => {
               const customerAvatar = getAvatarById(user.avatarId);
+              const displayName = formatCustomerDisplayName(user.fullName, user.email);
+              const firstNameDisplay = getCustomerFirstName(user.fullName, user.email);
               return (
               <div className="relative" ref={userMenuRef}>
                 <button
                   type="button"
                   onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
                   className="w-9 h-9 sm:w-auto sm:h-auto rounded-full flex items-center justify-center sm:gap-1.5 sm:px-2.5 sm:py-1 hover:bg-neutral-100 text-neutral-800 transition-all text-xs font-semibold group border border-transparent hover:border-neutral-200 cursor-pointer"
-                  title={`Customer Account: ${user.fullName || user.email}`}
+                  title={`Customer Account: ${displayName}`}
                   aria-label="Customer Account Menu"
                   aria-expanded={isUserMenuOpen}
                 >
                   <img
                     src={customerAvatar.src}
-                    alt={user.fullName || "Customer Avatar"}
+                    alt={displayName}
                     className="w-7 h-7 sm:w-6 sm:h-6 rounded-full object-cover border border-[#2D5A4A]/20 shrink-0"
                   />
                   <span className="hidden md:inline text-neutral-700 group-hover:text-[#2D5A4A] font-medium max-w-[130px] truncate">
-                    Hi, {user.fullName ? user.fullName.split(" ")[0].replace(/^Dr\.?\s*/i, "") : user.email?.split("@")[0]}
+                    Hi, {firstNameDisplay}
                   </span>
                   <ChevronDown
                     size={12}
@@ -950,15 +953,12 @@ export const Header: React.FC = () => {
                     <div className="px-4 py-3 border-b border-neutral-100 flex items-center gap-3">
                       <img
                         src={customerAvatar.src}
-                        alt={user.fullName || "Customer Avatar"}
+                        alt={displayName}
                         className="w-10 h-10 rounded-full object-cover border border-[#7AA05A]/40 shrink-0"
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#2D5A4A] mb-0.5">
-                          WELCOME TO DR.MEDEX
-                        </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="text-xs font-bold text-neutral-900 truncate">
-                          {user.fullName || "Customer"}
+                          {displayName}
                         </p>
                         <p className="text-[11px] font-medium text-neutral-500 truncate">
                           {user.email}
@@ -986,7 +986,7 @@ export const Header: React.FC = () => {
                         className="flex items-center gap-2.5 px-4 py-2 text-xs text-neutral-700 hover:bg-neutral-50 hover:text-[#2D5A4A] font-medium transition-colors"
                       >
                         <Package size={14} className="text-neutral-400" />
-                        <span>Orders & RFQ Quotes</span>
+                        <span>Orders</span>
                       </Link>
                       <Link
                         to="/wishlist"

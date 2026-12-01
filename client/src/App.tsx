@@ -37,7 +37,6 @@ const CartPage = safeLazy(() => import("./pages/CartPage").then((m) => ({ defaul
 const CheckoutPage = safeLazy(() => import("./pages/CheckoutPage").then((m) => ({ default: m.CheckoutPage })));
 const TrackOrderPage = safeLazy(() => import("./pages/TrackOrderPage").then((m) => ({ default: m.TrackOrderPage })));
 const AccountPage = safeLazy(() => import("./pages/AccountPage").then((m) => ({ default: m.AccountPage })));
-const RequestQuotePage = safeLazy(() => import("./pages/RequestQuotePage").then((m) => ({ default: m.RequestQuotePage })));
 const WorldwideNetworkPage = safeLazy(() => import("./pages/WorldwideNetworkPage").then((m) => ({ default: m.WorldwideNetworkPage })));
 const CountryPage = safeLazy(() => import("./pages/CountryPage").then((m) => ({ default: m.CountryPage })));
 const AboutPage = safeLazy(() => import("./pages/AboutPage").then((m) => ({ default: m.AboutPage })));
@@ -143,7 +142,6 @@ function AppContent() {
             <Route path="/account/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/account/reset-password" element={<ResetPasswordPage />} />
             <Route path="/update-password" element={<ResetPasswordPage />} />
-            <Route path="/request-quote" element={<RequestQuotePage />} />
             <Route path="/worldwide-network" element={<WorldwideNetworkPage />} />
             <Route path="/country/:countryCode" element={<CountryPage />} />
             <Route path="/about" element={<AboutPage />} />

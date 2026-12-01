@@ -2,13 +2,11 @@ import React, { useState, useEffect } from "react";
 import { Link, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import {
   Package,
-  FileText,
   Heart,
   MapPin,
   User,
   Plus,
   LogOut,
-  ShoppingBag,
   ArrowRight,
   ShieldCheck,
   CheckCircle2,
@@ -33,6 +31,7 @@ import { useWishlist } from "../context/WishlistContext";
 import { useCurrency } from "../context/CurrencyContext";
 import { Logo } from "../components/Logo";
 import { CUSTOMER_AVATARS, DEFAULT_AVATAR_ID, getAvatarById } from "../data/avatars";
+import { formatCustomerDisplayName } from "../utils/customerName";
 import {
   getPushStatus,
   subscribeToPush,
@@ -83,12 +82,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const [signupError, setSignupError] = useState<string | null>(null);
   const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"orders" | "quotes" | "wishlist" | "addresses" | "profile" | "notifications" | "faqs">(() => {
+  const [activeTab, setActiveTab] = useState<"orders" | "wishlist" | "addresses" | "notifications" | "faqs">(() => {
     const p = searchParams.get("tab");
-    if (p === "orders" || p === "wishlist" || p === "faqs" || p === "quotes" || p === "addresses" || p === "notifications") {
+    if (p === "orders" || p === "wishlist" || p === "faqs" || p === "addresses" || p === "notifications") {
       return p;
     }
-    return "profile";
+    return "orders";
   });
   const [profileSuccess, setProfileSuccess] = useState(false);
 
@@ -129,10 +128,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
       p === "orders" ||
       p === "wishlist" ||
       p === "faqs" ||
-      p === "quotes" ||
       p === "addresses" ||
-      p === "notifications" ||
-      p === "profile"
+      p === "notifications"
     ) {
       setActiveTab(p);
     }
@@ -179,7 +176,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const [newAddrPostal, setNewAddrPostal] = useState("");
 
   const handleOpenInlineProfileEditor = () => {
-    setEditFullName(user?.fullName || "");
+    setEditFullName(formatCustomerDisplayName(user?.fullName, user?.email));
     setEditPhone(user?.phone || "");
     setEditEmail(user?.email || "");
     setEditAvatarId(user?.avatarId || DEFAULT_AVATAR_ID);
@@ -844,10 +841,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
     );
   }
 
-  // Greeting logic: e.g. "Hi, Shivansh!"
-  const firstName = user?.fullName
-    ? user.fullName.split(" ")[0].replace(/^Dr\.?\s*/i, "")
-    : user?.email?.split("@")[0] || "Customer";
+  // Formatted display name with first/last name spacing preserved
+  const displayCustomerName = formatCustomerDisplayName(user?.fullName, user?.email);
 
   const orders = [
     {
@@ -867,20 +862,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
           image: "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=300&q=80"
         }
       ]
-    }
-  ];
-
-  const quotes = [
-    {
-      id: "q-1",
-      quoteNumber: "RFQ-2026-8819",
-      createdAt: new Date().toISOString(),
-      status: "UNDER REVIEW",
-      productName: "Shadowless Operating Theatre Light Dual Dome Hex",
-      quantity: 4,
-      targetTimeline: "Within 30 Days",
-      quotedAmountUSD: 14200,
-      adminNotes: "Official proforma CIF export terms attached."
     }
   ];
 
@@ -913,18 +894,40 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
     <div className="w-full bg-[#FAFAFA] min-h-screen py-10 sm:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         {/* Account Top Summary */}
-        <div className="bg-white rounded-2xl border border-[#EAEAEA] p-6 sm:p-8 shadow-2xs mb-8">
-          {/* Top Action Header Row: Explore Products (top-left) + Edit Profile (top-right, no Logout here) */}
-          <div className="flex items-center justify-between gap-3 flex-wrap mb-6">
-            <Link
-              to="/shop-all"
-              className="px-4 py-2 bg-[#E8F1E9] hover:bg-[#DCEADA] text-[#2D5A4A] rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-2 border border-[#7AA05A]/25"
-            >
-              <ShoppingBag size={14} className="text-[#2D5A4A]" />
-              <span>Explore Products</span>
-            </Link>
+        <div id="account-profile-card" className="bg-white rounded-2xl border border-[#EAEAEA] p-5 sm:p-7 shadow-2xs mb-8">
+          {/* Primary Profile Header: Avatar on LEFT + Welcome Back & Greeting on RIGHT in one horizontal row */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-row items-center gap-3.5 sm:gap-5 min-w-0 flex-1">
+              {(() => {
+                const displayedAvatar = getAvatarById(
+                  isEditingProfileCard ? editAvatarId : user?.avatarId
+                );
+                return (
+                  <img
+                    src={displayedAvatar.src}
+                    alt={displayCustomerName}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs shrink-0 bg-[#EAF5EF]"
+                  />
+                );
+              })()}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs sm:text-[13px] font-extrabold tracking-wide text-[#111111]">
+                  Welcome Back
+                </div>
+                <h1 className="text-xl sm:text-3xl font-black tracking-tight break-words mt-0.5 leading-tight">
+                  <span className="text-[#2D5A4A]">Hi,</span>{" "}
+                  <span className="text-[#7AA05A]">{displayCustomerName}</span>
+                </h1>
+                <div className="text-xs sm:text-[13px] text-neutral-600 mt-1 space-y-0.5">
+                  <div className="break-all font-medium">{user?.email}</div>
+                  {user?.phone && (
+                    <div className="font-medium text-neutral-700">{user.phone}</div>
+                  )}
+                </div>
+              </div>
+            </div>
 
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -952,37 +955,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                   <span>⚡ Admin Console</span>
                 </Link>
               )}
-            </div>
-          </div>
-
-          {/* Customer Greeting + Selected Avatar */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
-            {(() => {
-              const displayedAvatar = getAvatarById(
-                isEditingProfileCard ? editAvatarId : user?.avatarId
-              );
-              return (
-                <img
-                  src={displayedAvatar.src}
-                  alt={user?.fullName || "Customer Avatar"}
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs shrink-0 bg-[#EAF5EF]"
-                />
-              );
-            })()}
-            <div className="min-w-0">
-              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#111111]">
-                WELCOME BACK
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight break-words mt-0.5">
-                <span className="text-[#2D5A4A]">Hi,</span>{" "}
-                <span className="text-[#7AA05A]">{user?.fullName || firstName}!</span>
-              </h1>
-              <div className="text-xs sm:text-[13px] text-neutral-600 mt-1.5 space-y-0.5">
-                <div className="break-all font-medium">{user?.email}</div>
-                {user?.phone && (
-                  <div className="font-medium text-neutral-700">{user.phone}</div>
-                )}
-              </div>
             </div>
           </div>
 
@@ -1247,15 +1219,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
           {/* Navigation Sidebar (3 cols) */}
           <div className="lg:col-span-3 bg-white rounded-xl border border-[#EAEAEA] p-3 shadow-2xs space-y-1">
             <button
-              onClick={() => setActiveTab("profile")}
+              type="button"
+              onClick={() => {
+                handleOpenInlineProfileEditor();
+                document.getElementById("account-profile-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === "profile" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
+                isEditingProfileCard ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
               }`}
             >
               <User size={16} />
               <span>Personal Information</span>
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab("orders")}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "orders" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
@@ -1265,6 +1242,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               <span>My Orders ({orders.length})</span>
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab("wishlist")}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "wishlist" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
@@ -1274,6 +1252,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               <span>Saved Equipment ({wishlist.length})</span>
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab("faqs")}
               className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "faqs" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
@@ -1281,15 +1260,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             >
               <HelpCircle size={16} />
               <span>FAQs</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("quotes")}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === "quotes" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
-              }`}
-            >
-              <FileText size={16} />
-              <span>B2B RFQs ({quotes.length})</span>
             </button>
 
             {/* Account Actions: Secure Sign Out */}
@@ -1382,54 +1352,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                             Total: {ord.pricing.currency} {ord.pricing.grandTotal.toLocaleString()}
                           </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* B2B QUOTES TAB */}
-            {activeTab === "quotes" && (
-              <div className="space-y-6">
-                <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEAEA]">
-                  <h3 className="text-base font-bold text-[#111111]">Institutional B2B RFQs</h3>
-                  <Link to="/request-quote" className="text-xs font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors">
-                    + Submit New RFQ
-                  </Link>
-                </div>
-
-                {quotes.length === 0 ? (
-                  <p className="text-xs text-neutral-500 py-6">No quote requests recorded.</p>
-                ) : (
-                  <div className="space-y-4">
-                    {quotes.map((q) => (
-                      <div key={q.id} className="p-5 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] space-y-3 text-xs">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <div className="font-mono font-bold text-[#111111]">{q.quoteNumber}</div>
-                            <div className="text-3xs text-neutral-400">Created: {new Date(q.createdAt).toLocaleDateString()}</div>
-                          </div>
-                          <span className={`px-2.5 py-1 rounded-md text-3xs font-extrabold uppercase ${
-                            q.status === "QUOTED"
-                              ? "bg-[#EAF5EF] border border-[#1F7A4D]/20 text-[#145A38]"
-                              : "bg-white border border-[#EAEAEA] text-[#111111]"
-                          }`}>
-                            {q.status}
-                          </span>
-                        </div>
-
-                        <div className="font-semibold text-neutral-800">{q.productName}</div>
-                        <div className="text-3xs text-neutral-500">
-                          Quantity: <strong>{q.quantity} units</strong> • Timeline: <strong>{q.targetTimeline}</strong>
-                        </div>
-
-                        {q.quotedAmountUSD && (
-                          <div className="p-3.5 bg-[#EAF5EF] border border-[#1F7A4D]/20 rounded-xl text-[#145A38]">
-                            <div className="font-bold text-xs">Official Quoted Tender Price: ${q.quotedAmountUSD.toLocaleString()} USD</div>
-                            {q.adminNotes && <p className="text-2xs text-[#145A38]/90 mt-1">{q.adminNotes}</p>}
-                          </div>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -1599,71 +1521,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               </div>
             )}
 
-            {/* PROFILE TAB — Clean Account Overview (editing happens inline on top profile card) */}
-            {activeTab === "profile" && (
-              <div className="space-y-5">
-                <div className="flex items-center justify-between flex-wrap gap-3 pb-3.5 border-b border-[#EAEAEA]">
-                  <h3 className="text-base font-bold text-[#111111]">Personal Information</h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleOpenInlineProfileEditor();
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
-                    className="px-3.5 py-1.5 bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Edit2 size={12} />
-                    <span>Edit Profile</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                      Full Name
-                    </div>
-                    <div className="text-sm font-bold text-[#111111] mt-1">
-                      {user?.fullName || "Customer"}
-                    </div>
-                  </div>
-
-                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                      Email Address
-                    </div>
-                    <div className="text-sm font-bold text-[#111111] mt-1 break-all">
-                      {user?.email}
-                    </div>
-                  </div>
-
-                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                      Phone Number
-                    </div>
-                    <div className="text-sm font-bold text-[#111111] mt-1">
-                      {user?.phone || "Not added"}
-                    </div>
-                  </div>
-
-                  <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                      Delivery &amp; Pricing Country
-                    </div>
-                    <div className="text-sm font-bold text-[#111111] mt-1">
-                      {currentCountry.flag} {currentCountry.name} ({currentCountry.currency} {currentCountry.symbol})
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* FAQS TAB */}
             {activeTab === "faqs" && (
               <div className="space-y-6">
                 <div className="pb-3.5 border-b border-[#EAEAEA]">
                   <h3 className="text-base font-bold text-[#111111]">Frequently Asked Questions</h3>
                   <p className="text-xs text-neutral-500 mt-1">
-                    Hospital procurement, international delivery, warranty and biomedical compliance.
+                    Clinical equipment quality, international delivery, warranty and biomedical compliance.
                   </p>
                 </div>
 
@@ -1678,16 +1542,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                       a: "Our certified medical systems and units come with a comprehensive 12 to 24-month manufacturer warranty covering electronic components, mechanical assemblies, and calibration fidelity. Extended service contracts and maintenance support are available upon request."
                     },
                     {
-                      q: "How are international hospital orders shipped and cleared through customs?",
+                      q: "How are international orders shipped and cleared through customs?",
                       a: "We ship globally via temperature-controlled, shock-isolated air freight (DHL Express, FedEx Medical Logistics, or specialized air cargo). Full commercial invoices, CE certificates, packing lists, and export declarations are provided for customs clearance."
                     },
                     {
                       q: "What payment currencies and methods are supported?",
-                      a: "We accept institutional wire transfers (SWIFT/IBAN), verified credit/debit cards, and PayPal. Invoices and transactions can be processed in USD, EUR, GBP, AUD, CAD, INR, and other major regional currencies."
-                    },
-                    {
-                      q: "How do I request an official Proforma Invoice or institutional B2B quote?",
-                      a: "You can submit an official B2B RFQ directly from any product page or via our Request Quote page. Our clinical sales team responds with a formal proforma quote within 24 business hours."
+                      a: "We accept verified cards, UPI/Net Banking (in India via Razorpay), and PayPal internationally in USD, EUR, GBP, AUD, CAD, INR, and other regional currencies."
                     }
                   ].map((faq, idx) => (
                     <div key={idx} className="p-4 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] space-y-1.5">

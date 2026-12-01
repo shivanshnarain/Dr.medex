@@ -131,40 +131,53 @@ async function runTests() {
     assert.ok(src.includes("avatar_id: updated.avatarId"));
   });
 
-  await test("AccountPage implements cleaned top card, 25-avatar inline editor, Use My Location, and removes clutter", async () => {
+  await test("AccountPage implements horizontal avatar+greeting header, removes Explore Products, duplicate section, and B2B RFQs", async () => {
     const src = fs.readFileSync(
       path.join(__dirname, "../../client/src/pages/AccountPage.tsx"),
       "utf8"
     );
-    assert.ok(src.includes("WELCOME BACK"));
+    const nameUtil = fs.readFileSync(
+      path.join(__dirname, "../../client/src/utils/customerName.ts"),
+      "utf8"
+    );
+    assert.ok(src.includes("Welcome Back"));
     assert.ok(src.includes('text-[#2D5A4A]">Hi,</span>'));
     assert.ok(src.includes("text-[#7AA05A]"));
-    assert.ok(src.includes("Explore Products"));
-    assert.ok(src.includes("bg-[#E8F1E9]"));
+    assert.ok(src.includes("formatCustomerDisplayName"));
+    assert.ok(nameUtil.includes('shivanshnarain: "Shivansh Narain"'));
+    assert.ok(!src.includes("Explore Products"));
     assert.ok(src.includes("Use My Location"));
     assert.ok(src.includes("handleDetectAccountCountry"));
     assert.ok(src.includes("CUSTOMER_AVATARS"));
     assert.ok(!src.includes("Account Email Address"));
     assert.ok(!src.includes("Practitioner & Facility Preferences"));
     assert.ok(!src.includes("Verified Account"));
+    assert.ok(!src.includes("B2B RFQs"));
+    assert.ok(!src.includes("Institutional B2B RFQs"));
+    assert.ok(!src.includes("/request-quote"));
   });
 
-  await test("Header dropdown shows WELCOME TO DR.MEDEX, avatar image, email and phone", async () => {
+  await test("Header dropdown omits WELCOME TO DR.MEDEX and B2B RFQ links while keeping avatar, formatted name, email and phone", async () => {
     const src = fs.readFileSync(
       path.join(__dirname, "../../client/src/components/Header.tsx"),
       "utf8"
     );
-    assert.ok(src.includes("WELCOME TO DR.MEDEX"));
+    assert.ok(!src.includes("WELCOME TO DR.MEDEX"));
     assert.ok(!src.includes("Verified Customer"));
+    assert.ok(!src.includes("RFQ Quotes"));
+    assert.ok(src.includes("formatCustomerDisplayName"));
     assert.ok(src.includes("getAvatarById"));
     assert.ok(src.includes("{user.phone}"));
   });
 
-  await test("App.tsx hides Footer strictly on /account routes while preserving global storefront footer", async () => {
+  await test("App.tsx removes /request-quote B2B portal route and hides Footer strictly on /account routes", async () => {
     const src = fs.readFileSync(
       path.join(__dirname, "../../client/src/App.tsx"),
       "utf8"
     );
+    assert.ok(!src.includes("/request-quote"));
+    assert.ok(!src.includes("RequestQuotePage"));
+    assert.ok(!fs.existsSync(path.join(__dirname, "../../client/src/pages/RequestQuotePage.tsx")));
     assert.ok(src.includes('const isAccountRoute = location.pathname.startsWith("/account")'));
     assert.ok(src.includes("!isAdminRoute && !isCheckoutRoute && !isAccountRoute && <Footer />"));
   });

@@ -1101,12 +1101,6 @@ export const ProductDetailPage: React.FC = () => {
           >
             Explore Active Catalogue
           </Link>
-          <Link
-            to="/request-quote"
-            className="inline-block px-6 py-3 bg-white border border-[#E5E7EB] text-[#2D5A4A] rounded-xl text-xs font-bold hover:bg-[#F3F4F6] transition-colors shadow-2xs"
-          >
-            Request Institutional RFQ
-          </Link>
         </div>
       </div>
     );

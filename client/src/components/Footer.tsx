@@ -264,11 +264,6 @@ export const Footer: React.FC = () => {
               </h4>
               <ul className="space-y-2.5 text-xs text-neutral-700">
                 <li>
-                  <Link to="/request-quote" className="text-[#2D5A4A] font-bold hover:text-[#7AA05A] transition-colors">
-                    Request Institutional RFQ
-                  </Link>
-                </li>
-                <li>
                   <Link to="/track-order" className="hover:text-[#2D5A4A] transition-colors">
                     Track Air Freight Shipment
                   </Link>

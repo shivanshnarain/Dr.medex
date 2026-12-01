@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useTransition } from "react";
 import { supabase, SupabaseSession, SupabaseUser } from "../lib/supabase";
 import { ShippingAddress } from "../types";
+import { formatCustomerDisplayName } from "../utils/customerName";
 import {
   isAdminEmail,
   verifyAdminPasswordClientSide,
@@ -58,7 +59,11 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 function mapSupabaseUserToProfile(sbUser: SupabaseUser, prevProfile?: UserProfile | null): UserProfile {
   const meta = sbUser.user_metadata || {};
   const email = sbUser.email || "";
-  const fullName = meta.full_name || prevProfile?.fullName || email.split("@")[0] || "Customer";
+  const combinedMetaName =
+    meta.first_name && meta.last_name
+      ? `${String(meta.first_name).trim()} ${String(meta.last_name).trim()}`
+      : meta.full_name || meta.name || "";
+  const fullName = formatCustomerDisplayName(combinedMetaName || prevProfile?.fullName, email);
   const phone = meta.phone || prevProfile?.phone || "";
   const avatarId = meta.avatar_id || prevProfile?.avatarId || "avatar-01";
 

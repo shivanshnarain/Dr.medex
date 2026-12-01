@@ -85,13 +85,6 @@ export const CountryPage: React.FC = () => {
                 >
                   Shop Catalog in {matchedCountry.currency} ({matchedCountry.symbol})
                 </Link>
-
-                <Link
-                  to="/request-quote"
-                  className="px-6 py-3 bg-white hover:bg-[#F7F7F7] text-[#111111] border border-[#111111] rounded-lg text-xs font-semibold transition-colors"
-                >
-                  Request Tender RFQ
-                </Link>
               </div>
             </div>
 
@@ -169,7 +162,7 @@ export const CountryPage: React.FC = () => {
           </div>
 
           <Link
-            to="/request-quote"
+            to="/contact"
             className="px-8 py-3.5 bg-white text-[#111111] hover:bg-[#F7F7F7] rounded-lg text-xs font-bold transition-colors whitespace-nowrap"
           >
             Contact {matchedCountry.name} Desk

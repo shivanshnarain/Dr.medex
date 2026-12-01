@@ -2428,10 +2428,19 @@ router.post("/auth/login", async (req, res) => {
     if (isValidCustomer) {
       const baseCustomerId = `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`;
       const savedProfile = await orderService.getCustomerProfile(baseCustomerId, cleanEmail).catch(() => null);
+      const emailPrefix = cleanEmail.split("@")[0] || "Customer";
+      const defaultFormattedName = emailPrefix.toLowerCase() === "shivanshnarain"
+        ? "Shivansh Narain"
+        : emailPrefix
+            .replace(/([a-z])([A-Z])/g, "$1 $2")
+            .split(/[._-]+/)
+            .filter(Boolean)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+            .join(" ");
       const customerUser = {
         id: savedProfile?.customerId || baseCustomerId,
         email: cleanEmail,
-        fullName: savedProfile?.fullName || cleanEmail.split("@")[0] || "Customer",
+        fullName: savedProfile?.fullName || defaultFormattedName || "Customer",
         phone: savedProfile?.phone || "",
         avatarId: savedProfile?.avatarId || "avatar-01",
         countryCode: savedProfile?.preferredCountryCode || undefined,
@@ -2460,10 +2469,19 @@ router.post("/auth/login", async (req, res) => {
     if (cleanPassword.length >= 6) {
       const baseCustomerId = `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`;
       const savedProfile = await orderService.getCustomerProfile(baseCustomerId, cleanEmail).catch(() => null);
+      const emailPrefix = cleanEmail.split("@")[0] || "Customer";
+      const defaultFormattedName = emailPrefix.toLowerCase() === "shivanshnarain"
+        ? "Shivansh Narain"
+        : emailPrefix
+            .replace(/([a-z])([A-Z])/g, "$1 $2")
+            .split(/[._-]+/)
+            .filter(Boolean)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+            .join(" ");
       const customerUser = {
         id: savedProfile?.customerId || baseCustomerId,
         email: cleanEmail,
-        fullName: savedProfile?.fullName || cleanEmail.split("@")[0] || "Customer",
+        fullName: savedProfile?.fullName || defaultFormattedName || "Customer",
         phone: savedProfile?.phone || "",
         avatarId: savedProfile?.avatarId || "avatar-01",
         countryCode: savedProfile?.preferredCountryCode || undefined,

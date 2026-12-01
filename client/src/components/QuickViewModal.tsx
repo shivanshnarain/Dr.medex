@@ -190,19 +190,7 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenQuote(product);
-                    }}
-                    className="text-[#111111] hover:text-[#1F7A4D] font-bold flex items-center gap-1.5 text-2xs transition-colors"
-                  >
-                    <FileText size={13} />
-                    <span>Request Institutional B2B Quote</span>
-                  </button>
-
+                <div className="flex items-center justify-end text-xs pt-1">
                   <Link
                     to={`/product/${product.slug}`}
                     onClick={onClose}

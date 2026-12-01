@@ -98,10 +98,10 @@ export const AboutPage: React.FC = () => {
           </p>
           <div className="pt-3 flex flex-wrap justify-center gap-4">
             <Link
-              to="/request-quote"
+              to="/shop-all"
               className="px-8 py-3.5 bg-white hover:bg-neutral-200 text-[#111111] font-bold rounded-xl text-xs transition-colors"
             >
-              Request Institutional Quote
+              Browse Equipment Catalog
             </Link>
             <Link
               to="/contact"

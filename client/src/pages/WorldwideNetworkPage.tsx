@@ -110,10 +110,10 @@ export const WorldwideNetworkPage: React.FC = () => {
 
                 <div className="p-6 pt-0">
                   <Link
-                    to="/request-quote"
+                    to="/contact"
                     className="w-full py-2.5 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    <span>Request Regional Proforma Quote</span>
+                    <span>Contact {hub.region} Desk</span>
                     <ArrowRight size={13} />
                   </Link>
                 </div>
