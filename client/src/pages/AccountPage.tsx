@@ -33,6 +33,7 @@ import { useCurrency } from "../context/CurrencyContext";
 import { Logo } from "../components/Logo";
 import { CUSTOMER_AVATARS, DEFAULT_AVATAR_ID, getAvatarById } from "../data/avatars";
 import { formatCustomerDisplayName } from "../utils/customerName";
+import { CartItemCard } from "../components/cart/CartItemCard";
 import {
   getPushStatus,
   subscribeToPush,
@@ -848,6 +849,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   // Real authenticated customer orders fetched from backend/MongoDB
   const [orders, setOrders] = useState<any[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [savedQuantities, setSavedQuantities] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!user?.id && !user?.email) {
@@ -952,10 +954,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             </button>
           </div>
 
-          {/* Row 2: Horizontal two-column layout — LEFT: Avatar + Email + Phone | RIGHT: Welcome Back + Hi, Name */}
-          <div className="flex flex-row items-start gap-3.5 sm:gap-6 min-w-0">
-            {/* LEFT COLUMN: Avatar aligned vertically with greeting + Email & Phone underneath */}
-            <div className="shrink-0 w-[138px] sm:w-[220px] min-w-0">
+          {/* Row 2: Compact Avatar (LEFT) + Greeting (RIGHT) with 16-20px gap, then single-line Email & Phone below Avatar */}
+          <div className="min-w-0">
+            <div className="flex flex-row items-center gap-4 sm:gap-5 min-w-0">
               {(() => {
                 const displayedAvatar = getAvatarById(
                   isEditingProfileCard ? editAvatarId : user?.avatarId
@@ -964,29 +965,29 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                   <img
                     src={displayedAvatar.src}
                     alt={displayCustomerName}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs bg-[#EAF5EF]"
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#7AA05A]/45 shadow-xs shrink-0 bg-[#EAF5EF]"
                   />
                 );
               })()}
-              <div className="mt-2.5 space-y-0.5 text-[11px] sm:text-xs text-neutral-600">
-                <div className="font-medium break-all leading-snug">{user?.email}</div>
-                {user?.phone && (
-                  <div className="font-medium text-neutral-700 break-words leading-snug">
-                    {user.phone}
-                  </div>
-                )}
+
+              <div className="flex-1 min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold tracking-wide text-[#111111] leading-tight">
+                  Welcome Back
+                </div>
+                <h1 className="text-[18px] sm:text-3xl font-black tracking-tight mt-1 leading-tight">
+                  <span className="text-[#2D5A4A]">Hi,</span>{" "}
+                  <span className="text-[#7AA05A]">{displayCustomerName}!</span>
+                </h1>
               </div>
             </div>
 
-            {/* RIGHT COLUMN: Welcome Back (black) directly above Hi, Name (dark green + light green) */}
-            <div className="flex-1 min-w-0 min-h-[64px] sm:min-h-[80px] flex flex-col justify-center">
-              <div className="text-xs sm:text-sm font-extrabold tracking-wide text-[#111111]">
-                Welcome Back
-              </div>
-              <h1 className="text-[17px] sm:text-3xl font-black tracking-tight mt-0.5 leading-snug break-words">
-                <span className="text-[#2D5A4A]">Hi,</span>{" "}
-                <span className="text-[#7AA05A] inline-block">{displayCustomerName}</span>
-              </h1>
+            <div className="mt-3 space-y-1 text-[11px] sm:text-[13px] text-neutral-600">
+              <div className="font-medium whitespace-nowrap">{user?.email}</div>
+              {user?.phone && (
+                <div className="font-medium text-neutral-700 whitespace-nowrap">
+                  {user.phone}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1259,21 +1260,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
           id="account-tab-panel"
           className={activeTab !== null ? "grid grid-cols-1 lg:grid-cols-12 gap-8 items-start" : ""}
         >
-          {/* Navigation Sidebar (ends immediately after Sign Out) */}
+          {/* Navigation Sidebar (begins with My Orders, ends immediately after Sign Out) */}
           <div className={`${activeTab !== null ? "lg:col-span-3" : "w-full"} bg-white rounded-xl border border-[#EAEAEA] p-3 shadow-2xs space-y-1`}>
-            <button
-              type="button"
-              onClick={() => {
-                handleOpenInlineProfileEditor();
-                document.getElementById("account-profile-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                isEditingProfileCard ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
-              }`}
-            >
-              <User size={16} />
-              <span>Personal Information</span>
-            </button>
             <button
               type="button"
               onClick={() => setActiveTab((prev) => (prev === "orders" ? null : "orders"))}
@@ -1287,11 +1275,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             <button
               type="button"
               onClick={() => setActiveTab((prev) => (prev === "wishlist" ? null : "wishlist"))}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`group w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === "wishlist" ? "bg-[#7AA05A] text-white" : "text-neutral-700 hover:bg-[#F7F7F7] hover:text-[#2D5A4A]"
               }`}
             >
-              <Heart size={16} className={activeTab === "wishlist" ? "fill-white" : "fill-[#E32636] text-[#E32636]"} />
+              <span
+                className={`inline-flex items-center justify-center shrink-0 ${
+                  activeTab === "wishlist" ? "w-5 h-5 rounded-full bg-white shadow-2xs" : ""
+                }`}
+              >
+                <Heart
+                  size={activeTab === "wishlist" ? 13 : 16}
+                  className="fill-[#DC3D43] text-[#DC3D43] group-hover:fill-[#DC3D43] group-hover:text-[#DC3D43]"
+                />
+              </span>
               <span>Saved Equipment ({wishlist.length})</span>
             </button>
             <button
@@ -1418,54 +1415,66 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
               </div>
             )}
 
-            {/* WISHLIST TAB */}
+            {/* WISHLIST TAB — Matches DR.MEDEX Equipment Cart Product Row Design */}
             {activeTab === "wishlist" && (
-              <div className="space-y-6">
-                <h3 className="text-base font-bold text-[#111111] pb-3.5 border-b border-[#EAEAEA]">
-                  Saved Equipment ({wishlist.length})
-                </h3>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-dotted border-[#7AA05A]/50">
+                  <h3 className="text-base sm:text-lg font-black text-[#2D5A4A]">
+                    Saved Equipment ({wishlist.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(null)}
+                    className="text-xs font-semibold text-neutral-500 hover:text-[#2D5A4A] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
 
                 {wishlist.length === 0 ? (
                   <p className="text-xs text-neutral-500 py-6">You have no saved equipment yet.</p>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {wishlist.map((prod) => (
-                      <div key={prod.id} className="p-5 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] flex flex-col justify-between">
-                        <div className="flex gap-3.5">
-                          <img
-                            src={prod.images[0]}
-                            alt={prod.title}
-                            className="w-16 h-16 object-contain p-1 rounded-lg border border-[#EAEAEA] bg-white shrink-0"
+                  <div className="space-y-1">
+                    {wishlist.map((prod, idx) => {
+                      const savedQty = savedQuantities[prod.id] || 1;
+                      const brandedProd = {
+                        ...prod,
+                        title: /dr\.?\s*medex/i.test(prod.title)
+                          ? prod.title
+                          : `DR.MEDEX ${prod.title}`
+                      };
+                      return (
+                        <React.Fragment key={prod.id}>
+                          {idx > 0 && (
+                            <div className="border-b border-dotted border-[#7AA05A]/50 my-3.5" />
+                          )}
+                          <CartItemCard
+                            item={{ product: brandedProd, quantity: savedQty }}
+                            showBrand={true}
+                            showUnitPrice={true}
+                            onUpdateQuantity={(productId, newQty) =>
+                              setSavedQuantities((prev) => ({
+                                ...prev,
+                                [productId]: newQty
+                              }))
+                            }
+                            onRemove={(productId) => {
+                              const match = wishlist.find((w) => w.id === productId);
+                              if (match) toggleWishlist(match);
+                            }}
+                            extraAction={
+                              <button
+                                type="button"
+                                onClick={() => addToCart(prod, savedQty)}
+                                className="px-2.5 py-1 rounded-lg bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] text-[11px] font-bold transition-colors cursor-pointer"
+                              >
+                                Move to Cart
+                              </button>
+                            }
                           />
-                          <div>
-                            <Link to={`/product/${prod.slug}`} className="font-bold text-[#111111] hover:text-[#1F7A4D] line-clamp-2 text-xs transition-colors">
-                              {prod.title}
-                            </Link>
-                            <div className="font-bold text-[#111111] text-xs mt-1.5">
-                              {formatPrice(prod.basePrice)}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-4 pt-3.5 border-t border-[#EAEAEA] flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => addToCart(prod, 1)}
-                            className="px-3.5 py-1.5 bg-[#111111] hover:bg-[#1F7A4D] text-white rounded-lg text-2xs font-bold transition-colors"
-                          >
-                            Move to Cart
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleWishlist(prod)}
-                            className="text-xs font-semibold text-[#E32636] hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <Heart size={13} className="fill-[#E32636] text-[#E32636]" />
-                            <span>Remove</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                        </React.Fragment>
+                      );
+                    })}
                   </div>
                 )}
               </div>

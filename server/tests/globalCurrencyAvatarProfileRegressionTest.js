@@ -143,12 +143,17 @@ async function runTests() {
     assert.ok(src.includes("Welcome Back"));
     assert.ok(src.includes('text-[#2D5A4A]">Hi,</span>'));
     assert.ok(src.includes("text-[#7AA05A]"));
+    assert.ok(src.includes("{displayCustomerName}!"));
     assert.ok(src.includes("formatCustomerDisplayName"));
     assert.ok(nameUtil.includes('shivanshnarain: "Shivansh Narain"'));
     assert.ok(!src.includes("Explore Products"));
     assert.ok(!src.includes("Hospital Equipment Orders"));
     assert.ok(!src.includes("Track by Order #"));
     assert.ok(!src.includes("MED-94021"));
+    assert.ok(!src.includes("<span>Personal Information</span>"));
+    assert.ok(src.includes("fill-[#DC3D43] text-[#DC3D43]"));
+    assert.ok(!src.includes("fill-white"));
+    assert.ok(src.includes("CartItemCard"));
     assert.ok(src.includes("{hasPlacedOrders && ("));
     assert.ok(src.includes("Track Your Order"));
     assert.ok(src.includes("activeTab !== null && ("));

@@ -15,6 +15,7 @@ export interface CartItemCardProps {
   showUnitPrice?: boolean; // show unit price separately on full cart step
   showBrand?: boolean;
   compact?: boolean;
+  extraAction?: React.ReactNode;
 }
 
 const FALLBACK_IMAGE =
@@ -28,7 +29,8 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
   showStepper = true,
   showUnitPrice = false,
   showBrand = false,
-  compact = false
+  compact = false,
+  extraAction
 }) => {
   const { formatPrice } = useCurrency();
   const { product, quantity } = item;
@@ -170,6 +172,8 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
                   Max (50)
                 </span>
               ) : null}
+
+              {extraAction}
             </div>
 
             {onRemove && (
