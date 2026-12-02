@@ -440,7 +440,7 @@ export const ProductDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { formatPrice } = useCurrency();
+  const { formatProductPrice } = useCurrency();
   const { addToCart, closeDrawer } = useCart();
 
   const initialFromNav = (location.state as any)?.initialProduct as Product | undefined;
@@ -1516,11 +1516,11 @@ export const ProductDetailPage: React.FC = () => {
                 {/* 4. Selling price, original price, and discount badge */}
                 <div className="flex items-baseline gap-3 pt-0.5 flex-wrap shrink-0">
                   <span className="text-2xl sm:text-3xl font-extrabold text-[#171717] font-mono tracking-tight">
-                    {formatPrice(product.basePrice)}
+                    {formatProductPrice(product, "sale")}
                   </span>
                   {originalPrice && originalPrice > product.basePrice && (
                     <span className="text-base sm:text-lg text-neutral-400 line-through font-mono">
-                      {formatPrice(originalPrice)}
+                      {formatProductPrice(product, "regular")}
                     </span>
                   )}
                   {discountPercentage > 0 && (

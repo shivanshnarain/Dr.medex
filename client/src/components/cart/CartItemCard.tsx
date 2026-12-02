@@ -32,8 +32,24 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
   compact = false,
   extraAction
 }) => {
-  const { formatPrice } = useCurrency();
+  const { formatPrice, formatProductPrice, currentCountry, currentCurrency, locale, getSymbol } = useCurrency();
   const { product, quantity } = item;
+
+  // Mode 2 Market Price Override check + Mode 1 canonical INR conversion
+  const marketOverride = product.marketPrices?.[currentCountry.code];
+  const currUpper = (currentCurrency || "INR").toUpperCase();
+  const hasMarketOverride = Boolean(
+    marketOverride &&
+    typeof marketOverride.price === "number" &&
+    marketOverride.price > 0 &&
+    (!marketOverride.currency || String(marketOverride.currency).toUpperCase() === currUpper)
+  );
+  const formattedLineTotal = hasMarketOverride
+    ? `${getSymbol()}${(currUpper === "JPY" ? Math.round((marketOverride!.price as number) * quantity) : Number(((marketOverride!.price as number) * quantity).toFixed(2))).toLocaleString(locale, {
+        minimumFractionDigits: currUpper === "JPY" ? 0 : 2,
+        maximumFractionDigits: currUpper === "JPY" ? 0 : 2
+      })}`
+    : formatPrice((product.basePrice || 0) * quantity);
 
   // Extract clean product image with robust fallback and Cloudinary optimization
   const rawItemImage =
@@ -50,9 +66,6 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
       ? (product as any).stockQuantity
       : 100;
   const maxQty = Math.min(50, Math.max(1, availableStock));
-
-  // Quantity-adjusted total price = basePrice * quantity
-  const lineTotalPrice = (product.basePrice || 0) * quantity;
 
   return (
     <div className="flex gap-3 sm:gap-4 items-start py-2.5 group w-full">
@@ -103,11 +116,11 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
           {/* Price + Unit Price */}
           <div className="mt-1.5 flex items-baseline gap-2.5 flex-wrap">
             <span className="text-sm sm:text-base font-extrabold text-[#2D5A4A] tabular-nums">
-              {formatPrice(lineTotalPrice)}
+              {formattedLineTotal}
             </span>
             {showUnitPrice && quantity > 1 && (
               <span className="text-xs text-neutral-500 font-medium">
-                ({formatPrice(product.basePrice || 0)} each)
+                ({formatProductPrice(product, "sale")} each)
               </span>
             )}
             {!showStepper && (

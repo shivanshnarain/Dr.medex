@@ -309,6 +309,12 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     initData();
+
+    const handleMarketsSync = () => {
+      initData();
+    };
+    window.addEventListener("drmedex_markets_updated", handleMarketsSync);
+    return () => window.removeEventListener("drmedex_markets_updated", handleMarketsSync);
   }, []);
 
   const setCountry = (countryCode: string, options?: { locationDetected?: boolean }) => {
@@ -385,28 +391,49 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return `${code} `;
   };
 
-  const locale = CURRENCY_LOCALE_MAP[(currentCurrency || "INR").toUpperCase()] || "en-US";
+  const locale =
+    currentCountry.locale ||
+    CURRENCY_LOCALE_MAP[(currentCurrency || "INR").toUpperCase()] ||
+    "en-US";
 
-  const formatPrice = (inrAmount: number, options?: { forceDecimals?: boolean }): string => {
-    if (typeof inrAmount !== "number" || isNaN(inrAmount) || inrAmount <= 0) return "Quote";
+  const formatTargetAmount = (targetAmount: number, options?: { forceDecimals?: boolean }): string => {
     const code = (currentCurrency || "INR").toUpperCase();
-    const converted = convertPrice(inrAmount);
     const symbol = getSymbol();
-
-    const hasDecimals = (converted % 1 !== 0) || options?.forceDecimals || code === "INR" || code === "USD" || code === "GBP" || code === "EUR";
+    const rounded = code === "JPY" ? Math.round(targetAmount) : Number(targetAmount.toFixed(2));
+    const hasDecimals = (rounded % 1 !== 0) || options?.forceDecimals || code === "INR" || code === "USD" || code === "GBP" || code === "EUR";
     const decimals = code === "JPY" ? 0 : (hasDecimals ? 2 : 0);
-    const formattedNum = converted.toLocaleString(locale, {
+    const formattedNum = rounded.toLocaleString(locale, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals
     });
-
     return `${symbol}${formattedNum}`;
+  };
+
+  const formatPrice = (inrAmount: number, options?: { forceDecimals?: boolean }): string => {
+    if (typeof inrAmount !== "number" || isNaN(inrAmount) || inrAmount <= 0) return "Quote";
+    const converted = convertPrice(inrAmount);
+    return formatTargetAmount(converted, options);
   };
 
   const formatProductPrice = (product: any, type: "sale" | "regular" | "base" = "sale"): string => {
     if (!product) return "Quote";
     if (product.priceStatus === "PRICE_NOT_AVAILABLE") return "Contact for Price";
 
+    // Mode 2: Check explicit country-specific market price override configured in Admin
+    const marketOverride = product.marketPrices?.[currentCountry.code];
+    const currUpper = (currentCurrency || "INR").toUpperCase();
+    if (
+      marketOverride &&
+      typeof marketOverride === "object" &&
+      (!marketOverride.currency || String(marketOverride.currency).toUpperCase() === currUpper)
+    ) {
+      const overrideVal = type === "regular" ? marketOverride.regularPrice : marketOverride.price;
+      if (typeof overrideVal === "number" && overrideVal > 0) {
+        return formatTargetAmount(overrideVal, { forceDecimals: true });
+      }
+    }
+
+    // Mode 1: Canonical base INR price converted dynamically using cached exchange rate
     let inrVal = product.basePrice;
     if (type === "regular") {
       inrVal = product.regularPrice || product.originalPrice || product.basePrice;

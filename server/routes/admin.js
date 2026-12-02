@@ -23,6 +23,7 @@ const paypalService = require("../services/paypalService");
 const emailService = require("../services/emailService");
 const paypalTestRunner = require("../services/paypalTestRunner");
 const razorpayService = require("../services/razorpayService");
+const siteSettingsService = require("../services/siteSettingsService");
 
 /**
  * Authentication Middleware
@@ -3466,6 +3467,85 @@ router.put("/shipping-config", requireAdmin, async (req, res) => {
     res.json({ success: true, config: updated });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// COMPANY INFORMATION SETTINGS (Persistent MongoDB Atlas - Authenticated Admin Only)
+router.get("/company-settings", requireAdmin, async (req, res) => {
+  try {
+    const settings = await siteSettingsService.getCompanySettings(true);
+    res.json({ success: true, settings });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/company-settings", requireAdmin, async (req, res) => {
+  try {
+    const updated = await siteSettingsService.updateCompanySettings(
+      req.body || {},
+      req.admin?.email || "Admin"
+    );
+    const fullHq = [
+      updated.addressLine,
+      updated.city,
+      [updated.stateRegion, updated.postalCode].filter(Boolean).join(" "),
+      updated.country
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const hotlineCombined = [updated.primaryHotline, updated.secondaryHotline]
+      .filter(Boolean)
+      .join(" / ");
+    store.updatePolicies({
+      supportEmail: updated.supportEmail,
+      salesEmail: updated.salesEmail,
+      hotline: hotlineCombined,
+      headquarters: fullHq
+    });
+
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "UPDATE_COMPANY_SETTINGS", null, updated);
+    }
+    res.json({ success: true, settings: updated });
+  } catch (err) {
+    const isValidation = String(err.message || "").includes("Invalid");
+    res.status(isValidation ? 400 : 500).json({ success: false, message: err.message });
+  }
+});
+
+// MARKET / COUNTRY CONFIGURATION SETTINGS (Authenticated Admin Only)
+router.get("/markets", requireAdmin, async (req, res) => {
+  try {
+    const markets = await siteSettingsService.getMarkets(true, true);
+    res.json({ success: true, markets });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/markets", requireAdmin, async (req, res) => {
+  try {
+    const { market, markets } = req.body || {};
+    let savedList;
+    if (Array.isArray(markets)) {
+      savedList = await siteSettingsService.saveMarkets(markets, req.admin?.email || "Admin");
+    } else if (market && typeof market === "object") {
+      const result = await siteSettingsService.upsertMarket(market, req.admin?.email || "Admin");
+      savedList = result.markets;
+    } else {
+      return res.status(400).json({ success: false, message: "Provide a market object or markets array." });
+    }
+
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "UPDATE_MARKET_CONFIG", null, {
+        count: savedList.length
+      });
+    }
+    res.json({ success: true, markets: savedList });
+  } catch (err) {
+    const isValidation = String(err.message || "").includes("Invalid") || String(err.message || "").includes("required");
+    res.status(isValidation ? 400 : 500).json({ success: false, message: err.message });
   }
 });
 

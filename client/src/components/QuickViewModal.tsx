@@ -15,7 +15,7 @@ interface QuickViewModalProps {
 }
 
 export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose, onOpenQuote }) => {
-  const { formatPrice } = useCurrency();
+  const { formatProductPrice } = useCurrency();
   const { addToCart } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
 
@@ -114,11 +114,11 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
                 {/* Price Display */}
                 <div className="mt-3 flex items-baseline gap-2.5">
                   <span className="text-2xl font-black text-[#111111]">
-                    {formatPrice(product.basePrice)}
+                    {formatProductPrice(product, "sale")}
                   </span>
                   {product.originalPrice && (
                     <span className="text-xs text-neutral-400 line-through">
-                      {formatPrice(product.originalPrice)}
+                      {formatProductPrice(product, "regular")}
                     </span>
                   )}
                   <span className="text-3xs font-semibold px-2 py-0.5 bg-[#EAF5EF] text-[#145A38] rounded-md border border-[#1F7A4D]/20">

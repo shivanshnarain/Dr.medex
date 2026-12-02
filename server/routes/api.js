@@ -18,6 +18,7 @@ const notificationService = require("../services/notificationService");
 const emailService = require("../services/emailService");
 const razorpayService = require("../services/razorpayService");
 const paymentEligibilityService = require("../services/paymentEligibilityService");
+const siteSettingsService = require("../services/siteSettingsService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -335,12 +336,51 @@ router.get("/categories", async (req, res) => {
     }
   }
 
-  res.json({ success: true, categories });
+  const dedupedCategories = [];
+  const seenCategoryKeys = new Set();
+  const sortedCategories = [...categories].sort(
+    (a, b) => (a.displayOrder ?? a.order ?? 999) - (b.displayOrder ?? b.order ?? 999)
+  );
+  for (const cat of sortedCategories) {
+    if (!cat) continue;
+    if (!includeInactive && (cat.status === "INACTIVE" || cat.active === false)) continue;
+    const key = String(cat.slug || cat.id || cat.name || "").trim().toLowerCase();
+    if (!key || seenCategoryKeys.has(key)) continue;
+    seenCategoryKeys.add(key);
+    dedupedCategories.push(cat);
+  }
+
+  res.json({ success: true, categories: dedupedCategories });
 });
 
-// COUNTRIES
-router.get("/countries", (req, res) => {
-  res.json({ success: true, countries: store.getCountries() });
+// COUNTRIES & ACTIVE MARKETS (from shared Admin market configuration)
+router.get("/countries", async (req, res) => {
+  try {
+    const markets = await siteSettingsService.getMarkets(false);
+    const countries = Array.isArray(markets) && markets.length > 0 ? markets : store.getCountries();
+    res.json({ success: true, countries });
+  } catch (err) {
+    res.json({ success: true, countries: store.getCountries() });
+  }
+});
+
+router.get("/markets", async (req, res) => {
+  try {
+    const markets = await siteSettingsService.getMarkets(false);
+    res.json({ success: true, markets });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// PUBLIC READ-ONLY COMPANY SETTINGS (Global HQ, Hotline, Emails, Identity)
+router.get("/company-settings", async (req, res) => {
+  try {
+    const settings = await siteSettingsService.getCompanySettings();
+    res.json({ success: true, settings });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
 });
 
 // LOCATION & WORLDWIDE ADDRESS INTELLIGENCE

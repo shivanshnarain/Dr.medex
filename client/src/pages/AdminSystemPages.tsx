@@ -28,7 +28,8 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
-import { Product, Category } from "../types";
+import { Product, Category, Country } from "../types";
+import { DEFAULT_COMPANY_SETTINGS, CompanySettings } from "../context/CompanySettingsContext";
 import { REQUIRED_PRODUCT_IMAGE_WIDTH, REQUIRED_PRODUCT_IMAGE_HEIGHT } from "../lib/imageUtils";
 
 /* ============================================================================
@@ -690,6 +691,9 @@ export const AdminMediaLibraryPage: React.FC = () => {
  * 3. WEBSITE CONTENT (/admin/website-content)
  * ==========================================================================*/
 export const AdminWebsiteContentPage: React.FC = () => {
+  const { adminFetch } = useAdminAuth();
+  const [companySettings, setCompanySettings] = useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
+  const [isSavingCompany, setIsSavingCompany] = useState(false);
   const [policies, setPolicies] = useState({
     announcementBar: "",
     supportEmail: "",
@@ -706,17 +710,24 @@ export const AdminWebsiteContentPage: React.FC = () => {
   const loadContent = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [polRes, blogRes] = await Promise.all([
-        fetch("/api/policies"),
-        fetch("/api/blogs")
+      const [companyRes, polRes, blogRes] = await Promise.all([
+        adminFetch("/api/admin/company-settings").catch(() => null),
+        fetch("/api/policies").catch(() => null),
+        fetch("/api/blogs").catch(() => null)
       ]);
-      if (polRes.ok) {
+      if (companyRes && companyRes.ok) {
+        const cData = await companyRes.json().catch(() => null);
+        if (cData?.success && cData.settings) {
+          setCompanySettings((prev) => ({ ...prev, ...cData.settings }));
+        }
+      }
+      if (polRes && polRes.ok) {
         const pData = await polRes.json();
         if (pData.success && pData.policies) {
           setPolicies((prev) => ({ ...prev, ...pData.policies }));
         }
       }
-      if (blogRes.ok) {
+      if (blogRes && blogRes.ok) {
         const bData = await blogRes.json();
         if (bData.success && Array.isArray(bData.blogs)) {
           setBlogs(bData.blogs);
@@ -727,11 +738,40 @@ export const AdminWebsiteContentPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [adminFetch]);
 
   useEffect(() => {
     loadContent();
   }, [loadContent]);
+
+  const handleSaveCompanySettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingCompany) return;
+    setIsSavingCompany(true);
+    setFeedback(null);
+    try {
+      const res = await adminFetch("/api/admin/company-settings", {
+        method: "PUT",
+        body: JSON.stringify(companySettings)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data.settings) {
+        setCompanySettings((prev) => ({ ...prev, ...data.settings }));
+        try {
+          window.dispatchEvent(
+            new CustomEvent("drmedex_company_settings_updated", { detail: data.settings })
+          );
+        } catch {}
+        setFeedback({ type: "success", text: "Company information saved persistently to MongoDB Atlas and synced to the footer." });
+      } else {
+        setFeedback({ type: "error", text: data?.message || "Failed to save company information." });
+      }
+    } catch (err: any) {
+      setFeedback({ type: "error", text: err?.message || "Network error updating company information." });
+    } finally {
+      setIsSavingCompany(false);
+    }
+  };
 
   const handleSavePolicies = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -789,6 +829,170 @@ export const AdminWebsiteContentPage: React.FC = () => {
             </button>
           </div>
         )}
+
+        {/* Website Settings -> Company Information (Persistent MongoDB Atlas) */}
+        <form onSubmit={handleSaveCompanySettings} className="bg-white rounded-xl border border-neutral-300 p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-neutral-200 pb-3 flex-wrap gap-3">
+            <div>
+              <h2 className="text-sm font-bold uppercase font-mono text-neutral-900">
+                Website Settings → Company Information
+              </h2>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                Authoritative global footer identity, headquarters address, hotline numbers, and support/sales emails saved in MongoDB Atlas.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={isSavingCompany}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-[#2D5A4A] hover:bg-[#1f4135] text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+            >
+              <Save size={13} />
+              <span>{isSavingCompany ? "Saving..." : "Save Company Info"}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Company Display Name *</label>
+              <input
+                type="text"
+                required
+                value={companySettings.companyName}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, companyName: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Company Tagline *</label>
+              <input
+                type="text"
+                required
+                value={companySettings.companyTagline}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, companyTagline: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Custom Logo URL (optional — leave blank for official DR.MEDEX wordmark)</label>
+              <input
+                type="text"
+                value={companySettings.logoUrl || ""}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, logoUrl: e.target.value }))}
+                placeholder="/images/logo.png or https://..."
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Footer Company Overview</label>
+              <textarea
+                rows={3}
+                value={companySettings.companyDescription}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, companyDescription: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">HQ Address Line *</label>
+              <input
+                type="text"
+                required
+                value={companySettings.addressLine}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, addressLine: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">City *</label>
+              <input
+                type="text"
+                required
+                value={companySettings.city}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, city: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">State / Region</label>
+                <input
+                  type="text"
+                  value={companySettings.stateRegion}
+                  onChange={(e) => setCompanySettings((s) => ({ ...s, stateRegion: e.target.value }))}
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-neutral-700 mb-1">Postal Code</label>
+                <input
+                  type="text"
+                  value={companySettings.postalCode}
+                  onChange={(e) => setCompanySettings((s) => ({ ...s, postalCode: e.target.value }))}
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">HQ Country *</label>
+              <input
+                type="text"
+                required
+                value={companySettings.country}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, country: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Primary Hotline *</label>
+              <input
+                type="text"
+                required
+                value={companySettings.primaryHotline}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, primaryHotline: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Secondary Hotline (optional)</label>
+              <input
+                type="text"
+                value={companySettings.secondaryHotline}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, secondaryHotline: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Sales Email *</label>
+              <input
+                type="email"
+                required
+                value={companySettings.salesEmail}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, salesEmail: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-neutral-700 mb-1">Support Email *</label>
+              <input
+                type="email"
+                required
+                value={companySettings.supportEmail}
+                onChange={(e) => setCompanySettings((s) => ({ ...s, supportEmail: e.target.value }))}
+                className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
+              />
+            </div>
+          </div>
+        </form>
 
         {/* Storefront Banner & Support Info Editor */}
         <form onSubmit={handleSavePolicies} className="bg-white rounded-xl border border-neutral-300 p-6 shadow-xs space-y-4">
@@ -974,17 +1178,32 @@ export const AdminSettingsPage: React.FC = () => {
   });
   const [isSavingShipping, setIsSavingShipping] = useState(false);
   const [shippingSaveNotice, setShippingSaveNotice] = useState<string | null>(null);
+  const [markets, setMarkets] = useState<Country[]>([]);
+  const [newMarket, setNewMarket] = useState({
+    code: "",
+    name: "",
+    flag: "🌐",
+    currency: "USD",
+    symbol: "$",
+    locale: "en-US",
+    dialCode: "+1",
+    active: true,
+    shippingEnabled: true
+  });
+  const [isSavingMarket, setIsSavingMarket] = useState(false);
+  const [marketNotice, setMarketNotice] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const loadSettings = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [fxRes, mRes, aiRes, cRes, shipRes] = await Promise.all([
+      const [fxRes, mRes, aiRes, cRes, shipRes, mktsRes] = await Promise.all([
         fetch("/api/currency/rates").catch(() => null),
         adminFetch("/api/admin/mongodb/status").catch(() => null),
         adminFetch("/api/admin/ai/status").catch(() => null),
         adminFetch("/api/admin/cloudinary/usage").catch(() => null),
-        adminFetch("/api/admin/shipping-config").catch(() => null)
+        adminFetch("/api/admin/shipping-config").catch(() => null),
+        adminFetch("/api/admin/markets").catch(() => null)
       ]);
       if (fxRes && fxRes.ok) {
         const d = await fxRes.json().catch(() => null);
@@ -1009,10 +1228,41 @@ export const AdminSettingsPage: React.FC = () => {
           setShippingConfig((prev) => ({ ...prev, ...d.config }));
         }
       }
+      if (mktsRes && mktsRes.ok) {
+        const d = await mktsRes.json().catch(() => null);
+        if (d?.success && Array.isArray(d.markets)) {
+          setMarkets(d.markets);
+        }
+      }
     } finally {
       setIsLoading(false);
     }
   }, [adminFetch]);
+
+  const handleSaveMarketEntry = async (marketPayload: Partial<Country>) => {
+    setIsSavingMarket(true);
+    setMarketNotice(null);
+    try {
+      const res = await adminFetch("/api/admin/markets", {
+        method: "PUT",
+        body: JSON.stringify({ market: marketPayload })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && Array.isArray(data.markets)) {
+        setMarkets(data.markets);
+        setMarketNotice(`Market configuration saved for ${marketPayload.code}.`);
+        try {
+          window.dispatchEvent(new CustomEvent("drmedex_markets_updated"));
+        } catch {}
+      } else {
+        setMarketNotice(data?.message || "Failed to save market configuration.");
+      }
+    } catch {
+      setMarketNotice("Network error updating market configuration.");
+    } finally {
+      setIsSavingMarket(false);
+    }
+  };
 
   const handleSaveShippingConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1316,6 +1566,145 @@ export const AdminSettingsPage: React.FC = () => {
             </div>
           </div>
         </form>
+
+        {/* International Market & Country Configuration */}
+        <div className="bg-white rounded-xl border border-neutral-300 overflow-hidden shadow-xs">
+          <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold uppercase font-mono text-neutral-900">
+                International Market &amp; Country Configuration
+              </h3>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                Configure active markets, ISO 4217 currency codes, locales, and shipping availability without code edits.
+              </p>
+            </div>
+            <span className="text-[11px] font-mono font-bold text-[#2D5A4A]">
+              {markets.filter((m) => m.active !== false).length} Active Markets
+            </span>
+          </div>
+
+          <div className="p-6 space-y-5 text-xs">
+            {marketNotice && (
+              <div className="p-3 rounded-lg bg-[#EAF5EF] border border-[#2D5A4A]/25 text-[#145A38] font-semibold">
+                {marketNotice}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newMarket.code || !newMarket.name) return;
+                await handleSaveMarketEntry(newMarket);
+                setNewMarket({
+                  code: "",
+                  name: "",
+                  flag: "🌐",
+                  currency: "USD",
+                  symbol: "$",
+                  locale: "en-US",
+                  dialCode: "+1",
+                  active: true,
+                  shippingEnabled: true
+                });
+              }}
+              className="grid grid-cols-2 sm:grid-cols-6 gap-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200 items-end"
+            >
+              <div>
+                <label className="block text-[10px] font-bold text-neutral-600 mb-1">ISO Code *</label>
+                <input
+                  type="text"
+                  maxLength={3}
+                  required
+                  placeholder="SE"
+                  value={newMarket.code}
+                  onChange={(e) => setNewMarket((m) => ({ ...m, code: e.target.value.toUpperCase() }))}
+                  className="w-full px-2.5 py-2 border border-neutral-300 rounded-lg bg-white uppercase font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-bold text-neutral-600 mb-1">Country Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Sweden"
+                  value={newMarket.name}
+                  onChange={(e) => setNewMarket((m) => ({ ...m, name: e.target.value }))}
+                  className="w-full px-2.5 py-2 border border-neutral-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-neutral-600 mb-1">Flag</label>
+                <input
+                  type="text"
+                  placeholder="🇸🇪"
+                  value={newMarket.flag}
+                  onChange={(e) => setNewMarket((m) => ({ ...m, flag: e.target.value }))}
+                  className="w-full px-2.5 py-2 border border-neutral-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-neutral-600 mb-1">Currency / Locale</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="EUR"
+                  value={newMarket.currency}
+                  onChange={(e) => setNewMarket((m) => ({ ...m, currency: e.target.value.toUpperCase() }))}
+                  className="w-full px-2.5 py-2 border border-neutral-300 rounded-lg bg-white uppercase font-mono"
+                />
+              </div>
+              <div>
+                <button
+                  type="submit"
+                  disabled={isSavingMarket}
+                  className="w-full px-3 py-2 bg-[#2D5A4A] hover:bg-[#1f4135] text-white font-bold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingMarket ? "Saving..." : "+ Save Market"}
+                </button>
+              </div>
+            </form>
+
+            {markets.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {markets.map((m) => (
+                  <div
+                    key={m.code}
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                      m.active !== false
+                        ? "bg-white border-neutral-200"
+                        : "bg-neutral-50 border-neutral-200 opacity-65"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-neutral-900 flex items-center gap-1.5 truncate">
+                        <span>{m.flag}</span>
+                        <span>{m.name}</span>
+                        <span className="text-[10px] font-mono text-neutral-500">({m.code})</span>
+                      </div>
+                      <div className="text-[10px] text-neutral-500 font-mono">
+                        {m.currency} ({m.symbol}) · {m.locale || "auto"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSavingMarket}
+                      onClick={() =>
+                        handleSaveMarketEntry({ ...m, active: m.active === false })
+                      }
+                      className={`px-2.5 py-1 rounded-md text-[10px] font-bold cursor-pointer shrink-0 ${
+                        m.active !== false
+                          ? "bg-[#EAF5EF] text-[#2D5A4A] hover:bg-[#DCECE3]"
+                          : "bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
+                      }`}
+                    >
+                      {m.active !== false ? "Active" : "Inactive"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Multi-Currency FX Rates */}
         <div className="bg-white rounded-xl border border-neutral-300 overflow-hidden shadow-xs">

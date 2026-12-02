@@ -1,6 +1,7 @@
 import React, { useEffect, lazy, Suspense } from "react";
 import { BrowserRouter as Router, Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { CurrencyProvider } from "./context/CurrencyContext";
+import { CompanySettingsProvider } from "./context/CompanySettingsContext";
 import { AuthProvider } from "./context/AuthContext";
 import { AdminAuthProvider } from "./context/AdminAuthContext";
 import { WishlistProvider } from "./context/WishlistContext";
@@ -37,13 +38,11 @@ const CartPage = safeLazy(() => import("./pages/CartPage").then((m) => ({ defaul
 const CheckoutPage = safeLazy(() => import("./pages/CheckoutPage").then((m) => ({ default: m.CheckoutPage })));
 const TrackOrderPage = safeLazy(() => import("./pages/TrackOrderPage").then((m) => ({ default: m.TrackOrderPage })));
 const AccountPage = safeLazy(() => import("./pages/AccountPage").then((m) => ({ default: m.AccountPage })));
-const WorldwideNetworkPage = safeLazy(() => import("./pages/WorldwideNetworkPage").then((m) => ({ default: m.WorldwideNetworkPage })));
 const CountryPage = safeLazy(() => import("./pages/CountryPage").then((m) => ({ default: m.CountryPage })));
 const AboutPage = safeLazy(() => import("./pages/AboutPage").then((m) => ({ default: m.AboutPage })));
 const WishlistPage = safeLazy(() => import("./pages/WishlistPage").then((m) => ({ default: m.WishlistPage })));
 const BlogListPage = safeLazy(() => import("./pages/BlogListPage").then((m) => ({ default: m.BlogListPage })));
 const BlogDetailPage = safeLazy(() => import("./pages/BlogDetailPage").then((m) => ({ default: m.BlogDetailPage })));
-const ContactPage = safeLazy(() => import("./pages/ContactPage").then((m) => ({ default: m.ContactPage })));
 const PolicyPage = safeLazy(() => import("./pages/PolicyPage").then((m) => ({ default: m.PolicyPage })));
 
 // Customer Authentication Pages (Supabase Auth)
@@ -142,12 +141,10 @@ function AppContent() {
             <Route path="/account/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/account/reset-password" element={<ResetPasswordPage />} />
             <Route path="/update-password" element={<ResetPasswordPage />} />
-            <Route path="/worldwide-network" element={<WorldwideNetworkPage />} />
             <Route path="/country/:countryCode" element={<CountryPage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/blog" element={<BlogListPage />} />
             <Route path="/blog/:slug" element={<BlogDetailPage />} />
-            <Route path="/contact" element={<ContactPage />} />
 
             {/* International Legal & Policy Compliance */}
             <Route path="/privacy-policy" element={<PolicyPage />} />
@@ -203,18 +200,20 @@ export default function App() {
   return (
     <Router>
       <CurrencyProvider>
-        <AuthProvider>
-          <AdminAuthProvider>
-            <WishlistProvider>
-              <CartProvider>
-                <BuyNowLocationProvider>
-                  <ScrollToTop />
-                  <AppContent />
-                </BuyNowLocationProvider>
-              </CartProvider>
-            </WishlistProvider>
-          </AdminAuthProvider>
-        </AuthProvider>
+        <CompanySettingsProvider>
+          <AuthProvider>
+            <AdminAuthProvider>
+              <WishlistProvider>
+                <CartProvider>
+                  <BuyNowLocationProvider>
+                    <ScrollToTop />
+                    <AppContent />
+                  </BuyNowLocationProvider>
+                </CartProvider>
+              </WishlistProvider>
+            </AdminAuthProvider>
+          </AuthProvider>
+        </CompanySettingsProvider>
       </CurrencyProvider>
     </Router>
   );

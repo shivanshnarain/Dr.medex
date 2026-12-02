@@ -51,8 +51,8 @@ export const CountryPage: React.FC = () => {
     return (
       <div className="max-w-4xl mx-auto px-6 py-28 text-center space-y-4">
         <h2 className="text-xl font-bold text-[#111111]">Regional Profile Loading</h2>
-        <Link to="/worldwide-network" className="text-xs font-semibold text-[#1F7A4D] hover:underline">
-          Browse Worldwide Network →
+        <Link to="/shop-all" className="text-xs font-semibold text-[#1F7A4D] hover:underline">
+          Browse Equipment Catalog →
         </Link>
       </div>
     );
@@ -162,10 +162,10 @@ export const CountryPage: React.FC = () => {
           </div>
 
           <Link
-            to="/contact"
+            to="/shop-all"
             className="px-8 py-3.5 bg-white text-[#111111] hover:bg-[#F7F7F7] rounded-lg text-xs font-bold transition-colors whitespace-nowrap"
           >
-            Contact {matchedCountry.name} Desk
+            Browse {matchedCountry.name} Catalog
           </Link>
         </div>
       </div>

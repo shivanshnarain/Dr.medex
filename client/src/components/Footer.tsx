@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   Phone,
@@ -7,9 +7,12 @@ import {
   ShieldCheck,
   Globe,
   Award,
-  Wrench,
-  ArrowRight
+  Wrench
 } from "lucide-react";
+import { useCompanySettings } from "../context/CompanySettingsContext";
+import { useCurrency } from "../context/CurrencyContext";
+import { Category } from "../types";
+import { WorldMapCountryModal } from "./WorldMapCountryModal";
 
 export const ServiceBenefitsBanner: React.FC = () => {
   const [isVisible, setIsVisible] = React.useState(false);
@@ -39,14 +42,11 @@ export const ServiceBenefitsBanner: React.FC = () => {
       aria-label="DR.MEDEX Global Service Benefits"
       className="bg-white py-8 sm:py-10 lg:py-12 overflow-hidden"
     >
-      {/* Bounded in max-w-[1400px] with matching white outer left/right margins */}
       <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Full-height continuous white dividers matching the upper 3-card benefit section */}
         <div
           ref={containerRef}
           className="bg-[#2D5A4A] rounded-none overflow-hidden grid grid-cols-1 md:grid-cols-4 divide-y-2 md:divide-y-0 md:divide-x-2 divide-white"
         >
-          {/* Benefit 1: Left to right entrance */}
           <div
             className={`flex items-center gap-4 py-8 sm:py-9 lg:py-10 px-5 sm:px-6 lg:px-7 bg-[#2D5A4A] h-full w-full transition-all duration-500 ease-out motion-reduce:transform-none motion-reduce:transition-none motion-reduce:opacity-100 ${
               isVisible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-6 sm:-translate-x-10"
@@ -65,7 +65,6 @@ export const ServiceBenefitsBanner: React.FC = () => {
             </div>
           </div>
 
-          {/* Benefit 2: Right to left entrance */}
           <div
             className={`flex items-center gap-4 py-8 sm:py-9 lg:py-10 px-5 sm:px-6 lg:px-7 bg-[#2D5A4A] h-full w-full transition-all duration-500 ease-out motion-reduce:transform-none motion-reduce:transition-none motion-reduce:opacity-100 ${
               isVisible ? "opacity-100 translate-x-0" : "opacity-0 translate-x-6 sm:translate-x-10"
@@ -84,7 +83,6 @@ export const ServiceBenefitsBanner: React.FC = () => {
             </div>
           </div>
 
-          {/* Benefit 3: Left to right entrance */}
           <div
             className={`flex items-center gap-4 py-8 sm:py-9 lg:py-10 px-5 sm:px-6 lg:px-7 bg-[#2D5A4A] h-full w-full transition-all duration-500 ease-out motion-reduce:transform-none motion-reduce:transition-none motion-reduce:opacity-100 ${
               isVisible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-6 sm:-translate-x-10"
@@ -103,7 +101,6 @@ export const ServiceBenefitsBanner: React.FC = () => {
             </div>
           </div>
 
-          {/* Benefit 4: Right to left entrance */}
           <div
             className={`flex items-center gap-4 py-8 sm:py-9 lg:py-10 px-5 sm:px-6 lg:px-7 bg-[#2D5A4A] h-full w-full transition-all duration-500 ease-out motion-reduce:transform-none motion-reduce:transition-none motion-reduce:opacity-100 ${
               isVisible ? "opacity-100 translate-x-0" : "opacity-0 translate-x-6 sm:translate-x-10"
@@ -130,6 +127,63 @@ export const ServiceBenefitsBanner: React.FC = () => {
 export const Footer: React.FC = () => {
   const { pathname } = useLocation();
   const isHomeRoute = pathname === "/";
+  const { settings } = useCompanySettings();
+  const { currentCountry, countries } = useCurrency();
+
+  const [footerCategories, setFooterCategories] = useState<Category[]>([]);
+  const [isLoadingCategories, setIsLoadingCategories] = useState<boolean>(true);
+  const [isWorldMapOpen, setIsWorldMapOpen] = useState<boolean>(false);
+
+  const loadDynamicCategories = useCallback(async () => {
+    try {
+      const res = await fetch("/api/categories?includeEmpty=true");
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.categories)) {
+          const activeSorted = [...data.categories]
+            .filter((c: Category) => c && c.status !== "INACTIVE" && c.active !== false)
+            .sort((a: Category, b: Category) => (a.displayOrder ?? a.order ?? 999) - (b.displayOrder ?? b.order ?? 999));
+
+          const deduped: Category[] = [];
+          const seen = new Set<string>();
+          for (const cat of activeSorted) {
+            const key = String(cat.slug || cat.id || cat.name || "").trim().toLowerCase();
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            deduped.push(cat);
+          }
+          setFooterCategories(deduped);
+        }
+      }
+    } catch {
+      // Preserve loaded categories safely
+    } finally {
+      setIsLoadingCategories(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDynamicCategories();
+    const handleCatSync = () => {
+      loadDynamicCategories();
+    };
+    window.addEventListener("drmedex_catalogue_updated", handleCatSync);
+    return () => window.removeEventListener("drmedex_catalogue_updated", handleCatSync);
+  }, [loadDynamicCategories]);
+
+  const formattedAddress = [
+    settings.addressLine,
+    settings.city,
+    [settings.stateRegion, settings.postalCode].filter(Boolean).join(" "),
+    settings.country
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const cleanTelHref = (tel: string) => `tel:${String(tel || "").replace(/[^\d+]/g, "")}`;
+
+  // Featured sovereign markets displayed cleanly from configured countries list
+  const featuredCountries = countries.slice(0, 6);
 
   return (
     <footer className="bg-white text-neutral-800 border-t border-neutral-200">
@@ -141,116 +195,138 @@ export const Footer: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16">
           {/* LEFT COLUMN */}
           <div className="space-y-8">
-            {/* 1. DR.MEDEX Brand Name (Text Only, No Medical Cross Icon) */}
+            {/* 1. Company Display Name & Tagline */}
             <div>
               <Link to="/" className="inline-flex flex-col leading-none select-none">
-                <div className="flex items-baseline tracking-tight font-black text-2xl sm:text-3xl">
-                  <span className="text-[#2D5A4A]">DR.</span>
-                  <span className="text-[#7AA05A] tracking-wide">MEDEX</span>
-                </div>
+                {settings.logoUrl ? (
+                  <img
+                    src={settings.logoUrl}
+                    alt={settings.companyName || "DR.MEDEX"}
+                    className="h-9 w-auto object-contain mb-1"
+                  />
+                ) : /^dr\.?\s*medex$/i.test(settings.companyName || "DR.MEDEX") ? (
+                  <div className="flex items-baseline tracking-tight font-black text-2xl sm:text-3xl">
+                    <span className="text-[#2D5A4A]">DR.</span>
+                    <span className="text-[#7AA05A] tracking-wide">MEDEX</span>
+                  </div>
+                ) : (
+                  <div className="text-2xl sm:text-3xl font-black tracking-tight text-[#2D5A4A]">
+                    {settings.companyName}
+                  </div>
+                )}
                 <span className="text-[9px] font-bold tracking-[0.18em] uppercase mt-1 text-neutral-500 whitespace-nowrap">
-                  ADVANCING HEALTHCARE GLOBALLY
+                  {settings.companyTagline}
                 </span>
               </Link>
             </div>
 
-            {/* 2. Company Description */}
+            {/* 2. Editable Company Description */}
             <p className="text-xs text-neutral-600 leading-relaxed max-w-xl">
-              DR.MEDEX supplies medical equipment and healthcare technology designed to support hospitals, clinics and healthcare professionals. Our product range covers electrosurgical systems, surgical equipment, operating theatre solutions, physiotherapy devices and other essential clinical equipment. We focus on dependable products, practical technical guidance and responsive customer support to help healthcare facilities make informed equipment decisions.
+              {settings.companyDescription}
             </p>
 
-            {/* 3. Contact Details */}
+            {/* 3. Shared Admin-Editable Contact Details */}
             <div className="space-y-2.5 text-xs text-neutral-700">
-              <div className="flex items-center gap-3">
-                <MapPin size={15} className="text-[#2D5A4A] shrink-0" />
-                <span>Global HQ: 45 Healthcare Innovation Way, Boston, MA 02115, USA</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <Phone size={15} className="text-[#2D5A4A] shrink-0" />
-                <span>
-                  Hotline:{" "}
-                  <a href="tel:+18008492041" className="hover:text-[#2D5A4A] transition-colors">+1 (800) 849-2041</a>
-                  {" / "}
-                  <a href="tel:+919811049200" className="hover:text-[#2D5A4A] transition-colors">+91 98110 49200</a>
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <Mail size={15} className="text-[#2D5A4A] shrink-0" />
-                <span>
-                  Sales:{" "}
-                  <a href="mailto:sales@drmedex.com" className="hover:text-[#2D5A4A] transition-colors">sales@drmedex.com</a>
-                </span>
-              </div>
+              {formattedAddress && (
+                <div className="flex items-center gap-3">
+                  <MapPin size={15} className="text-[#2D5A4A] shrink-0" />
+                  <span>Global HQ: {formattedAddress}</span>
+                </div>
+              )}
+              {(settings.primaryHotline || settings.secondaryHotline) && (
+                <div className="flex items-center gap-3">
+                  <Phone size={15} className="text-[#2D5A4A] shrink-0" />
+                  <span className="flex flex-wrap items-center gap-1">
+                    <span>Hotline:</span>
+                    {settings.primaryHotline && (
+                      <a
+                        href={cleanTelHref(settings.primaryHotline)}
+                        className="hover:text-[#2D5A4A] transition-colors"
+                      >
+                        {settings.primaryHotline}
+                      </a>
+                    )}
+                    {settings.primaryHotline && settings.secondaryHotline && <span>/</span>}
+                    {settings.secondaryHotline && (
+                      <a
+                        href={cleanTelHref(settings.secondaryHotline)}
+                        className="hover:text-[#2D5A4A] transition-colors"
+                      >
+                        {settings.secondaryHotline}
+                      </a>
+                    )}
+                  </span>
+                </div>
+              )}
+              {settings.salesEmail && (
+                <div className="flex items-center gap-3">
+                  <Mail size={15} className="text-[#2D5A4A] shrink-0" />
+                  <span>
+                    Sales:{" "}
+                    <a
+                      href={`mailto:${settings.salesEmail}`}
+                      className="hover:text-[#2D5A4A] transition-colors"
+                    >
+                      {settings.salesEmail}
+                    </a>
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* 4. EQUIPMENT Section (renamed from Equipment Categories) */}
+            {/* 4. DYNAMIC EQUIPMENT CATEGORIES */}
             <div>
               <h4 className="text-xs font-bold text-[#2D5A4A] uppercase tracking-wider mb-4 border-l-2 border-[#2D5A4A] pl-2.5">
                 EQUIPMENT
               </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-700">
-                <Link to="/category/electrosurgical-units" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Electrosurgical Units
-                </Link>
-                <Link to="/category/cryo-surgical" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Cryosurgical Equipment
-                </Link>
-                <Link to="/category/electrosurgical-units" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Surgical Instruments &amp; Equipment
-                </Link>
-                <Link to="/category/physiotherapy" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Physiotherapy Equipment
-                </Link>
-                <Link to="/category/ot-lights" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  OT / Surgical Lights
-                </Link>
-                <Link to="/category/examination-ot-tables" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Operating Theatre Tables
-                </Link>
-                <Link to="/category/examination-ot-tables" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Examination Tables
-                </Link>
-                <Link to="/category/obstetrics-and-gynaecology" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  Obstetrics &amp; Gynaecology Equipment
-                </Link>
-                <Link to="/category/medical-equipment" className="hover:text-[#2D5A4A] transition-colors py-0.5">
-                  General Medical Equipment
-                </Link>
-                <Link to="/shop-all" className="text-[#2D5A4A] hover:text-[#7AA05A] font-bold transition-colors flex items-center gap-1 py-0.5">
-                  <span>View Full Catalog</span>
-                  <ArrowRight size={13} />
-                </Link>
-              </div>
+              {isLoadingCategories && footerCategories.length === 0 ? (
+                <p className="text-xs text-neutral-400">Loading active equipment categories...</p>
+              ) : footerCategories.length === 0 ? (
+                <p className="text-xs text-neutral-400">No active equipment categories published.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-700">
+                  {footerCategories.map((cat) => (
+                    <Link
+                      key={cat.id || cat.slug}
+                      to={`/category/${cat.slug}`}
+                      className="hover:text-[#2D5A4A] transition-colors py-0.5 truncate"
+                    >
+                      {cat.name}
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* 5. WORLDWIDE NETWORK Section */}
+            {/* 5. WORLDWIDE NETWORK + Interactive World Map Trigger */}
             <div>
               <h4 className="text-xs font-bold text-[#2D5A4A] uppercase tracking-wider mb-4 border-l-2 border-[#2D5A4A] pl-2.5">
                 WORLDWIDE NETWORK
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-700">
-                <Link to="/country/usa" className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5">
-                  <span>🇺🇸</span> United States Logistics
-                </Link>
-                <Link to="/country/uk" className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5">
-                  <span>🇬🇧</span> United Kingdom &amp; Europe
-                </Link>
-                <Link to="/country/canada" className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5">
-                  <span>🇨🇦</span> Canada Distribution
-                </Link>
-                <Link to="/country/india" className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5">
-                  <span>🇮🇳</span> India &amp; South Asia Hub
-                </Link>
-                <Link to="/country/uae" className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5">
-                  <span>🇦🇪</span> Middle East Logistics
-                </Link>
-                <Link to="/country/south-africa" className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5">
-                  <span>🇿🇦</span> South Africa Network
-                </Link>
-                <Link to="/worldwide-network" className="text-[#2D5A4A] hover:text-[#7AA05A] font-bold transition-colors flex items-center gap-1 py-0.5 sm:col-span-2">
-                  <span>Global Hub Map</span>
-                  <ArrowRight size={13} />
-                </Link>
+                {featuredCountries.map((country) => (
+                  <Link
+                    key={country.code}
+                    to={`/country/${country.code.toLowerCase()}`}
+                    className="hover:text-[#2D5A4A] transition-colors flex items-center gap-2 py-0.5"
+                  >
+                    <span>{country.flag}</span>
+                    <span>{country.name}</span>
+                  </Link>
+                ))}
+              </div>
+
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => setIsWorldMapOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/30 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Globe size={14} className="text-[#2D5A4A] shrink-0" />
+                  <span>
+                    Select Country / Region ({currentCountry.flag} {currentCountry.name} · {currentCountry.currency})
+                  </span>
+                </button>
               </div>
             </div>
           </div>
@@ -278,11 +354,16 @@ export const Footer: React.FC = () => {
                     Clinical &amp; Equipment Guides
                   </Link>
                 </li>
-                <li>
-                  <Link to="/contact" className="hover:text-[#2D5A4A] transition-colors">
-                    Bio-Medical Technical Support
-                  </Link>
-                </li>
+                {settings.supportEmail && (
+                  <li>
+                    <a
+                      href={`mailto:${settings.supportEmail}`}
+                      className="hover:text-[#2D5A4A] transition-colors"
+                    >
+                      Bio-Medical Support ({settings.supportEmail})
+                    </a>
+                  </li>
+                )}
               </ul>
             </div>
 
@@ -321,13 +402,19 @@ export const Footer: React.FC = () => {
         {/* Bottom Disclaimer & Copyright */}
         <div className="mt-12 pt-6 border-t border-neutral-200 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-3 text-3xs text-neutral-500">
           <p>
-            © 1998–2026 DR.MEDEX Global Systems Ltd. All Rights Reserved. Manufactured in compliance with ISO 13485:2016 quality management standards.
+            © 1998–2026 {settings.companyName || "DR.MEDEX"} Global Systems Ltd. All Rights Reserved. Manufactured in compliance with ISO 13485:2016 quality management standards.
           </p>
           <p className="italic">
             Medical equipment is strictly intended for licensed healthcare professionals, clinics, and tertiary hospitals.
           </p>
         </div>
       </div>
+
+      {/* Interactive World Map & Global Market Selector Modal */}
+      <WorldMapCountryModal
+        isOpen={isWorldMapOpen}
+        onClose={() => setIsWorldMapOpen(false)}
+      />
     </footer>
   );
 };

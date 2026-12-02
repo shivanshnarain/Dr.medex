@@ -99,10 +99,10 @@ export const BlogDetailPage: React.FC = () => {
 
           <div className="pt-8 border-t border-[#EAEAEA] flex items-center justify-between">
             <Link
-              to="/contact"
+              to="/shop-all"
               className="text-xs font-semibold text-[#111111] hover:text-[#1F7A4D] transition-colors"
             >
-              Inquire about Equipment Mentioned in this Guide →
+              Browse Equipment Catalog →
             </Link>
           </div>
         </article>

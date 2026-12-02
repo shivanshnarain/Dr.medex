@@ -103,12 +103,12 @@ export const AboutPage: React.FC = () => {
             >
               Browse Equipment Catalog
             </Link>
-            <Link
-              to="/contact"
+            <a
+              href="mailto:sales@drmedex.com"
               className="px-8 py-3.5 bg-[#1c1c1c] border border-[#333333] hover:bg-[#262626] text-white font-bold rounded-xl text-xs transition-colors"
             >
-              Contact Global HQ
-            </Link>
+              Email Sales Team
+            </a>
           </div>
         </div>
       </div>

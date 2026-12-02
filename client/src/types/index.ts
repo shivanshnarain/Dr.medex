@@ -19,6 +19,7 @@ export interface Product {
   originalPrice?: number;
   discountPercentage?: number;
   baseCurrency?: string;
+  marketPrices?: Record<string, { price?: number; regularPrice?: number; currency?: string }>;
   stock: number;
   stockQuantity?: number;
   stockStatus?: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
@@ -143,6 +144,8 @@ export interface Category {
   name: string;
   status?: "ACTIVE" | "INACTIVE";
   active?: boolean;
+  displayOrder?: number;
+  order?: number;
   totalProducts?: number;
   publishedProducts?: number;
   shortDescription: string;
@@ -166,6 +169,10 @@ export interface Country {
   plugType: string;
   leadTimeAirDays: string;
   regulatoryStandards: string;
+  locale?: string;
+  active?: boolean;
+  shippingEnabled?: boolean;
+  roundingPolicy?: string;
 }
 
 export interface CartItem {

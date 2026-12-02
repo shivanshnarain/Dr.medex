@@ -149,9 +149,9 @@ export const PolicyPage: React.FC = () => {
 
           <div className="pt-6 border-t border-[#EAEAEA] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-neutral-500">
             <span>Questions regarding compliance? Email: compliance@drmedex.com</span>
-            <Link to="/contact" className="font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors">
-              Contact Legal Desk →
-            </Link>
+            <a href="mailto:compliance@drmedex.com" className="font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors">
+              Email Legal Desk →
+            </a>
           </div>
         </div>
       </div>

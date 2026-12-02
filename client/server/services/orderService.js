@@ -249,15 +249,32 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       throw new Error(`Insufficient inventory for "${prod.title || prod.productName}". Requested: ${qty}, In Stock: ${availableStock}`);
     }
 
-    // Base price is always master INR price
-    const unitPriceINR = Number(prod.basePrice || prod.regularPriceINR || 1000);
+    // Base price is always master INR price unless explicit market override exists (Mode 2)
+    let unitPriceINR = Number(prod.basePrice || prod.regularPriceINR || 1000);
+    const marketOverride = prod.marketPrices && shipCountryCode ? prod.marketPrices[shipCountryCode] : null;
+    const hasMarketOverride =
+      marketOverride &&
+      typeof marketOverride === "object" &&
+      Number(marketOverride.price) > 0 &&
+      (!marketOverride.currency || String(marketOverride.currency).toUpperCase() === requestedCurrency);
+
+    let unitPriceDisplay;
+    let unitPricePayment;
+    if (hasMarketOverride) {
+      unitPriceDisplay = Number(Number(marketOverride.price).toFixed(requestedCurrency === "JPY" ? 0 : 2));
+      const reqRate = currencyService.getRateForCurrency(requestedCurrency) || 1;
+      unitPriceINR = requestedCurrency === "INR" ? unitPriceDisplay : Math.round(unitPriceDisplay / reqRate);
+      unitPricePayment =
+        paymentCurrency === requestedCurrency
+          ? unitPriceDisplay
+          : currencyService.convertPrice(unitPriceINR, paymentCurrency);
+    } else {
+      unitPriceDisplay = currencyService.convertPrice(unitPriceINR, requestedCurrency);
+      unitPricePayment = currencyService.convertPrice(unitPriceINR, paymentCurrency);
+    }
+
     const itemTotalINR = unitPriceINR * qty;
     totalBaseINR += itemTotalINR;
-
-    // Unit price in customer's display currency
-    const unitPriceDisplay = currencyService.convertPrice(unitPriceINR, requestedCurrency);
-    // Unit price in actual PayPal payment currency
-    const unitPricePayment = currencyService.convertPrice(unitPriceINR, paymentCurrency);
 
     validatedItems.push({
       productId: prod.id,
@@ -269,6 +286,7 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       unitPriceDisplay,
       currency: paymentCurrency,
       displayCurrency: requestedCurrency,
+      pricingMode: hasMarketOverride ? "MARKET_OVERRIDE" : "FX_CONVERTED",
       image: (prod.images && prod.images[0]) || item.image || ""
     });
     itemMetrics.push({ ...extractProductMetrics(prod), quantity: qty });
@@ -310,11 +328,19 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
   const grandTotalINR = Math.max(0, totalBaseINR - discountINR + shippingINR + taxINR);
 
   // 6. Final amounts in payment currency
-  const subtotalPayment = currencyService.convertPrice(totalBaseINR, paymentCurrency);
+  const hasMarketOverrides = validatedItems.some((it) => it.pricingMode === "MARKET_OVERRIDE");
+  const exactDecimals = paymentCurrency === "JPY" ? 0 : 2;
+  const subtotalPayment =
+    hasMarketOverrides && paymentCurrency === requestedCurrency
+      ? Number(validatedItems.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0).toFixed(exactDecimals))
+      : currencyService.convertPrice(totalBaseINR, paymentCurrency);
   const discountPayment = currencyService.convertPrice(discountINR, paymentCurrency);
   const shippingPayment = currencyService.convertPrice(shippingINR, paymentCurrency);
   const taxPayment = currencyService.convertPrice(taxINR, paymentCurrency);
-  const grandTotalPayment = currencyService.convertPrice(grandTotalINR, paymentCurrency);
+  const grandTotalPayment =
+    hasMarketOverrides && paymentCurrency === requestedCurrency
+      ? Number(Math.max(0, subtotalPayment - discountPayment + shippingPayment + taxPayment).toFixed(exactDecimals))
+      : currencyService.convertPrice(grandTotalINR, paymentCurrency);
 
   return {
     items: validatedItems,
