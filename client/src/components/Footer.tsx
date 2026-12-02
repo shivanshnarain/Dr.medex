@@ -7,7 +7,8 @@ import {
   ShieldCheck,
   Globe,
   Award,
-  Wrench
+  Wrench,
+  ArrowRight
 } from "lucide-react";
 import { useCompanySettings } from "../context/CompanySettingsContext";
 import { useCurrency } from "../context/CurrencyContext";
@@ -128,7 +129,7 @@ export const Footer: React.FC = () => {
   const { pathname } = useLocation();
   const isHomeRoute = pathname === "/";
   const { settings } = useCompanySettings();
-  const { currentCountry, countries } = useCurrency();
+  const { countries } = useCurrency();
 
   const [footerCategories, setFooterCategories] = useState<Category[]>([]);
   const [isLoadingCategories, setIsLoadingCategories] = useState<boolean>(true);
@@ -320,12 +321,14 @@ export const Footer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsWorldMapOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#EAF5EF] hover:bg-[#DCECE3] text-[#2D5A4A] border border-[#7AA05A]/30 text-xs font-bold transition-colors cursor-pointer"
+                  className="group animate-country-float inline-flex items-center gap-2 py-1 text-sm font-bold text-neutral-900 hover:text-[#2D5A4A] bg-transparent border-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400 transition-colors cursor-pointer"
                 >
-                  <Globe size={14} className="text-[#2D5A4A] shrink-0" />
-                  <span>
-                    Select Country / Region ({currentCountry.flag} {currentCountry.name} · {currentCountry.currency})
-                  </span>
+                  <span>Select Country</span>
+                  <ArrowRight
+                    size={16}
+                    className="shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
             </div>

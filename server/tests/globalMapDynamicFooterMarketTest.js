@@ -223,15 +223,58 @@ async function runTests() {
     await siteSettingsService.saveMarkets(restored, "test-restore");
   });
 
-  await test("Part 4: WorldMapCountryModal covers world-atlas countries & separates regions from countries", async () => {
+  await test("Part 4: WorldMapCountryModal & Footer selector refinement + authoritative RUB/PKR currency consistency", async () => {
     const modalSrc = fs.readFileSync(
       path.join(__dirname, "../../client/src/components/WorldMapCountryModal.tsx"),
       "utf8"
     );
+    const footerSrc = fs.readFileSync(
+      path.join(__dirname, "../../client/src/components/Footer.tsx"),
+      "utf8"
+    );
+    const cssSrc = fs.readFileSync(
+      path.join(__dirname, "../../client/src/index.css"),
+      "utf8"
+    );
+    const currencyCtxSrc = fs.readFileSync(
+      path.join(__dirname, "../../client/src/context/CurrencyContext.tsx"),
+      "utf8"
+    );
+    const currencySvc = require("../services/currencyService");
+
+    // WorldMapCountryModal refinements
     assert.ok(modalSrc.includes("world-atlas/countries-110m.json"));
     assert.ok(modalSrc.includes("geoNaturalEarth1"));
     assert.ok(modalSrc.includes("setCountry"));
     assert.ok(!modalSrc.includes('"South Asia"'));
+    assert.ok(modalSrc.includes("Select Country"));
+    assert.ok(!modalSrc.includes("Select Country / Region Market"));
+    assert.ok(!modalSrc.includes("Active Market:"));
+    assert.ok(!modalSrc.includes("Click any country on the map"));
+    assert.ok(!modalSrc.includes("190+ Countries Supported"));
+    assert.ok(!modalSrc.includes("checkout update automatically"));
+    assert.ok(!modalSrc.includes("bg-[#F6FAF7]"));
+    assert.ok(!modalSrc.includes("border-[#DCECE3]"));
+    assert.ok(modalSrc.includes("zoomTransform.focus.centroid"));
+    assert.ok(modalSrc.includes('navigate("/")'));
+    assert.ok(modalSrc.includes("resolveCountryByCode"));
+
+    // Footer button refinement & CSS float animation
+    assert.ok(footerSrc.includes("Select Country"));
+    assert.ok(footerSrc.includes("ArrowRight"));
+    assert.ok(footerSrc.includes("animate-country-float"));
+    assert.ok(!footerSrc.includes("Select Country / Region"));
+    assert.ok(!footerSrc.includes("bg-[#EAF5EF]"));
+    assert.ok(!footerSrc.includes("border-[#7AA05A]/30"));
+    assert.ok(cssSrc.includes("@keyframes countryFloat"));
+    assert.ok(cssSrc.includes("prefers-reduced-motion: reduce"));
+
+    // Authoritative currency rate coverage for Russia (RUB) & Pakistan (PKR)
+    const rateInfo = currencySvc.getExchangeRates();
+    assert.ok(rateInfo.rates.RUB > 0, "RUB rate missing in currencyService");
+    assert.ok(rateInfo.rates.PKR > 0, "PKR rate missing in currencyService");
+    assert.ok(currencyCtxSrc.includes("RUB:"), "RUB missing in CurrencyContext");
+    assert.ok(currencyCtxSrc.includes("PKR:"), "PKR missing in CurrencyContext");
   });
 
   console.log(`\n📊 Summary: ${passed} passed, ${failed} failed.`);

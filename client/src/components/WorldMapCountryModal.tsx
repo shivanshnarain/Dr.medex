@@ -1,11 +1,12 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Globe, Search, X, Check, MapPin } from "lucide-react";
-import { geoNaturalEarth1, geoPath } from "d3-geo";
+import { useNavigate } from "react-router-dom";
+import { Globe, Search, X, Check, RotateCcw } from "lucide-react";
+import { geoNaturalEarth1, geoPath, geoArea } from "d3-geo";
 import { feature } from "topojson-client";
 import worldAtlasCountries from "world-atlas/countries-110m.json";
 import allWorldCountries from "../data/geo/countries.json";
-import { useCurrency } from "../context/CurrencyContext";
+import { useCurrency, resolveCountryByCode } from "../context/CurrencyContext";
 
 interface WorldMapCountryModalProps {
   isOpen: boolean;
@@ -53,21 +54,72 @@ const ATLAS_NAME_TO_ALPHA2: Record<string, string> = {
   "New Caledonia": "FR"
 };
 
+// Coordinates [lon, lat] for micro-states/islands omitted at 110m resolution
+const MICRO_COUNTRY_LON_LAT: Record<string, [number, number]> = {
+  SG: [103.8198, 1.3521],
+  BH: [50.5577, 26.0667],
+  HK: [114.1694, 22.3193],
+  MO: [113.5439, 22.1987],
+  MV: [73.2207, 3.2028],
+  MT: [14.5146, 35.8997],
+  MU: [57.5522, -20.3484],
+  MC: [7.4246, 43.7384],
+  SC: [55.492, -4.6796],
+  BB: [-59.5432, 13.1939]
+};
+
+const SVG_WIDTH = 900;
+const SVG_HEIGHT = 450;
+
+interface CountryFocusGeometry {
+  centroid: [number, number];
+  bounds: [[number, number], [number, number]];
+}
+
 interface MapFeatureItem {
   key: string;
   name: string;
   alpha2: string | null;
   pathD: string;
+  focus: CountryFocusGeometry | null;
+}
+
+function getLargestPolygonFeature(feat: any): any {
+  if (feat?.geometry?.type !== "MultiPolygon" || !Array.isArray(feat.geometry.coordinates)) {
+    return feat;
+  }
+  let bestPoly: any = null;
+  let bestArea = -1;
+  for (const polyCoords of feat.geometry.coordinates) {
+    const candidate = {
+      type: "Feature" as const,
+      properties: feat.properties,
+      geometry: { type: "Polygon" as const, coordinates: polyCoords }
+    };
+    const area = geoArea(candidate);
+    if (area > bestArea) {
+      bestArea = area;
+      bestPoly = candidate;
+    }
+  }
+  return bestPoly || feat;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
 }
 
 export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOpen, onClose }) => {
-  const { currentCountry, countries: configuredMarkets, setCountry } = useCurrency();
+  const navigate = useNavigate();
+  const { currentCountry, countries: configuredMarkets, exchangeRates, setCountry } = useCurrency();
   const [searchQuery, setSearchQuery] = useState("");
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
-  const [hoveredName, setHoveredName] = useState<string>("");
+  const [previewCode, setPreviewCode] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setPreviewCode(null);
+    setHoveredCode(null);
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -75,42 +127,28 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
     return () => window.removeEventListener("keydown", handleEsc);
   }, [isOpen, onClose]);
 
-  const activeConfiguredMap = useMemo(() => {
-    const map = new Map<string, { code: string; name: string; flag: string; currency: string; symbol: string }>();
-    for (const c of configuredMarkets) {
-      map.set(c.code.toUpperCase(), {
-        code: c.code.toUpperCase(),
-        name: c.name,
-        flag: c.flag,
-        currency: c.currency,
-        symbol: c.symbol
-      });
-    }
-    return map;
-  }, [configuredMarkets]);
-
-  // Unified list of all countries worldwide enriched with configured currency rules
+  // Unified list of all countries worldwide using the single authoritative currency resolver
   const unifiedCountries = useMemo(() => {
     const baseNameMap = new Map<string, string>();
     const list = (allWorldCountries as any[]).map((raw) => {
       const code = String(raw.code || "").toUpperCase();
       baseNameMap.set(String(raw.name || "").toLowerCase(), code);
-      const market = activeConfiguredMap.get(code);
+      const resolved = resolveCountryByCode(code, configuredMarkets, exchangeRates);
       return {
-        code,
-        name: market?.name || String(raw.name || code),
-        flag: market?.flag || String(raw.flag || "🌐"),
-        currency: market?.currency || String(raw.currency || "USD"),
-        symbol: market?.symbol || String(raw.symbol || "$").trim(),
-        isFeaturedMarket: Boolean(market)
+        code: resolved.code,
+        name: resolved.name,
+        flag: resolved.flag,
+        currency: resolved.currency,
+        symbol: resolved.symbol,
+        isFeaturedMarket: configuredMarkets.some((m) => m.code.toUpperCase() === code)
       };
     });
 
-    // Ensure any custom market added via Admin Panel is also present
     for (const m of configuredMarkets) {
-      if (!list.some((item) => item.code === m.code.toUpperCase())) {
+      const upper = m.code.toUpperCase();
+      if (!list.some((item) => item.code === upper)) {
         list.push({
-          code: m.code.toUpperCase(),
+          code: upper,
           name: m.name,
           flag: m.flag || "🌐",
           currency: m.currency,
@@ -128,15 +166,16 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
     });
 
     return { list, baseNameMap };
-  }, [activeConfiguredMap, configuredMarkets, currentCountry.code]);
+  }, [configuredMarkets, exchangeRates, currentCountry.code]);
 
-  const mapFeatures: MapFeatureItem[] = useMemo(() => {
+  const { mapFeatures, focusMap } = useMemo(() => {
     const topo = worldAtlasCountries as any;
     const fc = feature(topo, topo.objects.countries) as any;
     const projection = geoNaturalEarth1().scale(165).translate([450, 245]);
     const pathGenerator = geoPath().projection(projection);
+    const focusLookup = new Map<string, CountryFocusGeometry>();
 
-    return (fc.features || [])
+    const features: MapFeatureItem[] = (fc.features || [])
       .map((feat: any, index: number) => {
         const rawName = String(feat.properties?.name || "");
         if (rawName === "Antarctica") return null;
@@ -146,14 +185,61 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
           null;
         const d = pathGenerator(feat);
         if (!d) return null;
+
+        let focus: CountryFocusGeometry | null = null;
+        const primary = getLargestPolygonFeature(feat);
+        const centroid = pathGenerator.centroid(primary);
+        let bounds = pathGenerator.bounds(primary);
+
+        if (
+          Array.isArray(centroid) &&
+          Number.isFinite(centroid[0]) &&
+          Number.isFinite(centroid[1]) &&
+          Array.isArray(bounds) &&
+          Number.isFinite(bounds[0][0]) &&
+          Number.isFinite(bounds[1][0])
+        ) {
+          // Handle antimeridian-wrapping countries (e.g. Russia, Fiji) without spanning full width
+          if (bounds[1][0] - bounds[0][0] > 420) {
+            const halfW = alpha2 === "RU" ? 165 : 110;
+            bounds = [
+              [Math.max(0, centroid[0] - halfW), bounds[0][1]],
+              [Math.min(SVG_WIDTH, centroid[0] + halfW), bounds[1][1]]
+            ];
+          }
+          focus = { centroid: [centroid[0], centroid[1]], bounds };
+          if (alpha2 && !focusLookup.has(alpha2)) {
+            focusLookup.set(alpha2, focus);
+          }
+        }
+
         return {
           key: `${feat.id || rawName || index}-${index}`,
           name: rawName,
           alpha2,
-          pathD: d
+          pathD: d,
+          focus
         };
       })
       .filter(Boolean) as MapFeatureItem[];
+
+    // Register projected micro-countries not present at 110m resolution
+    for (const [code, lonLat] of Object.entries(MICRO_COUNTRY_LON_LAT)) {
+      if (!focusLookup.has(code)) {
+        const pt = projection(lonLat);
+        if (pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+          focusLookup.set(code, {
+            centroid: [pt[0], pt[1]],
+            bounds: [
+              [pt[0] - 8, pt[1] - 8],
+              [pt[0] + 8, pt[1] + 8]
+            ]
+          });
+        }
+      }
+    }
+
+    return { mapFeatures: features, focusMap: focusLookup };
   }, [unifiedCountries.baseNameMap]);
 
   const filteredCountries = useMemo(() => {
@@ -167,139 +253,174 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
     );
   }, [searchQuery, unifiedCountries.list]);
 
-  const hoveredCountryInfo = useMemo(() => {
-    if (!hoveredCode) return null;
-    return unifiedCountries.list.find((c) => c.code === hoveredCode) || null;
-  }, [hoveredCode, unifiedCountries.list]);
+  const previewCountry = useMemo(() => {
+    if (!previewCode) return null;
+    return unifiedCountries.list.find((c) => c.code === previewCode) || null;
+  }, [previewCode, unifiedCountries.list]);
+
+  const zoomTransform = useMemo(() => {
+    if (!previewCode) {
+      return { scale: 1, tx: 0, ty: 0, focus: null as CountryFocusGeometry | null };
+    }
+    const focus = focusMap.get(previewCode) || null;
+    if (!focus) {
+      return { scale: 1, tx: 0, ty: 0, focus: null as CountryFocusGeometry | null };
+    }
+    const [[x0, y0], [x1, y1]] = focus.bounds;
+    const boxW = Math.max(95, (x1 - x0) * 1.45);
+    const boxH = Math.max(60, (y1 - y0) * 1.45);
+    const scale = clamp(Math.min(SVG_WIDTH / boxW, SVG_HEIGHT / boxH), 1.4, 5.2);
+    const fx = (x0 + x1) / 2;
+    const fy = (y0 + y1) / 2;
+    const tx = clamp(SVG_WIDTH / 2 - fx * scale, SVG_WIDTH - SVG_WIDTH * scale, 0);
+    const ty = clamp(SVG_HEIGHT / 2 - fy * scale, SVG_HEIGHT - SVG_HEIGHT * scale, 0);
+    return { scale, tx, ty, focus };
+  }, [previewCode, focusMap]);
 
   if (!isOpen || typeof document === "undefined") return null;
 
-  const handleSelectCountry = (code: string) => {
+  const handlePreviewCountry = (code: string) => {
+    setPreviewCode(code.toUpperCase());
+  };
+
+  const handleApplyAndNavigateHome = (code: string) => {
     setCountry(code);
     onClose();
+    navigate("/");
   };
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Interactive World Map & Country Selector"
+      aria-label="Select Country"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="bg-white rounded-2xl border border-neutral-200 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Header */}
+        {/* Clean Minimal White Header */}
         <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between gap-4 bg-white">
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-black text-[#111111] flex items-center gap-2">
-              <Globe size={18} className="text-[#2D5A4A] shrink-0" />
-              <span className="truncate">Select Country / Region Market</span>
-            </h2>
-            <p className="text-[11px] sm:text-xs text-neutral-500 mt-0.5">
-              Active Market:{" "}
-              <strong className="text-[#2D5A4A]">
-                {currentCountry.flag} {currentCountry.name} — {currentCountry.currency} ({currentCountry.symbol})
-              </strong>
-            </p>
-          </div>
+          <h2 className="text-base sm:text-lg font-black text-[#111111] flex items-center gap-2 min-w-0">
+            <Globe size={18} className="text-neutral-700 shrink-0" />
+            <span className="truncate">Select Country</span>
+          </h2>
           <button
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
-            aria-label="Close world map"
+            aria-label="Close country selector"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Body: Interactive SVG World Map + Searchable Country Directory */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+        {/* Body: Clean White Interactive Map + Searchable Country Directory */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden bg-white">
           {/* Interactive World Map Canvas */}
-          <div className="lg:col-span-7 bg-[#F6FAF7] border-b lg:border-b-0 lg:border-r border-neutral-200 p-3 sm:p-5 flex flex-col justify-between min-h-[220px] sm:min-h-[320px]">
-            <div className="flex items-center justify-between gap-2 mb-2 text-[11px]">
-              <span className="font-bold text-[#2D5A4A] flex items-center gap-1.5">
-                <MapPin size={13} />
-                <span>Click any country on the map</span>
-              </span>
-              {hoveredCountryInfo ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#7AA05A]/40 text-[#2D5A4A] font-bold shadow-2xs truncate max-w-[220px]">
-                  {hoveredCountryInfo.flag} {hoveredCountryInfo.name} · {hoveredCountryInfo.currency}
-                </span>
-              ) : hoveredName ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-white border border-neutral-200 text-neutral-600 font-semibold truncate max-w-[200px]">
-                  {hoveredName}
-                </span>
-              ) : (
-                <span className="text-neutral-500">190+ Countries Supported</span>
+          <div className="lg:col-span-7 bg-white border-b lg:border-b-0 lg:border-r border-neutral-200 p-3 sm:p-5 flex items-center justify-center min-h-[220px] sm:min-h-[340px]">
+            <div className="relative w-full h-full flex items-center justify-center overflow-hidden rounded-xl bg-white border border-neutral-200 p-1 sm:p-2">
+              {previewCode && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewCode(null)}
+                  className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-neutral-100 text-neutral-700 border border-neutral-200 text-[11px] font-semibold shadow-xs transition-colors cursor-pointer"
+                  aria-label="Reset map view"
+                >
+                  <RotateCcw size={12} />
+                  <span>World View</span>
+                </button>
               )}
-            </div>
 
-            <div className="flex-1 flex items-center justify-center w-full overflow-hidden rounded-xl bg-white border border-[#DCECE3] shadow-2xs p-1 sm:p-2">
               <svg
-                viewBox="0 0 900 450"
-                className="w-full h-auto max-h-[260px] sm:max-h-[380px] select-none"
+                viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+                className="w-full h-auto max-h-[260px] sm:max-h-[390px] select-none"
                 role="img"
-                aria-label="Interactive World Country Map"
+                aria-label="Interactive World Map"
               >
-                {mapFeatures.map((feat) => {
-                  const isSelected = Boolean(feat.alpha2 && feat.alpha2 === currentCountry.code);
-                  const isHovered = Boolean(feat.alpha2 && feat.alpha2 === hoveredCode);
-                  const isConfigured = Boolean(feat.alpha2 && activeConfiguredMap.has(feat.alpha2));
+                <g
+                  transform={`translate(${zoomTransform.tx}, ${zoomTransform.ty}) scale(${zoomTransform.scale})`}
+                  style={{ transition: "transform 420ms cubic-bezier(0.22, 1, 0.36, 1)" }}
+                >
+                  {mapFeatures.map((feat) => {
+                    const isPreview = Boolean(feat.alpha2 && feat.alpha2 === previewCode);
+                    const isActiveMarket = Boolean(feat.alpha2 && feat.alpha2 === currentCountry.code);
+                    const isHovered = Boolean(feat.alpha2 && feat.alpha2 === hoveredCode);
 
-                  const fill = isSelected
-                    ? "#2D5A4A"
-                    : isHovered
-                    ? "#7AA05A"
-                    : isConfigured
-                    ? "#CFE3D7"
-                    : "#E5ECE8";
+                    const fill = isPreview
+                      ? "#1F2937"
+                      : isActiveMarket
+                      ? "#374151"
+                      : isHovered
+                      ? "#9CA3AF"
+                      : "#E5E7EB";
 
-                  return (
-                    <path
-                      key={feat.key}
-                      d={feat.pathD}
-                      fill={fill}
-                      stroke="#FFFFFF"
-                      strokeWidth={isSelected ? 1.1 : 0.55}
-                      className={feat.alpha2 ? "cursor-pointer transition-colors duration-100" : "opacity-75"}
-                      onMouseEnter={() => {
-                        setHoveredCode(feat.alpha2);
-                        setHoveredName(feat.name);
+                    return (
+                      <path
+                        key={feat.key}
+                        d={feat.pathD}
+                        fill={fill}
+                        stroke="#FFFFFF"
+                        strokeWidth={(isPreview ? 1.2 : 0.6) / zoomTransform.scale}
+                        className={feat.alpha2 ? "cursor-pointer transition-colors duration-100" : "opacity-75"}
+                        onMouseEnter={() => setHoveredCode(feat.alpha2)}
+                        onMouseLeave={() => setHoveredCode(null)}
+                        onClick={() => {
+                          if (feat.alpha2) handlePreviewCountry(feat.alpha2);
+                        }}
+                      >
+                        <title>
+                          {feat.alpha2 ? `${feat.name} (${feat.alpha2})` : feat.name}
+                        </title>
+                      </path>
+                    );
+                  })}
+
+                  {/* Interactive Geographic Flag Marker on Selected Country */}
+                  {previewCountry && zoomTransform.focus && (
+                    <g
+                      transform={`translate(${zoomTransform.focus.centroid[0]}, ${zoomTransform.focus.centroid[1]}) scale(${1 / zoomTransform.scale})`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Apply ${previewCountry.name} and go to homepage`}
+                      className="cursor-pointer group"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleApplyAndNavigateHome(previewCountry.code);
                       }}
-                      onMouseLeave={() => {
-                        setHoveredCode(null);
-                        setHoveredName("");
-                      }}
-                      onClick={() => {
-                        if (feat.alpha2) handleSelectCountry(feat.alpha2);
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleApplyAndNavigateHome(previewCountry.code);
+                        }
                       }}
                     >
-                      <title>
-                        {feat.alpha2
-                          ? `${feat.name} (${feat.alpha2})`
-                          : feat.name}
-                      </title>
-                    </path>
-                  );
-                })}
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={24}
+                        fill="#FFFFFF"
+                        stroke="#111827"
+                        strokeWidth={1.75}
+                        style={{ filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.22))" }}
+                      />
+                      <text
+                        x={0}
+                        y={2}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize={24}
+                        style={{ pointerEvents: "none", userSelect: "none" }}
+                      >
+                        {previewCountry.flag}
+                      </text>
+                      <title>{`Click flag to apply ${previewCountry.name} (${previewCountry.currency})`}</title>
+                    </g>
+                  )}
+                </g>
               </svg>
-            </div>
-
-            <div className="mt-2.5 flex items-center justify-between flex-wrap gap-2 text-[10px] text-neutral-500">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#2D5A4A] inline-block" /> Selected
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#CFE3D7] inline-block border border-[#7AA05A]/30" /> Direct Market
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-[#E5ECE8] inline-block" /> Global Supported
-                </span>
-              </div>
-              <span>Prices &amp; checkout update automatically</span>
             </div>
           </div>
 
@@ -313,7 +434,7 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search country, ISO code or currency..."
-                  className="w-full pl-8 pr-8 py-2 text-xs bg-neutral-50 border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#7AA05A] text-neutral-900"
+                  className="w-full pl-8 pr-8 py-2 text-xs bg-neutral-50 border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-neutral-300 text-neutral-900"
                 />
                 {searchQuery && (
                   <button
@@ -335,17 +456,18 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                 </p>
               ) : (
                 filteredCountries.map((c) => {
-                  const isSelected = c.code === currentCountry.code;
+                  const isPreviewed = c.code === previewCode;
+                  const isActiveMarket = c.code === currentCountry.code;
                   return (
                     <button
                       key={c.code}
                       type="button"
-                      onClick={() => handleSelectCountry(c.code)}
+                      onClick={() => handlePreviewCountry(c.code)}
                       onMouseEnter={() => setHoveredCode(c.code)}
                       onMouseLeave={() => setHoveredCode(null)}
                       className={`w-full px-3 py-2 rounded-xl flex items-center justify-between text-left transition-colors cursor-pointer ${
-                        isSelected
-                          ? "bg-[#EAF5EF] border border-[#7AA05A]/45 text-[#2D5A4A]"
+                        isPreviewed || isActiveMarket
+                          ? "bg-neutral-100 border border-neutral-300 text-neutral-900"
                           : "hover:bg-neutral-50 border border-transparent text-neutral-800"
                       }`}
                     >
@@ -356,11 +478,13 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                             {c.name}
                           </div>
                           <div className="text-[10px] text-neutral-500">
-                            <span className="font-semibold text-[#2D5A4A]">{c.currency}</span> ({c.symbol}) · {c.code}
+                            <span className="font-semibold text-neutral-800">{c.currency}</span> ({c.symbol}) · {c.code}
                           </div>
                         </div>
                       </div>
-                      {isSelected && <Check size={15} className="text-[#2D5A4A] shrink-0" />}
+                      {(isPreviewed || isActiveMarket) && (
+                        <Check size={15} className="text-neutral-900 shrink-0" />
+                      )}
                     </button>
                   );
                 })

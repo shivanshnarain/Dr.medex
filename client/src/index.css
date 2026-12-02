@@ -358,8 +358,29 @@
   animation: paymentArrowNudge 1.4s ease-in-out infinite;
 }
 
+/* Smooth subtle vertical floating motion for the footer Select Country button */
+@keyframes countryFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-country-float {
+  animation: countryFloat 3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-country-float:hover,
+.animate-country-float:focus-visible {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-payment-arrow {
+  .animate-payment-arrow,
+  .animate-country-float {
     animation: none !important;
   }
 }
