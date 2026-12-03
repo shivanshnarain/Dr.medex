@@ -46,7 +46,9 @@ async function runTests() {
 
   await test("UK (GB -> GBP) Order Calculation Matches Currency & Payment Eligibility Strictly", async () => {
     const db = require("../data/db.json");
-    const sampleProduct = db.products.find((p) => p.basePrice > 0);
+    const sampleProduct = db.products.find(
+      (p) => p.basePrice > 0 && (p.status || "ACTIVE") === "ACTIVE" && Number(p.stock ?? p.stockQuantity ?? 0) >= 5
+    );
     assert.ok(sampleProduct, "Need sample priced product");
 
     const calc = orderService.validateAndCalculateOrder({
@@ -240,7 +242,9 @@ async function runTests() {
 
   await test("Order calculation derives GBP from GB shipping country even when payload currency omitted", async () => {
     const db = require("../data/db.json");
-    const sampleProduct = db.products.find((p) => p.basePrice > 0);
+    const sampleProduct = db.products.find(
+      (p) => p.basePrice > 0 && (p.status || "ACTIVE") === "ACTIVE" && Number(p.stock ?? p.stockQuantity ?? 0) >= 5
+    );
     const calc = orderService.validateAndCalculateOrder({
       items: [{ productId: sampleProduct.id, quantity: 1 }],
       shippingMethod: "STANDARD_AIR",

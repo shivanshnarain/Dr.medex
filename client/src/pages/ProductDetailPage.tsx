@@ -627,12 +627,9 @@ export const ProductDetailPage: React.FC = () => {
     };
   }, []);
 
-  // Authoritative canonical current gallery resolution: strictly blocks unapproved images (non-CORRECT)
+  // Authoritative canonical current gallery resolution: include every saved photograph regardless of reviewStatus
   const productImages = React.useMemo(() => {
     if (!product) return [];
-    if (product.reviewStatus && product.reviewStatus !== "CORRECT") {
-      return [];
-    }
     const extractUrl = (item: any): string => {
       if (!item) return "";
       if (typeof item === "string") return item.trim();
@@ -1300,7 +1297,7 @@ export const ProductDetailPage: React.FC = () => {
                       <span className="text-sm font-semibold text-neutral-600">
                         {product.brand || "DR.MEDEX"}
                       </span>
-                      <span className="text-xs text-neutral-400 mt-1">Image Pending Review</span>
+                      <span className="text-xs text-neutral-400 mt-1">No Image Available</span>
                     </div>
                   ) : productImages.map((imgUrl, idx) => {
                     const isPrimarySlide = idx === 0;

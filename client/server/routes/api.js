@@ -22,22 +22,6 @@ const siteSettingsService = require("../services/siteSettingsService");
 
 const processedRzpWebhookEvents = new Set();
 
-function sanitizePublicProductForStorefront(product) {
-  if (!product || typeof product !== "object") return product;
-  if (product.reviewStatus === "CORRECT") return product;
-  return {
-    ...product,
-    primaryImage: "",
-    images: [],
-    galleryImages: [],
-    managedCloudinaryImages: [],
-    thumbnail: "",
-    alternateImages: [],
-    originalImages: [],
-    originalPrimaryImage: ""
-  };
-}
-
 // HEALTH
 router.get("/health", (req, res) => {
   res.json({ status: "ok", service: "DR.MEDEX Global API Server", time: new Date().toISOString() });
@@ -67,8 +51,7 @@ router.get("/products", async (req, res) => {
       list = store.getProducts(req.query).filter(p => !deletedIds.has(String(p.id)));
     }
 
-    // Strictly ensure only active, non-archived products are on public storefront
-    // Products with Needs Editing / Not Yet Reviewed remain available by active/inactive setting without unapproved images
+    // Strictly ensure only active, non-archived products are on public storefront (reviewStatus and image visibility are independent)
     list = list.filter(p => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired && p.inCatalogue !== false && !deletedIds.has(String(p.id)));
 
     // Dynamic Inventory rule: If a product has zero available inventory, do not show it as an available product in customer-facing listing
@@ -82,11 +65,9 @@ router.get("/products", async (req, res) => {
       list = list.filter(p => p.subcategory === req.query.subcategory || (Array.isArray(p.subcategories) && p.subcategories.includes(req.query.subcategory)));
     }
 
-    const sanitizedList = list.map(sanitizePublicProductForStorefront);
-
     const isSummary = req.query.summary === "1" || req.query.summary === "true" || req.query.fields === "summary";
     const responseProducts = isSummary
-      ? sanitizedList.map((p) => ({
+      ? list.map((p) => ({
           id: p.id,
           slug: p.slug,
           title: p.title || p.productName || "",
@@ -120,7 +101,7 @@ router.get("/products", async (req, res) => {
           featured: p.featured,
           _isSummary: true
         }))
-      : sanitizedList;
+      : list;
 
     res.json({ success: true, count: responseProducts.length, products: responseProducts });
   } catch (err) {
@@ -130,7 +111,7 @@ router.get("/products", async (req, res) => {
 
 /**
  * Lightweight Randomized Homepage Showcase Endpoint
- * Returns N randomly selected active, non-deleted products without unapproved images.
+ * Returns N randomly selected active, non-deleted products cleanly.
  */
 router.get("/products/random", async (req, res) => {
   try {
@@ -156,7 +137,7 @@ router.get("/products/random", async (req, res) => {
       list = store.getProducts({}).filter(p => !deletedIds.has(String(p.id)));
     }
 
-    // Strict storefront visibility & uniqueness filter (active status controls publication; non-CORRECT strips images)
+    // Strict storefront visibility & uniqueness filter (active status controls publication; review status and image visibility are independent)
     const seenIds = new Set();
     const eligible = [];
     for (const p of list) {
@@ -165,7 +146,7 @@ router.get("/products/random", async (req, res) => {
       if (seenIds.has(pid) || deletedIds.has(pid)) continue;
       if ((p.status || "ACTIVE") !== "ACTIVE" || p.status === "ARCHIVED" || p.isRetired || p.inCatalogue === false) continue;
       seenIds.add(pid);
-      eligible.push(sanitizePublicProductForStorefront(p));
+      eligible.push(p);
     }
 
     // Fisher-Yates shuffle on server
@@ -250,7 +231,7 @@ router.get("/products/:slug", async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
 
-    res.json({ success: true, product: sanitizePublicProductForStorefront(product) });
+    res.json({ success: true, product });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

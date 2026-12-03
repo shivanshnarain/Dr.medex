@@ -150,7 +150,8 @@ async function run() {
       products = store.getProducts();
     }
     assert.ok(products.length > 0, "Product catalog must be loaded");
-    const sampleProduct = products[0];
+    const sampleProduct =
+      products.find((p) => p.basePrice > 0 && Number(p.stock ?? p.stockQuantity ?? 0) >= 5) || products[0];
 
     // Endpoint 1: GET /api/payment/eligibility
     const eligInRes = await fetch(`${baseUrl}/api/payment/eligibility?shippingCountryCode=IN&billingCountryCode=IN&currency=INR`);

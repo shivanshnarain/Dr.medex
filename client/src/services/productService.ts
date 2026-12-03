@@ -77,18 +77,6 @@ export function invalidateProductCaches(): void {
   }
 }
 
-function sanitizePublicProduct(p: Product): Product {
-  if (!p || typeof p !== "object") return p;
-  if (p.reviewStatus === "CORRECT") return p;
-  return {
-    ...p,
-    primaryImage: "",
-    images: [],
-    galleryImages: [],
-    managedCloudinaryImages: []
-  } as Product;
-}
-
 // On-demand lazy loader for fallbackProducts.json (split out of initial entry bundle)
 let fallbackProductsPromise: Promise<Product[]> | null = null;
 let loadedFallbackProducts: Product[] | null = null;
@@ -285,11 +273,11 @@ export async function getProducts(
     }
 
     const fallbackList = await getFallbackProducts();
-    const activeFallback = fallbackList
-      .filter((p) => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired)
-      .map(sanitizePublicProduct);
+    const activeFallback = fallbackList.filter(
+      (p) => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired
+    );
     return {
-      products: activeFallback.length > 0 ? activeFallback : fallbackList.map(sanitizePublicProduct),
+      products: activeFallback.length > 0 ? activeFallback : fallbackList,
       isFallback: true,
       error: "Live product server synchronizing"
     };
@@ -519,13 +507,11 @@ export async function getProductsByCategory(
     }
 
     const fallbackList = await getFallbackProducts();
-    return fallbackList
-      .filter(
-        (p) =>
-          (p.status || "ACTIVE") === "ACTIVE" &&
-          (p.category === categorySlug || p.category?.toLowerCase() === cleanCat)
-      )
-      .map(sanitizePublicProduct);
+    return fallbackList.filter(
+      (p) =>
+        (p.status || "ACTIVE") === "ACTIVE" &&
+        (p.category === categorySlug || p.category?.toLowerCase() === cleanCat)
+    );
   })();
 
   const wrapped = run.finally(() => {
@@ -554,7 +540,7 @@ function dedupeAndFilterActive(list: Product[], limit: number): Product[] {
     if (seen.has(pid)) continue;
     if ((p.status || "ACTIVE") !== "ACTIVE" || p.status === "ARCHIVED" || p.isRetired) continue;
     seen.add(pid);
-    out.push(sanitizePublicProduct(p));
+    out.push(p);
     if (out.length >= limit) break;
   }
   return out;

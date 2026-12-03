@@ -704,9 +704,9 @@ export const AdminDashboardPage: React.FC = () => {
                     <td className="p-4 sm:p-5">
                       <div className="flex items-center gap-3.5">
                         <div className="w-12 h-12 rounded-lg bg-neutral-100 overflow-hidden shrink-0 border border-neutral-200 flex items-center justify-center">
-                          {(!p.reviewStatus || p.reviewStatus === "CORRECT") && p.images?.[0] ? (
+                          {p.images?.[0] || p.primaryImage ? (
                             <img
-                              src={p.images[0]}
+                              src={p.images?.[0] || p.primaryImage}
                               alt={p.title}
                               className="w-full h-full object-cover"
                             />

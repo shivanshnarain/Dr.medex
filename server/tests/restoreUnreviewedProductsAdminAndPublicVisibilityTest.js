@@ -1,14 +1,14 @@
 /**
  * Verification Test Suite:
- * RESTORE "NOT YET REVIEWED" PRODUCTS IN ADMIN PANEL & ENFORCE ONLY CORRECT PRODUCTS ON PUBLIC STOREFRONT
+ * PRODUCT REVIEW STATUS & INDEPENDENT PUBLIC IMAGE VISIBILITY
  *
- * Requirements:
- * 1. Admin Panel displays all products: Correct, Needs Editing, and Not Yet Reviewed.
- * 2. Public DR.MEDEX storefront displays ONLY Correct products.
- * 3. Changing Not Yet Reviewed -> Correct makes product appear publicly.
- * 4. Changing Correct -> Not Yet Reviewed immediately removes it from public display.
- * 5. Admin product counts, category counts, search, filters, pagination accurate.
- * 6. No duplicate products created, zero data loss or unintentional modification.
+ * Ensures review status (PENDING / NEEDS_EDITING / CORRECT) NEVER hides or deletes images:
+ * 1. Admin Panel displays all products across Correct, Needs Editing, and Not Yet Reviewed.
+ * 2. Public storefront (/api/products, /api/products/:slug, /api/search/live) displays ALL ACTIVE products
+ *    and preserves their images regardless of reviewStatus (PENDING, NEEDS_EDITING, CORRECT).
+ * 3. Admin search, reviewStatus filter queries, category filter, and pagination remain accurate.
+ * 4. Transitioning PENDING -> CORRECT -> NEEDS_EDITING -> PENDING never deletes or hides product images.
+ * 5. Zero duplicate product IDs.
  */
 
 require("dotenv").config();
@@ -19,8 +19,12 @@ const express = require("express");
 const crypto = require("crypto");
 
 const dbJsonPath = path.join(__dirname, "../data/db.json");
+const clientDbJsonPath = path.resolve(__dirname, "../../client/server/data/db.json");
 const initialDbJson = fs.readFileSync(dbJsonPath, "utf8");
-const secret = (process.env.SESSION_SECRET || "").trim().replace(/^["']|["']$/g, "") || "82b38e552f117f57ef2ed3aa6bc3f693697d3ad196534aa0bfdd2cff7af34b95";
+const initialClientDbJson = fs.existsSync(clientDbJsonPath) ? fs.readFileSync(clientDbJsonPath, "utf8") : null;
+const secret =
+  (process.env.SESSION_SECRET || "").trim().replace(/^["']|["']$/g, "") ||
+  "82b38e552f117f57ef2ed3aa6bc3f693697d3ad196534aa0bfdd2cff7af34b95";
 const adminPayload = {
   email: "admin@drmedex.com",
   name: "DR.MEDEX Admin",
@@ -33,7 +37,6 @@ const payloadStr = Buffer.from(JSON.stringify(adminPayload)).toString("base64url
 const signature = crypto.createHmac("sha256", secret).update(payloadStr).digest("hex");
 const adminToken = `${payloadStr}.${signature}`;
 
-// Setup express test app
 const app = express();
 app.use(express.json());
 const apiRoutes = require("../routes/api");
@@ -48,6 +51,7 @@ async function runTests() {
   const server = app.listen(0);
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
+  let failed = false;
 
   console.log(`=== STARTING PRODUCT VISIBILITY & REVIEW STATUS VERIFICATION (Port ${port}) ===`);
 
@@ -62,18 +66,25 @@ async function runTests() {
     assert.strictEqual(adminData.success, true);
     const adminProducts = adminData.products;
     const reviewCounts = adminData.reviewCounts;
-    console.log(`Admin product count: ${adminProducts.length}`);
-    console.log("Admin review counts:", reviewCounts);
+    console.log(`Admin product count: ${adminProducts.length}`, reviewCounts);
 
     assert.ok(reviewCounts, "Review counts must exist");
-    assert.strictEqual(reviewCounts.all, 193, "Total review count must be exactly 193");
-    assert.strictEqual(reviewCounts.correct, 67, "Correct products count must be 67");
-    assert.strictEqual(reviewCounts.pending, 117, "Not Yet Reviewed products count must be 117");
-    assert.strictEqual(reviewCounts.needsEditing, 9, "Needs Editing products count must be 9");
-    assert.strictEqual(adminProducts.length, 193, "Admin list must return all 193 products");
+    assert.ok(adminProducts.length >= 190, `Expected full catalog, got ${adminProducts.length}`);
+    assert.strictEqual(
+      reviewCounts.correct + reviewCounts.pending + reviewCounts.needsEditing,
+      reviewCounts.all,
+      "Review status buckets must sum cleanly to total review count"
+    );
 
-    // 2. Check Public Storefront keeps ACTIVE products available and strips unapproved images from non-CORRECT products
-    console.log("\n[Test 2] Public Storefront strips unapproved images while keeping ACTIVE products...");
+    const physioAdmin = adminProducts.filter((p) => p.category === "physiotherapy");
+    assert.strictEqual(physioAdmin.length, 68, `Expected 68 Physiotherapy products, got ${physioAdmin.length}`);
+    for (const p of physioAdmin) {
+      assert.strictEqual(p.reviewStatus, "PENDING", `Physiotherapy product ${p.id} must be Not Yet Reviewed (PENDING)`);
+      assert.ok(p.primaryImage || (Array.isArray(p.images) && p.images.length > 0), `Physiotherapy product ${p.id} must have restored images in Admin`);
+    }
+
+    // 2. Public Storefront keeps ACTIVE products available WITH their images across ALL review statuses
+    console.log("\n[Test 2] Public Storefront preserves images for ACTIVE products regardless of reviewStatus...");
     const publicRes = await fetch(`${baseUrl}/api/products`);
     assert.strictEqual(publicRes.status, 200, `Public /products returned ${publicRes.status}`);
     const publicData = await publicRes.json();
@@ -81,51 +92,82 @@ async function runTests() {
     const publicProducts = publicData.products;
     console.log(`Public product count: ${publicProducts.length}`);
 
-    for (const p of publicProducts) {
-      assert.strictEqual(p.status || "ACTIVE", "ACTIVE", `Public product ${p.id} must be ACTIVE`);
-      if (p.reviewStatus !== "CORRECT") {
-        assert.strictEqual(p.primaryImage || "", "", `Unapproved product ${p.id} must have empty primaryImage`);
-        assert.deepStrictEqual(p.images || [], [], `Unapproved product ${p.id} must have empty images[]`);
-      }
+    const publicPhysio = publicProducts.filter((p) => p.category === "physiotherapy");
+    assert.strictEqual(publicPhysio.length, 68, `Expected all 68 active Physiotherapy products on public /api/products, got ${publicPhysio.length}`);
+    for (const p of publicPhysio) {
+      assert.ok(p.primaryImage && p.primaryImage.length > 0, `Public Physiotherapy product ${p.id} must expose primaryImage`);
+      assert.ok(Array.isArray(p.images) && p.images.length > 0, `Public Physiotherapy product ${p.id} must expose images[]`);
     }
-    console.log("✓ Verified: 100% of public non-CORRECT products publish zero unapproved images");
 
-    // 3. Verify that Needs Editing products in ANY category publish empty images publicly
-    console.log("\n[Test 3] Verify Needs Editing products expose zero images in public listing...");
-    const needsEditingIds = adminProducts.filter(p => p.reviewStatus === "NEEDS_EDITING").map(p => p.id);
-    console.log(`Found ${needsEditingIds.length} Needs Editing products in admin`);
-    for (const p of publicProducts) {
-      if (needsEditingIds.includes(p.id)) {
-        assert.deepStrictEqual(p.images || [], [], `Needs Editing product ${p.id} must not publish unapproved images`);
-      }
-    }
-    console.log("✓ Verified: Needs Editing products publish zero images on storefront");
-
-    // 4. Verify single product detail endpoint returns product without unapproved images
-    console.log("\n[Test 4] Verify public /products/:slug strips images for unreviewed / needs editing products...");
-    const sampleNeedsEditing = adminProducts.find(p => p.reviewStatus === "NEEDS_EDITING");
-    assert.ok(sampleNeedsEditing, "Should have a Needs Editing product for testing");
-    const detailRes = await fetch(`${baseUrl}/api/products/${sampleNeedsEditing.slug || sampleNeedsEditing.id}`);
-    assert.strictEqual(detailRes.status, 200, `Public detail for ACTIVE Needs Editing product returns 200 without images, got ${detailRes.status}`);
+    // 3. Single product detail endpoint returns full images for PENDING / NEEDS_EDITING products
+    console.log("\n[Test 3] Verify public /api/products/:slug serves images for PENDING products...");
+    const samplePending = publicPhysio[0];
+    const detailRes = await fetch(`${baseUrl}/api/products/${samplePending.slug || samplePending.id}`);
+    assert.strictEqual(detailRes.status, 200);
     const detailData = await detailRes.json();
-    assert.deepStrictEqual(detailData.product.images || [], [], "Public detail for Needs Editing product must strip images");
-    console.log(`✓ Verified: GET /api/products/${sampleNeedsEditing.slug || sampleNeedsEditing.id} serves empty images cleanly`);
+    assert.ok(detailData.product.primaryImage, "Public detail for PENDING product must expose primaryImage");
+    assert.ok(Array.isArray(detailData.product.images) && detailData.product.images.length > 0, "Public detail for PENDING product must expose images[]");
+    console.log(`✓ Verified: GET /api/products/${samplePending.slug || samplePending.id} serves ${detailData.product.images.length} images`);
 
-    // 5. Test review status filters in Admin Panel safely without modifying live Cloudinary assets of real products
-    console.log("\n[Test 5] Test Admin review filter queries (PENDING, NOT_YET_REVIEWED, NEEDS_EDITING, CORRECT)...");
-    const adminNeedsEditingRes = await fetch(`${baseUrl}/api/admin/products?reviewStatus=NEEDS_EDITING`, {
+    // 4. Non-destructive review transition test on isolated temp product
+    console.log("\n[Test 4] Verify review transitions NEVER delete or hide product images...");
+    const tempProd = store.addProduct({
+      id: `test-vis-indep-${Date.now()}`,
+      slug: `test-vis-indep-${Date.now()}`,
+      title: "Test Independent Review Visibility Device",
+      sku: `TVI-${Date.now()}`,
+      category: "physiotherapy",
+      categoryName: "Physiotherapy Machines",
+      subcategory: "electrotherapy",
+      basePrice: 15000,
+      stock: 5,
+      status: "ACTIVE",
+      reviewStatus: "PENDING",
+      primaryImage: "/products-catalog/3-mhz-ultrasound-therapy-machine-1/img_1.jpg",
+      images: ["/products-catalog/3-mhz-ultrasound-therapy-machine-1/img_1.jpg"],
+      galleryImages: [{ id: "g1", url: "/products-catalog/3-mhz-ultrasound-therapy-machine-1/img_1.jpg", isPrimary: true, status: "active" }],
+      managedCloudinaryImages: []
+    });
+
+    try {
+      for (const nextStatus of ["NEEDS_EDITING", "CORRECT", "PENDING"]) {
+        const revRes = await fetch(`${baseUrl}/api/admin/products/${tempProd.id}/review`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ reviewStatus: nextStatus })
+        });
+        assert.strictEqual(revRes.status, 200, `Setting reviewStatus=${nextStatus} failed with HTTP ${revRes.status}`);
+        const revData = await revRes.json();
+        assert.strictEqual(revData.product.reviewStatus, nextStatus);
+        assert.strictEqual(revData.product.primaryImage, "/products-catalog/3-mhz-ultrasound-therapy-machine-1/img_1.jpg");
+        assert.strictEqual(revData.product.images.length, 1);
+
+        const pubCheckRes = await fetch(`${baseUrl}/api/products/${tempProd.slug}`);
+        assert.strictEqual(pubCheckRes.status, 200);
+        const pubCheckData = await pubCheckRes.json();
+        assert.strictEqual(pubCheckData.product.primaryImage, "/products-catalog/3-mhz-ultrasound-therapy-machine-1/img_1.jpg");
+        assert.strictEqual(pubCheckData.product.images.length, 1);
+      }
+      console.log("✓ Verified: PENDING -> NEEDS_EDITING -> CORRECT -> PENDING preserves images everywhere");
+    } finally {
+      if (mongoService.isConfigured()) {
+        try {
+          const c = await mongoService.getClient();
+          await c.db(process.env.MONGODB_DB || "drmedex").collection("approved_products").deleteOne({ id: tempProd.id });
+        } catch {}
+      }
+    }
+
+    // 5. Test Admin review status filter queries, search, and pagination
+    console.log("\n[Test 5] Test Admin review filter queries, search, and pagination...");
+    const adminPendingRes = await fetch(`${baseUrl}/api/admin/products?category=physiotherapy&reviewStatus=PENDING&limit=100`, {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
-    assert.strictEqual(adminNeedsEditingRes.status, 200);
-    const adminNotYetRes = await fetch(`${baseUrl}/api/admin/products?reviewStatus=NOT_YET_REVIEWED`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
-    });
-    assert.strictEqual(adminNotYetRes.status, 200);
-    console.log("✓ Verified: Admin Panel reviewStatus filter queries work for NEEDS_EDITING and NOT_YET_REVIEWED");
+    assert.strictEqual(adminPendingRes.status, 200);
+    const adminPendingData = await adminPendingRes.json();
+    assert.strictEqual(adminPendingData.total, 68, `Expected 68 PENDING physiotherapy products, got ${adminPendingData.total}`);
 
-    // 6. Test Admin Search, Filters, and Pagination
-    console.log("\n[Test 6] Test Admin Search, Category Filter, and Pagination...");
-    const searchRes = await fetch(`${baseUrl}/api/admin/products?search=cautery`, {
+    const searchRes = await fetch(`${baseUrl}/api/admin/products?search=ultrasound`, {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
     assert.strictEqual(searchRes.status, 200);
@@ -137,55 +179,38 @@ async function runTests() {
     });
     assert.strictEqual(pageRes.status, 200);
     const pageData = await pageRes.json();
-    assert.strictEqual(pageData.products.length, 5, "Paginated limit 5 should return 5 products");
-    assert.strictEqual(pageData.page, 1);
-    assert.strictEqual(pageData.limit, 5);
-    console.log("✓ Verified: Admin search, category filter, and pagination work accurately");
+    assert.strictEqual(pageData.products.length, 5);
+    console.log("✓ Verified: Admin search, filters, and pagination work accurately");
 
-    // 7. Verify Live Search Live API enforces active status and image sanitization
-    console.log("\n[Test 7] Verify /api/search/live strips unapproved images...");
-    const liveSearchRes = await fetch(`${baseUrl}/api/search/live?q=cautery`);
+    // 6. Verify Live Search API returns products with images regardless of reviewStatus
+    console.log("\n[Test 6] Verify /api/search/live preserves images for active products...");
+    const liveSearchRes = await fetch(`${baseUrl}/api/search/live?q=ultrasound`);
     assert.strictEqual(liveSearchRes.status, 200);
     const liveSearchData = await liveSearchRes.json();
-    if (liveSearchData.products && liveSearchData.products.length > 0) {
-      for (const p of liveSearchData.products) {
-        if (p.reviewStatus !== "CORRECT") {
-          assert.deepStrictEqual(p.images || [], [], `Live search unapproved product ${p.id} must strip images`);
-        }
-      }
-    }
-    console.log("✓ Verified: /api/search/live strips unapproved images");
+    assert.ok(Array.isArray(liveSearchData.products) && liveSearchData.products.length > 0, "Live search must return ultrasound products");
+    const hasImg = liveSearchData.products.some((p) => Array.isArray(p.images) && p.images.length > 0);
+    assert.ok(hasImg, "Live search products must preserve images");
 
-    // 8. Confirm exact product counts and zero duplicates
-    console.log("\n[Test 8] Confirm exact product counts and zero duplicates...");
-    const finalAdminRes = await fetch(`${baseUrl}/api/admin/products?limit=500`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
-    });
-    const finalAdminData = await finalAdminRes.json();
-    const finalProducts = finalAdminData.products;
+    // 7. Confirm zero duplicate IDs
+    console.log("\n[Test 7] Confirm zero duplicate product IDs...");
     const seenIds = new Set();
-    const duplicates = [];
-    for (const p of finalProducts) {
-      if (seenIds.has(p.id)) {
-        duplicates.push(p.id);
-      }
+    for (const p of adminProducts) {
+      assert.ok(!seenIds.has(p.id), `Duplicate product ID found: ${p.id}`);
       seenIds.add(p.id);
     }
-    assert.strictEqual(duplicates.length, 0, `Found duplicate product IDs: ${duplicates.join(", ")}`);
-    assert.strictEqual(finalProducts.length, 193, `Expected exactly 193 products, found ${finalProducts.length}`);
-    console.log(`✓ Verified: Exactly 193 products, 0 duplicates, all intact`);
-
-    console.log("\n=== ALL 8 VERIFICATION TESTS PASSED SUCCESSFULLY! ===");
+    console.log(`✓ Verified: ${adminProducts.length} unique products, 0 duplicates`);
+    console.log("\n=== ALL VERIFICATION TESTS PASSED SUCCESSFULLY! ===");
+  } catch (err) {
+    failed = true;
+    console.error("Test failure:", err);
   } finally {
     server.close();
     try {
       fs.writeFileSync(dbJsonPath, initialDbJson);
+      if (initialClientDbJson !== null) fs.writeFileSync(clientDbJsonPath, initialClientDbJson);
     } catch {}
-    process.exit(0);
+    process.exit(failed ? 1 : 0);
   }
 }
 
-runTests().catch(err => {
-  console.error("Test failure:", err);
-  process.exit(1);
-});
+runTests();

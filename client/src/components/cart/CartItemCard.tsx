@@ -48,14 +48,12 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
       })}`
     : formatPrice((product.basePrice || 0) * quantity);
 
-  // Extract clean product image only if product reviewStatus is CORRECT (never fall back to unapproved/stock image)
-  const isApprovedImage = !product.reviewStatus || product.reviewStatus === "CORRECT";
-  const rawItemImage = isApprovedImage
-    ? (Array.isArray(product.images) && extractImageUrl(product.images[0])) ||
-      extractImageUrl(product.primaryImage) ||
-      (Array.isArray(product.galleryImages) && extractImageUrl(product.galleryImages[0])) ||
-      ""
-    : "";
+  // Extract clean product image regardless of reviewStatus (visibility is independent of review status)
+  const rawItemImage =
+    (Array.isArray(product.images) && extractImageUrl(product.images[0])) ||
+    extractImageUrl(product.primaryImage) ||
+    (Array.isArray(product.galleryImages) && extractImageUrl(product.galleryImages[0])) ||
+    "";
   const itemImage = rawItemImage ? optimizeCloudinaryUrl(rawItemImage, 600) : "";
 
   const availableStock =

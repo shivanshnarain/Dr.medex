@@ -421,22 +421,11 @@ module.exports = {
     let list = [...state.products];
     if (!filters.includeInactive) {
       list = list.filter(p => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired && p.inCatalogue !== false);
-      // Hide products whose category is inactive; active products remain available even if images pending approval
+      // Hide products whose category is inactive; reviewStatus and image visibility remain independent
       list = list.filter(p => {
         const cat = state.categories.find(c => c.id === p.category || c.slug === p.category);
         if (cat && (cat.status === "INACTIVE" || cat.active === false)) return false;
         return true;
-      }).map(p => {
-        if (p.reviewStatus === "CORRECT") return p;
-        return {
-          ...p,
-          primaryImage: "",
-          images: [],
-          galleryImages: [],
-          managedCloudinaryImages: [],
-          thumbnail: "",
-          alternateImages: []
-        };
       });
     }
     if (filters.reviewStatus && filters.reviewStatus !== "ALL" && filters.reviewStatus !== "all") {

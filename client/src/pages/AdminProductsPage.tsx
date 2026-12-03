@@ -21,9 +21,7 @@ import {
   Cloud,
   Database,
   Sparkles,
-  AlertTriangle,
-  Upload,
-  ImageOff
+  AlertTriangle
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { DeleteProductModal } from "../components/admin/DeleteProductModal";
@@ -162,14 +160,6 @@ export const AdminProductsPage: React.FC = () => {
   const [sectionCascadeConfirm, setSectionCascadeConfirm] = useState(false);
   const [sectionCascadeAcknowledged, setSectionCascadeAcknowledged] = useState(false);
   const [isSavingSection, setIsSavingSection] = useState(false);
-
-  // Manual Image Upload & Approval Modal state (triggered when marking NEEDS_EDITING / PENDING product as CORRECT)
-  const [correctUploadProduct, setCorrectUploadProduct] = useState<Product | null>(null);
-  const [correctUploadFiles, setCorrectUploadFiles] = useState<
-    { filename: string; mimeType: string; dataUrl: string; sizeBytes: number }[]
-  >([]);
-  const [correctUploadError, setCorrectUploadError] = useState<string | null>(null);
-  const [isSubmittingCorrectUpload, setIsSubmittingCorrectUpload] = useState(false);
 
   const handleAddSectionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -822,97 +812,9 @@ export const AdminProductsPage: React.FC = () => {
     }
   };
 
-  const openManualApprovalModal = (product: Product) => {
-    setActiveReviewPopoverId(null);
-    setCorrectUploadProduct(product);
-    setCorrectUploadFiles([]);
-    setCorrectUploadError(null);
-  };
-
-  const handleSelectApprovalFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    setCorrectUploadError(null);
-    const readPromises = Array.from(fileList).map(
-      (file) =>
-        new Promise<{ filename: string; mimeType: string; dataUrl: string; sizeBytes: number }>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () =>
-            resolve({
-              filename: file.name,
-              mimeType: file.type || "image/jpeg",
-              dataUrl: String(reader.result || ""),
-              sizeBytes: file.size
-            });
-          reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-          reader.readAsDataURL(file);
-        })
-    );
-    try {
-      const loaded = await Promise.all(readPromises);
-      setCorrectUploadFiles((prev) => [...prev, ...loaded]);
-    } catch (err: any) {
-      setCorrectUploadError(err.message || "Failed to read selected image file(s).");
-    }
-    e.target.value = "";
-  };
-
-  const handleSubmitCorrectWithUpload = async () => {
-    if (!correctUploadProduct || isSubmittingCorrectUpload) return;
-    if (correctUploadFiles.length === 0) {
-      setCorrectUploadError("Please select at least one approved product image (1024 × 1536 px) before saving.");
-      return;
-    }
-
-    setIsSubmittingCorrectUpload(true);
-    setCorrectUploadError(null);
-    try {
-      const res = await adminFetch(`/api/admin/products/${correctUploadProduct.id}/review`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          reviewStatus: "CORRECT",
-          uploadedFiles: correctUploadFiles.map((f) => ({
-            imageBase64: f.dataUrl,
-            filename: f.filename,
-            mimeType: f.mimeType,
-            altText: correctUploadProduct.title || correctUploadProduct.productName || "Product"
-          }))
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success && data.product) {
-        setProducts((prev) => {
-          const updated = { ...correctUploadProduct, ...data.product, reviewStatus: "CORRECT" };
-          const others = prev.filter((item) => item.id !== correctUploadProduct.id);
-          const next = [updated, ...others];
-          try {
-            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
-          } catch {}
-          return next;
-        });
-        invalidateProductCaches();
-        showToast(
-          "success",
-          `Approved and published ${correctUploadFiles.length} image(s) as Correct.`,
-          `✓ "${correctUploadProduct.title || correctUploadProduct.productName}"`
-        );
-        setCorrectUploadProduct(null);
-        setCorrectUploadFiles([]);
-      } else {
-        setCorrectUploadError(data.message || "Upload or approval failed. Review status was not changed.");
-      }
-    } catch (err: any) {
-      setCorrectUploadError(err.message || "Network error uploading approved product image.");
-    } finally {
-      setIsSubmittingCorrectUpload(false);
-    }
-  };
-
   /**
    * Set Review Status (CORRECT, NEEDS_EDITING, PENDING)
-   * - Requires manual image upload when approving a product with no images
-   * - Removes DB references & exclusively owned Cloudinary assets on NEEDS_EDITING / PENDING
+   * Preserves existing product images across all review statuses.
    */
   const handleSetReviewStatus = async (
     product: Product,
@@ -921,17 +823,8 @@ export const AdminProductsPage: React.FC = () => {
   ) => {
     if (reviewUpdatingId === product.id) return;
 
-    // Require explicit manual upload when marking an unapproved / image-empty product as Correct
-    const hasCurrentImages =
-      (Array.isArray(product.images) && product.images.length > 0) ||
-      Boolean(product.primaryImage);
-    if (status === "CORRECT" && (!hasCurrentImages || product.reviewStatus !== "CORRECT")) {
-      openManualApprovalModal(product);
-      return;
-    }
-
     setReviewUpdatingId(product.id);
-    setPendingReviewAction(status === "CORRECT" ? "UPLOADING" : "UPDATING");
+    setPendingReviewAction("UPDATING");
     setActiveReviewPopoverId(null);
 
     try {
@@ -972,7 +865,6 @@ export const AdminProductsPage: React.FC = () => {
 
         const prodTitle = product.title || product.productName;
         const mongo = data.mongo;
-        const cleanup = data.mediaCleanup;
         const statusLabel =
           status === "CORRECT"
             ? "Correct"
@@ -986,25 +878,13 @@ export const AdminProductsPage: React.FC = () => {
             `Review status saved as "${statusLabel}". MongoDB Atlas update queued: ${mongo.error || "connection in cooldown"}.`,
             `"${prodTitle}"`
           );
-        } else if (cleanup && cleanup.errorCount > 0) {
-          showToast(
-            "warning",
-            `Status set to "${statusLabel}" and DB images removed, but ${cleanup.errorCount} asset(s) queued for storage retry.`,
-            `"${prodTitle}"`
-          );
         } else {
-          const extra =
-            cleanup && (cleanup.deletedCount > 0 || cleanup.preservedCount > 0)
-              ? ` (${cleanup.deletedCount} storage asset(s) deleted, ${cleanup.preservedCount} shared preserved)`
-              : "";
           showToast(
             "success",
-            `Review status saved as "${statusLabel}".${extra}`,
+            `Review status saved as "${statusLabel}". Catalogue updated.`,
             `✓ "${prodTitle}"`
           );
         }
-      } else if (data.requireImageUpload) {
-        openManualApprovalModal(product);
       } else {
         showToast("error", data.message || "Failed to update review status.", "Review Update Failed");
       }
@@ -1542,7 +1422,7 @@ export const AdminProductsPage: React.FC = () => {
                     }}
                   />
                 ) : (
-                  <ImageOff size={16} className="text-neutral-400" />
+                  <Package size={18} className="text-neutral-400" />
                 )}
               </div>
 
@@ -2654,134 +2534,6 @@ export const AdminProductsPage: React.FC = () => {
         onConfirmPermanentDelete={handleConfirmPermanentDelete}
         onArchiveProduct={handleArchiveProduct}
       />
-
-      {/* Manual Image Upload & Approval Modal (Required when marking product as Correct) */}
-      {correctUploadProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs animate-in fade-in">
-          <div className="bg-white text-neutral-900 rounded-2xl max-w-lg w-full p-6 border border-neutral-300 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between border-b border-neutral-200 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
-                  <Upload size={16} className="text-[#15803D]" />
-                  <span>Upload Approved Image &amp; Mark Correct</span>
-                </h3>
-                <p className="text-[11px] text-neutral-500 font-mono mt-0.5 truncate max-w-sm">
-                  {correctUploadProduct.title || correctUploadProduct.productName} (
-                  {correctUploadProduct.sku || (correctUploadProduct as any).SKU || "SKU"})
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isSubmittingCorrectUpload}
-                onClick={() => setCorrectUploadProduct(null)}
-                className="text-neutral-400 hover:text-black p-1 cursor-pointer disabled:opacity-50"
-                aria-label="Close upload modal"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px] text-emerald-900 space-y-1">
-              <div className="font-bold">Manual Image Approval Policy</div>
-              <p>
-                Previously deleted images are never restored automatically. Upload an approved image (exact{" "}
-                <strong className="font-mono">1024 × 1536 px</strong>, 2:3 ratio) to publish this product with an image on the storefront.
-              </p>
-            </div>
-
-            <div>
-              <label className="block w-full p-4 rounded-xl border-2 border-dashed border-neutral-300 hover:border-[#7AA05A] bg-neutral-50 text-center cursor-pointer transition-colors">
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/avif"
-                  multiple
-                  onChange={handleSelectApprovalFiles}
-                  disabled={isSubmittingCorrectUpload}
-                  className="hidden"
-                />
-                <Upload size={20} className="mx-auto text-[#2D5A4A] mb-1.5" />
-                <span className="text-xs font-bold text-neutral-800 block">
-                  Select Approved Product Image(s)
-                </span>
-                <span className="text-[10px] text-neutral-500 mt-0.5 block">
-                  JPEG, PNG, WEBP, AVIF · 1024 × 1536 px
-                </span>
-              </label>
-            </div>
-
-            {correctUploadFiles.length > 0 && (
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {correctUploadFiles.map((f, idx) => (
-                  <div
-                    key={`${f.filename}-${idx}`}
-                    className="flex items-center justify-between gap-3 p-2 rounded-lg border border-neutral-200 bg-white text-xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={f.dataUrl}
-                        alt={f.filename}
-                        className="w-10 h-12 object-cover rounded border border-neutral-200 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-semibold text-neutral-900 truncate">{f.filename}</div>
-                        <div className="text-[10px] text-neutral-500 font-mono">
-                          {(f.sizeBytes / 1024).toFixed(1)} KB {idx === 0 ? "· Primary" : ""}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isSubmittingCorrectUpload}
-                      onClick={() =>
-                        setCorrectUploadFiles((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="text-neutral-400 hover:text-red-600 p-1 cursor-pointer"
-                      aria-label="Remove file"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {correctUploadError && (
-              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                {correctUploadError}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-neutral-200">
-              <button
-                type="button"
-                disabled={isSubmittingCorrectUpload}
-                onClick={() => setCorrectUploadProduct(null)}
-                className="px-3.5 py-2 border border-neutral-300 text-neutral-700 rounded-lg text-xs font-bold hover:bg-neutral-100 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isSubmittingCorrectUpload || correctUploadFiles.length === 0}
-                onClick={handleSubmitCorrectWithUpload}
-                className="px-4 py-2 bg-[#15803D] hover:bg-[#166534] text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
-              >
-                {isSubmittingCorrectUpload ? (
-                  <>
-                    <RefreshCw size={12} className="animate-spin" />
-                    <span>Uploading &amp; Approving...</span>
-                  </>
-                ) : (
-                  <>
-                    <Check size={12} />
-                    <span>Upload &amp; Mark Correct</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Review Note Modal */}
       {reviewModalProduct && (

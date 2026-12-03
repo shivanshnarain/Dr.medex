@@ -15,6 +15,10 @@ const adminRouter = require("../routes/admin");
 
 async function runTests() {
   console.log("🚀 Running Global Map, Dynamic Footer CMS & Cleanup Verification Suite...\n");
+  const dbJsonPath = path.join(__dirname, "../data/db.json");
+  const clientDbJsonPath = path.join(__dirname, "../../client/server/data/db.json");
+  const initialDbJson = fs.readFileSync(dbJsonPath, "utf8");
+  const initialClientDbJson = fs.existsSync(clientDbJsonPath) ? fs.readFileSync(clientDbJsonPath, "utf8") : null;
   let passed = 0;
   let failed = 0;
 
@@ -128,6 +132,8 @@ async function runTests() {
     await new Promise((resolve) => server.listen(0, resolve));
     const port = server.address().port;
 
+    const origGetCategoriesAsync = store.getCategoriesAsync;
+    store.getCategoriesAsync = async (includeInactive = false) => store.getCategories(includeInactive);
     try {
       const catSlug = `temp-test-footer-${Date.now()}`;
       const catId = catSlug;
@@ -165,6 +171,7 @@ async function runTests() {
       const removeIdx = allCats.findIndex((c) => c.id === catId);
       if (removeIdx !== -1) allCats.splice(removeIdx, 1);
     } finally {
+      store.getCategoriesAsync = origGetCategoriesAsync;
       server.close();
     }
   });
@@ -184,9 +191,11 @@ async function runTests() {
     );
     assert.ok(res.markets.some((m) => m.code === "SE" && m.currency === "EUR"));
 
-    // Mode 2 Market Price Override test on temporary clone of a real active product
+    // Mode 2 Market Price Override test on temporary clone of a real active in-stock product
     const dbProducts = store.getProducts({ includeInactive: true });
-    const sample = dbProducts.find((p) => p.basePrice > 0 && (p.status || "ACTIVE") === "ACTIVE" && p.reviewStatus === "CORRECT");
+    const sample = dbProducts.find(
+      (p) => p.basePrice > 0 && (p.status || "ACTIVE") === "ACTIVE" && Number(p.stock ?? p.stockQuantity ?? 0) >= 5
+    );
     assert.ok(sample);
     const originalOverrides = sample.marketPrices;
     store.updateProduct(sample.id, {
@@ -369,6 +378,9 @@ async function runTests() {
     currencySvc._resetForTest();
   });
 
+  await new Promise((r) => setTimeout(r, 150));
+  fs.writeFileSync(dbJsonPath, initialDbJson);
+  if (initialClientDbJson !== null) fs.writeFileSync(clientDbJsonPath, initialClientDbJson);
   console.log(`\n📊 Summary: ${passed} passed, ${failed} failed.`);
   if (failed > 0) process.exit(1);
   process.exit(0);

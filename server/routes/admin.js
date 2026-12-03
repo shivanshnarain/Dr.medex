@@ -1811,25 +1811,13 @@ router.get("/download-image", requireAdmin, async (req, res) => {
   }
 });
 
-const inFlightProductReviewOps = new Set();
-
 /**
- * Update Admin Review Status (CORRECT, NEEDS_EDITING, PENDING)
- * - Enforces manual image upload when transitioning empty/unapproved products to CORRECT
- * - Removes DB image references and deletes exclusively owned Cloudinary assets when set to NEEDS_EDITING or PENDING
+ * Update Admin Review Status (CORRECT, NEEDS_EDITING, PENDING) with optional review note
+ * Review status and product image visibility are completely independent: changing review status NEVER deletes or hides images.
  */
 router.put("/products/:id/review", requireAdmin, async (req, res) => {
-  const lockKey = String(req.params.id || "").trim().toLowerCase();
-  if (inFlightProductReviewOps.has(lockKey)) {
-    return res.status(409).json({
-      success: false,
-      message: "A review status or image operation is already in progress for this product. Please wait."
-    });
-  }
-  inFlightProductReviewOps.add(lockKey);
-
   try {
-    let { reviewStatus, reviewNote, imageBase64, filename, mimeType, uploadedFiles } = req.body;
+    let { reviewStatus, reviewNote } = req.body;
     if (reviewStatus === "NOT_YET_REVIEWED" || reviewStatus === "NOT_REVIEWED") {
       reviewStatus = "PENDING";
     }
@@ -1875,204 +1863,40 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
       updatedAt: nowIso
     };
 
-    let mediaCleanup = null;
-    const newlyUploadedPublicIds = [];
-
     if (reviewStatus === "CORRECT") {
-      // Collect any newly submitted manual upload files (single or multi)
-      const incomingFiles = [];
-      if (Array.isArray(uploadedFiles) && uploadedFiles.length > 0) {
-        uploadedFiles.forEach((f, idx) => {
-          const data = f?.imageBase64 || f?.dataUrl || f?.data || f?.image;
-          if (data) {
-            incomingFiles.push({
-              data,
-              filename: f.filename || `approved_${idx + 1}.jpg`,
-              mimeType: f.mimeType || "image/jpeg",
-              altText: f.altText || existing.title || existing.productName || "Product"
-            });
-          }
-        });
-      } else if (imageBase64) {
-        incomingFiles.push({
-          data: imageBase64,
-          filename: filename || "approved_primary.jpg",
-          mimeType: mimeType || "image/jpeg",
-          altText: existing.title || existing.productName || "Product"
-        });
-      }
-
-      if (incomingFiles.length > 0) {
-        const uploadedObjs = [];
-        try {
-          for (const fileItem of incomingFiles) {
-            const up = await mediaService.uploadProductImage(
-              fileItem.data,
-              fileItem.filename,
-              fileItem.mimeType,
-              existing.id,
-              fileItem.altText
-            );
-            if (!up || !up.url) {
-              throw new Error("Image upload failed to return a valid URL.");
-            }
-            if (up.publicId) newlyUploadedPublicIds.push(up.publicId);
-            uploadedObjs.push(up);
-          }
-        } catch (uploadErr) {
-          // Roll back any partial uploads from this failed batch cleanly
-          for (const pid of newlyUploadedPublicIds) {
-            try {
-              const cloudinary = require("cloudinary").v2;
-              await cloudinary.uploader.destroy(pid, { invalidate: true });
-            } catch {}
-          }
-          return res.status(400).json({
-            success: false,
-            code: uploadErr.code || "IMAGE_UPLOAD_FAILED",
-            dimensions: uploadErr.dimensions || null,
-            required: uploadErr.required || { width: 1024, height: 1536 },
-            message: uploadErr.message || "Image upload failed."
-          });
-        }
-
-        const existingValidUrls = Array.isArray(existing.images)
-          ? existing.images.map((i) => (typeof i === "string" ? i : i?.url || i?.secureUrl || "").trim()).filter(Boolean)
-          : [];
-        const uploadedUrls = uploadedObjs.map((u) => u.url);
-        const mergedUrls = [...uploadedUrls, ...existingValidUrls.filter((u) => !uploadedUrls.includes(u))];
-        const primaryUrl = uploadedUrls[0];
-
-        updates.images = mergedUrls;
-        updates.primaryImage = primaryUrl;
-        updates.galleryImages = mergedUrls.map((u, idx) => ({
-          id: `${existing.id}-img-${idx + 1}`,
-          url: u,
-          altText: `${existing.title || existing.productName || "Product"} - Photo ${idx + 1}`,
-          isPrimary: u === primaryUrl,
-          publicId:
-            uploadedObjs.find((o) => o.url === u)?.publicId ||
-            imageResolver.extractCloudinaryPublicId(u) ||
-            null,
-          status: "active"
-        }));
-
-        const prevManaged = Array.isArray(existing.managedCloudinaryImages) ? existing.managedCloudinaryImages : [];
-        updates.managedCloudinaryImages = mergedUrls
-          .filter((u) => typeof u === "string" && u.includes("res.cloudinary.com"))
-          .map((u, idx) => {
-            const upMatch = uploadedObjs.find((o) => o.url === u);
-            const prevMatch = prevManaged.find((m) => m && (m.secureUrl === u || m.url === u));
-            return {
-              publicId:
-                upMatch?.publicId ||
-                prevMatch?.publicId ||
-                imageResolver.extractCloudinaryPublicId(u) ||
-                `cld_${existing.id}_${idx + 1}`,
-              secureUrl: u,
-              order: idx,
-              isPrimary: u === primaryUrl,
-              uploadState: "UPLOADED"
-            };
-          });
-        updates.cloudinarySyncStatus = "UPLOADED";
-        updates.cloudinaryLastSyncedAt = nowIso;
-      }
-
-      const finalImages = updates.images !== undefined ? updates.images : existing.images;
       const missing = [];
       if (!existing.title && !existing.productName) missing.push("title/name");
       if (!existing.sku && !existing.SKU) missing.push("sku");
       if (!existing.category) missing.push("category");
-      if (!finalImages || finalImages.length === 0) missing.push("images");
 
       if (missing.length > 0) {
-        const needsImage = missing.includes("images");
         return res.status(400).json({
           success: false,
-          code: needsImage ? "IMAGE_UPLOAD_REQUIRED" : "VALIDATION_FAILED",
-          requireImageUpload: needsImage,
-          message: needsImage
-            ? "Manual image upload required: select at least one approved product image before marking this product as Correct."
-            : `Cannot approve product: missing required fields (${missing.join(", ")})`
+          code: "VALIDATION_FAILED",
+          message: `Cannot approve product: missing required fields (${missing.join(", ")})`
         });
       }
       updates.approvedAt = nowIso;
       updates.approvedBy = req.admin.email;
-    } else {
-      // Transitioning to NEEDS_EDITING or PENDING (Not Yet Reviewed):
-      // 1. Delete exclusively owned Cloudinary assets (preserving shared assets & order history)
-      let allProductsForCheck = store.getProducts({ includeInactive: true }) || [];
-      let allOrdersForCheck = store.getOrders() || [];
-      if (mongoService.isConfigured()) {
-        try {
-          const [mProds, mClient] = await Promise.all([
-            mongoService.getProductsFromMongo({}),
-            mongoService.getClient()
-          ]);
-          if (Array.isArray(mProds) && mProds.length > 0) {
-            allProductsForCheck = mProds;
-          }
-          if (mClient) {
-            const db = mClient.db(process.env.MONGODB_DB || "drmedex");
-            allOrdersForCheck = await db.collection("orders").find({}, { projection: { items: 1 } }).toArray();
-          }
-        } catch {}
-      }
-
-      mediaCleanup = await cloudinaryService.deleteProductExclusivelyOwnedMedia(
-        existing,
-        allProductsForCheck,
-        allOrdersForCheck
-      );
-
-      if (mediaCleanup && mediaCleanup.errorCount > 0) {
-        await deletionService.recordPendingMediaDeletion({
-          productId: existing.id,
-          publicIds: mediaCleanup.errors.map((e) => e.publicId).filter(Boolean),
-          adminEmail: req.admin.email,
-          error: mediaCleanup.errors.map((e) => e.error || e.result).join("; ")
-        });
-      }
-
-      // 2. Clear all obsolete image references while preserving all non-image product attributes
-      updates.images = [];
-      updates.primaryImage = "";
-      updates.galleryImages = [];
-      updates.managedCloudinaryImages = [];
-      updates.thumbnail = "";
-      updates.alternateImages = [];
-      updates.originalImages = [];
-      updates.originalPrimaryImage = "";
-      updates.cloudinarySyncStatus =
-        mediaCleanup?.errorCount > 0 ? "REMOVAL_INCOMPLETE" : "REMOVED";
-      updates.cloudinaryLastSyncedAt = nowIso;
     }
 
-    // Persist to MongoDB FIRST when configured; never approve an unpersisted image
+    // Preserve all existing images across every review status change (independent of visibility)
     let mongoResult = null;
     if (mongoService.isConfigured()) {
       try {
         const candidateProduct = { ...existing, ...updates };
-        const mRes = await mongoService.upsertProduct(candidateProduct, req.admin.email);
+        const mRes = await mongoService.updateProductReviewStatus(
+          existing.id,
+          reviewStatus,
+          updates.reviewNote,
+          req.admin.email,
+          candidateProduct
+        );
         mongoResult = mRes;
         updates.mongoSyncStatus = mRes.status || "SYNCED";
         updates.mongoSyncedAt = nowIso;
       } catch (mErr) {
         console.error("MongoDB Atlas sync error:", mErr.message);
-        if (newlyUploadedPublicIds.length > 0) {
-          // Roll back newly uploaded Cloudinary assets so approved status is never orphaned
-          for (const pid of newlyUploadedPublicIds) {
-            try {
-              const cloudinary = require("cloudinary").v2;
-              await cloudinary.uploader.destroy(pid, { invalidate: true });
-            } catch {}
-          }
-          return res.status(500).json({
-            success: false,
-            message: `Database persistence failed after upload; rolled back uploaded asset(s): ${mongoService.sanitizeMongoError(mErr)}`
-          });
-        }
         mongoResult = { status: "SYNC_FAILED", error: mongoService.sanitizeMongoError(mErr) };
         updates.mongoSyncStatus = "SYNC_FAILED";
       }
@@ -2087,14 +1911,6 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
       fromStatus: previousReviewStatus,
       toStatus: reviewStatus,
       note: updates.reviewNote,
-      mediaCleanup: mediaCleanup
-        ? {
-            deletedCount: mediaCleanup.deletedCount,
-            preservedCount: mediaCleanup.preservedCount,
-            errorCount: mediaCleanup.errorCount
-          }
-        : null,
-      uploadedCount: newlyUploadedPublicIds.length,
       mongoStatus: mongoResult ? mongoResult.status : "NOT_CONFIGURED"
     });
 
@@ -2102,14 +1918,11 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
       success: true,
       message: `Product review status set to ${reviewStatus}`,
       product: updated,
-      mediaCleanup,
       mongo: mongoResult
     });
   } catch (err) {
     console.error("Update review status error:", err);
     res.status(500).json({ success: false, message: err.message });
-  } finally {
-    inFlightProductReviewOps.delete(lockKey);
   }
 });
 
@@ -2749,7 +2562,7 @@ router.put("/products/:id", requireAdmin, async (req, res) => {
         }
       }
     } else {
-      // Preserve existing canonical image state when reviewStatus stays CORRECT
+      // Preserve existing canonical image state regardless of reviewStatus
       const existingImages = Array.isArray(existing.images) && existing.images.length > 0
         ? existing.images.map(img => (typeof img === "string" ? img : (img?.url || img?.secureUrl || "")).trim()).filter(Boolean)
         : (existing.primaryImage ? [existing.primaryImage] : []);
@@ -2757,55 +2570,6 @@ router.put("/products/:id", requireAdmin, async (req, res) => {
       updates.primaryImage = existing.primaryImage || (existingImages[0] || "");
       updates.galleryImages = existing.galleryImages || [];
       updates.managedCloudinaryImages = existing.managedCloudinaryImages || [];
-    }
-
-    // Rule 3A & 3C across all categories: if reviewStatus becomes NEEDS_EDITING or PENDING,
-    // remove image references and safely delete exclusively owned unused storage assets.
-    if (!isNowCorrect && ((existing.images && existing.images.length > 0) || existing.primaryImage || (updates.images && updates.images.length > 0))) {
-      let allProdsForCheck = store.getProducts({ includeInactive: true }) || [];
-      let allOrdersForCheck = store.getOrders() || [];
-      if (mongoService.isConfigured()) {
-        try {
-          const [mProds, mClient] = await Promise.all([
-            mongoService.getProductsFromMongo({}),
-            mongoService.getClient()
-          ]);
-          if (Array.isArray(mProds) && mProds.length > 0) allProdsForCheck = mProds;
-          if (mClient) {
-            const db = mClient.db(process.env.MONGODB_DB || "drmedex");
-            allOrdersForCheck = await db.collection("orders").find({}, { projection: { items: 1 } }).toArray();
-          }
-        } catch {}
-      }
-      const combinedCandidate = {
-        ...existing,
-        images: [...(existing.images || []), ...(updates.images || [])],
-        primaryImage: existing.primaryImage || updates.primaryImage || "",
-        galleryImages: [...(existing.galleryImages || []), ...(updates.galleryImages || [])],
-        managedCloudinaryImages: [...(existing.managedCloudinaryImages || []), ...(updates.managedCloudinaryImages || [])]
-      };
-      const mediaCleanup = await cloudinaryService.deleteProductExclusivelyOwnedMedia(
-        combinedCandidate,
-        allProdsForCheck,
-        allOrdersForCheck
-      );
-      if (mediaCleanup && mediaCleanup.errorCount > 0) {
-        await deletionService.recordPendingMediaDeletion({
-          productId: existing.id,
-          publicIds: mediaCleanup.errors.map(e => e.publicId).filter(Boolean),
-          adminEmail: req.admin?.email || "SYSTEM_ADMIN",
-          error: mediaCleanup.errors.map(e => e.error || e.result).join("; ")
-        });
-      }
-      updates.images = [];
-      updates.primaryImage = "";
-      updates.galleryImages = [];
-      updates.managedCloudinaryImages = [];
-      updates.thumbnail = "";
-      updates.alternateImages = [];
-      updates.originalImages = [];
-      updates.originalPrimaryImage = "";
-      updates.cloudinarySyncStatus = mediaCleanup?.errorCount > 0 ? "REMOVAL_INCOMPLETE" : "REMOVED";
     }
 
     const updated = store.updateProduct(existing.id, updates);
