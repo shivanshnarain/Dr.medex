@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { X, ShoppingCart, Heart, ArrowRight, Check, FileText } from "lucide-react";
+import { X, ShoppingCart, Heart, ArrowRight, Check, FileText, Package } from "lucide-react";
 import { Product } from "../types";
 import { useCurrency } from "../context/CurrencyContext";
 import { useCart } from "../context/CartContext";
@@ -51,18 +51,28 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
             {/* Gallery Column */}
             <div>
               <div className="aspect-square bg-[#F9F9F9] rounded-xl overflow-hidden border border-[#EAEAEA] mb-3 relative flex items-center justify-center p-4">
-                <img
-                  src={optimizeCloudinaryUrl(extractImageUrl(product.images[activeImageIndex] || product.images[0]), 600)}
-                  alt={product.title}
-                  className="w-full h-full object-contain object-center transition-all duration-300"
-                />
+                {(!product.reviewStatus || product.reviewStatus === "CORRECT") &&
+                Array.isArray(product.images) &&
+                product.images.length > 0 ? (
+                  <img
+                    src={optimizeCloudinaryUrl(extractImageUrl(product.images[activeImageIndex] || product.images[0]), 600)}
+                    alt={product.title}
+                    className="w-full h-full object-contain object-center transition-all duration-300"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center text-neutral-400">
+                    <Package className="w-10 h-10 stroke-[1.2] text-neutral-300 mb-1.5" />
+                    <span className="text-xs font-semibold text-neutral-600">{product.brand || "DR.MEDEX"}</span>
+                    <span className="text-[11px] text-neutral-400 mt-0.5">Image Pending Review</span>
+                  </div>
+                )}
                 <span className="absolute top-3 left-3 bg-white/95 text-[#111111] text-3xs font-bold px-2.5 py-1 rounded-md border border-[#EAEAEA] tracking-wider">
                   ISO 13485 CERTIFIED
                 </span>
               </div>
 
               {/* Thumbnails */}
-              {product.images.length > 1 && (
+              {(!product.reviewStatus || product.reviewStatus === "CORRECT") && product.images.length > 1 && (
                 <div className="flex gap-2.5 items-center">
                   {product.images.map((img, idx) => {
                     const isSelected = activeImageIndex === idx;

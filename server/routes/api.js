@@ -22,6 +22,22 @@ const siteSettingsService = require("../services/siteSettingsService");
 
 const processedRzpWebhookEvents = new Set();
 
+function sanitizePublicProductForStorefront(product) {
+  if (!product || typeof product !== "object") return product;
+  if (product.reviewStatus === "CORRECT") return product;
+  return {
+    ...product,
+    primaryImage: "",
+    images: [],
+    galleryImages: [],
+    managedCloudinaryImages: [],
+    thumbnail: "",
+    alternateImages: [],
+    originalImages: [],
+    originalPrimaryImage: ""
+  };
+}
+
 // HEALTH
 router.get("/health", (req, res) => {
   res.json({ status: "ok", service: "DR.MEDEX Global API Server", time: new Date().toISOString() });
@@ -30,7 +46,7 @@ router.get("/health", (req, res) => {
 // PRODUCTS
 router.get("/products", async (req, res) => {
   try {
-    res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    res.set("Cache-Control", "no-store, max-age=0");
     const deletedIds = mongoService.isConfigured() ? await mongoService.getDeletedProductIds() : new Set();
     let list = [];
 
@@ -52,10 +68,8 @@ router.get("/products", async (req, res) => {
     }
 
     // Strictly ensure only active, non-archived products are on public storefront
+    // Products with Needs Editing / Not Yet Reviewed remain available by active/inactive setting without unapproved images
     list = list.filter(p => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired && p.inCatalogue !== false && !deletedIds.has(String(p.id)));
-
-    // Website visibility rule: ONLY CORRECT products display on the public storefront
-    list = list.filter(p => p.reviewStatus === "CORRECT");
 
     // Dynamic Inventory rule: If a product has zero available inventory, do not show it as an available product in customer-facing listing
     list = list.filter(p => {
@@ -68,9 +82,11 @@ router.get("/products", async (req, res) => {
       list = list.filter(p => p.subcategory === req.query.subcategory || (Array.isArray(p.subcategories) && p.subcategories.includes(req.query.subcategory)));
     }
 
+    const sanitizedList = list.map(sanitizePublicProductForStorefront);
+
     const isSummary = req.query.summary === "1" || req.query.summary === "true" || req.query.fields === "summary";
     const responseProducts = isSummary
-      ? list.map((p) => ({
+      ? sanitizedList.map((p) => ({
           id: p.id,
           slug: p.slug,
           title: p.title || p.productName || "",
@@ -104,7 +120,7 @@ router.get("/products", async (req, res) => {
           featured: p.featured,
           _isSummary: true
         }))
-      : list;
+      : sanitizedList;
 
     res.json({ success: true, count: responseProducts.length, products: responseProducts });
   } catch (err) {
@@ -114,7 +130,7 @@ router.get("/products", async (req, res) => {
 
 /**
  * Lightweight Randomized Homepage Showcase Endpoint
- * Returns N randomly selected active, non-deleted, CORRECT products without sending the full catalogue.
+ * Returns N randomly selected active, non-deleted products without unapproved images.
  */
 router.get("/products/random", async (req, res) => {
   try {
@@ -140,7 +156,7 @@ router.get("/products/random", async (req, res) => {
       list = store.getProducts({}).filter(p => !deletedIds.has(String(p.id)));
     }
 
-    // Strict storefront visibility & uniqueness filter
+    // Strict storefront visibility & uniqueness filter (active status controls publication; non-CORRECT strips images)
     const seenIds = new Set();
     const eligible = [];
     for (const p of list) {
@@ -148,9 +164,8 @@ router.get("/products/random", async (req, res) => {
       const pid = String(p.id);
       if (seenIds.has(pid) || deletedIds.has(pid)) continue;
       if ((p.status || "ACTIVE") !== "ACTIVE" || p.status === "ARCHIVED" || p.isRetired || p.inCatalogue === false) continue;
-      if (p.reviewStatus !== "CORRECT") continue;
       seenIds.add(pid);
-      eligible.push(p);
+      eligible.push(sanitizePublicProductForStorefront(p));
     }
 
     // Fisher-Yates shuffle on server
@@ -200,7 +215,7 @@ router.get("/products/random", async (req, res) => {
 
 router.get("/products/:slug", async (req, res) => {
   try {
-    res.set("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
+    res.set("Cache-Control", "no-store, max-age=0");
     const slugOrId = req.params.slug;
 
     let product = null;
@@ -231,15 +246,11 @@ router.get("/products/:slug", async (req, res) => {
       }
     }
 
-    if (!product || product.status === "ARCHIVED" || product.isRetired || product.inCatalogue === false) {
+    if (!product || (product.status || "ACTIVE") !== "ACTIVE" || product.status === "ARCHIVED" || product.isRetired || product.inCatalogue === false) {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
 
-    // Website visibility rule: ONLY CORRECT products are visible on the public storefront
-    if (product.reviewStatus !== "CORRECT") {
-      return res.status(404).json({ success: false, message: "Product not found" });
-    }
-    res.json({ success: true, product });
+    res.json({ success: true, product: sanitizePublicProductForStorefront(product) });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -304,7 +315,6 @@ router.get("/categories", async (req, res) => {
         p.status !== "ARCHIVED" &&
         !p.isRetired &&
         p.inCatalogue !== false &&
-        p.reviewStatus === "CORRECT" &&
         (Number(p.stock !== undefined ? p.stock : (p.stockQuantity !== undefined ? p.stockQuantity : 1)) > 0) &&
         p.stockStatus !== "OUT_OF_STOCK"
       );

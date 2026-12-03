@@ -175,8 +175,8 @@ export const ShopPage: React.FC = () => {
   const filteredProducts = useMemo(() => {
     let list = [...products];
 
-    // Website visibility rule: ONLY CORRECT products display on the public storefront
-    list = list.filter((p) => p.reviewStatus === "CORRECT");
+    // Published visibility rule: products remain available per active/inactive status
+    list = list.filter((p) => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired);
 
     // Dynamic Inventory rule: If a product has zero available inventory, do not show it as an available product in customer-facing listing
     list = list.filter((p) => {

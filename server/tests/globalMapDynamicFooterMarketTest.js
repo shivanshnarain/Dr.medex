@@ -184,14 +184,16 @@ async function runTests() {
     );
     assert.ok(res.markets.some((m) => m.code === "SE" && m.currency === "EUR"));
 
-    // Mode 2 Market Price Override test on temporary clone of a real product
-    const dbProducts = store.getProducts(true);
-    const sample = dbProducts.find((p) => p.basePrice > 0);
+    // Mode 2 Market Price Override test on temporary clone of a real active product
+    const dbProducts = store.getProducts({ includeInactive: true });
+    const sample = dbProducts.find((p) => p.basePrice > 0 && (p.status || "ACTIVE") === "ACTIVE" && p.reviewStatus === "CORRECT");
     assert.ok(sample);
     const originalOverrides = sample.marketPrices;
-    sample.marketPrices = {
-      GB: { price: 777.5, currency: "GBP" }
-    };
+    store.updateProduct(sample.id, {
+      marketPrices: {
+        GB: { price: 777.5, currency: "GBP" }
+      }
+    });
 
     try {
       const calcGB = orderService.validateAndCalculateOrder({
@@ -215,7 +217,7 @@ async function runTests() {
       assert.strictEqual(calcUS.items[0].pricingMode, "FX_CONVERTED");
       assert.strictEqual(calcUS.pricing.currency, "USD");
     } finally {
-      sample.marketPrices = originalOverrides;
+      store.updateProduct(sample.id, { marketPrices: originalOverrides });
     }
 
     // Restore default markets list cleanly

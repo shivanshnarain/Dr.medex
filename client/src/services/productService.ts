@@ -63,6 +63,32 @@ let categoriesInFlight: Promise<{ categories: Category[]; isFallback: boolean }>
 const productBySlugInFlight = new Map<string, Promise<{ product: Product | null; isFallback: boolean }>>();
 const categoryProductsInFlight = new Map<string, Promise<Product[]>>();
 
+export function invalidateProductCaches(): void {
+  memoryProductsCache = null;
+  lastProductsFetchTime = 0;
+  memoryCategoriesCache = null;
+  lastCategoriesFetchTime = 0;
+  memoryProductBySlugCache.clear();
+  memoryCategoryProductsCache.clear();
+  sessionRandomShowcaseCache = null;
+  clearSessionCaches();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("drmedex_catalogue_updated"));
+  }
+}
+
+function sanitizePublicProduct(p: Product): Product {
+  if (!p || typeof p !== "object") return p;
+  if (p.reviewStatus === "CORRECT") return p;
+  return {
+    ...p,
+    primaryImage: "",
+    images: [],
+    galleryImages: [],
+    managedCloudinaryImages: []
+  } as Product;
+}
+
 // On-demand lazy loader for fallbackProducts.json (split out of initial entry bundle)
 let fallbackProductsPromise: Promise<Product[]> | null = null;
 let loadedFallbackProducts: Product[] | null = null;
@@ -259,13 +285,11 @@ export async function getProducts(
     }
 
     const fallbackList = await getFallbackProducts();
-    const activeFallback = fallbackList.filter((p) => {
-      if ((p.status || "ACTIVE") !== "ACTIVE") return false;
-      if (p.reviewStatus !== "CORRECT") return false;
-      return true;
-    });
+    const activeFallback = fallbackList
+      .filter((p) => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired)
+      .map(sanitizePublicProduct);
     return {
-      products: activeFallback.length > 0 ? activeFallback : fallbackList,
+      products: activeFallback.length > 0 ? activeFallback : fallbackList.map(sanitizePublicProduct),
       isFallback: true,
       error: "Live product server synchronizing"
     };
@@ -495,11 +519,13 @@ export async function getProductsByCategory(
     }
 
     const fallbackList = await getFallbackProducts();
-    return fallbackList.filter(
-      (p) =>
-        (p.category === categorySlug || p.category?.toLowerCase() === cleanCat) &&
-        p.reviewStatus === "CORRECT"
-    );
+    return fallbackList
+      .filter(
+        (p) =>
+          (p.status || "ACTIVE") === "ACTIVE" &&
+          (p.category === categorySlug || p.category?.toLowerCase() === cleanCat)
+      )
+      .map(sanitizePublicProduct);
   })();
 
   const wrapped = run.finally(() => {
@@ -527,9 +553,8 @@ function dedupeAndFilterActive(list: Product[], limit: number): Product[] {
     const pid = String(p.id);
     if (seen.has(pid)) continue;
     if ((p.status || "ACTIVE") !== "ACTIVE" || p.status === "ARCHIVED" || p.isRetired) continue;
-    if (p.reviewStatus && p.reviewStatus !== "CORRECT") continue;
     seen.add(pid);
-    out.push(p);
+    out.push(sanitizePublicProduct(p));
     if (out.length >= limit) break;
   }
   return out;

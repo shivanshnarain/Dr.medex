@@ -421,13 +421,22 @@ module.exports = {
     let list = [...state.products];
     if (!filters.includeInactive) {
       list = list.filter(p => (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired && p.inCatalogue !== false);
-      // Hide products whose category is inactive
+      // Hide products whose category is inactive; active products remain available even if images pending approval
       list = list.filter(p => {
         const cat = state.categories.find(c => c.id === p.category || c.slug === p.category);
         if (cat && (cat.status === "INACTIVE" || cat.active === false)) return false;
-        // Website visibility rule: ONLY CORRECT products display on the public storefront
-        if (p.reviewStatus !== "CORRECT") return false;
         return true;
+      }).map(p => {
+        if (p.reviewStatus === "CORRECT") return p;
+        return {
+          ...p,
+          primaryImage: "",
+          images: [],
+          galleryImages: [],
+          managedCloudinaryImages: [],
+          thumbnail: "",
+          alternateImages: []
+        };
       });
     }
     if (filters.reviewStatus && filters.reviewStatus !== "ALL" && filters.reviewStatus !== "all") {

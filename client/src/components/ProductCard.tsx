@@ -82,8 +82,11 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryImgRef = useRef<HTMLImageElement>(null);
 
-  // Authoritative Full Image List Resolution (keeps raw URL + standardized 600w card URL)
+  // Authoritative Full Image List Resolution (blocks unapproved images if reviewStatus != CORRECT)
   const allImages = useMemo(() => {
+    if (product.reviewStatus && product.reviewStatus !== "CORRECT") {
+      return [];
+    }
     const list: { raw: string; src: string; srcSet?: string }[] = [];
     const seen = new Set<string>();
 

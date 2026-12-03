@@ -653,20 +653,18 @@ async function deleteProductExclusivelyOwnedMedia(product, allProducts = [], ord
     });
   }
 
-  // 4. Canonical Cloudinary URLs strictly matching the canonical app upload path (dr-medex/...)
+  // 4. Canonical Cloudinary URLs across all product image fields (primary, images, gallery, thumbnail, alternateImages, originalImages)
   const allProductUrls = [];
   if (typeof product.primaryImage === "string") allProductUrls.push(product.primaryImage);
-  if (Array.isArray(product.images)) {
-    product.images.forEach(i => {
-      if (typeof i === "string") allProductUrls.push(i);
-      else if (i && typeof i.url === "string") allProductUrls.push(i.url);
-    });
-  }
-  if (Array.isArray(product.galleryImages)) {
-    product.galleryImages.forEach(g => {
-      const u = typeof g === "string" ? g : g?.url || g?.secureUrl;
-      if (typeof u === "string") allProductUrls.push(u);
-    });
+  if (typeof product.thumbnail === "string") allProductUrls.push(product.thumbnail);
+  if (typeof product.originalPrimaryImage === "string") allProductUrls.push(product.originalPrimaryImage);
+  for (const arr of [product.images, product.galleryImages, product.alternateImages, product.originalImages]) {
+    if (Array.isArray(arr)) {
+      arr.forEach(item => {
+        const u = typeof item === "string" ? item : item?.url || item?.secureUrl || item?.secure_url;
+        if (typeof u === "string") allProductUrls.push(u);
+      });
+    }
   }
 
   allProductUrls.forEach(url => {
@@ -686,11 +684,18 @@ async function deleteProductExclusivelyOwnedMedia(product, allProducts = [], ord
   for (const publicId of candidates) {
     // 1. Verify no OTHER product references this asset
     const isShared = allProducts.some(other => {
-      if (other.id === product.id) return false;
+      if (!other || other.id === product.id) return false;
       const otherManaged = Array.isArray(other.managedCloudinaryImages) ? other.managedCloudinaryImages : [];
-      if (otherManaged.some(m => m.publicId === publicId)) return true;
-      const otherUrls = [other.primaryImage, ...(other.images || [])];
-      return otherUrls.some(u => typeof u === "string" && u.includes(publicId));
+      if (otherManaged.some(m => m && m.publicId === publicId)) return true;
+      const oUrls = [
+        other.primaryImage,
+        other.thumbnail,
+        other.originalPrimaryImage,
+        ...(Array.isArray(other.images) ? other.images : []),
+        ...(Array.isArray(other.galleryImages) ? other.galleryImages.map(g => typeof g === "string" ? g : g?.url || g?.secureUrl) : []),
+        ...(Array.isArray(other.alternateImages) ? other.alternateImages : [])
+      ];
+      return oUrls.some(u => typeof u === "string" && u.includes(publicId));
     });
 
     if (isShared) {

@@ -1,6 +1,6 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { Plus, Minus, Trash2 } from "lucide-react";
+import { Plus, Minus, Trash2, Package } from "lucide-react";
 import { CartItem } from "../../types";
 import { useCurrency } from "../../context/CurrencyContext";
 import { renderBrandTitle } from "../BrandTitle";
@@ -17,9 +17,6 @@ export interface CartItemCardProps {
   compact?: boolean;
   extraAction?: React.ReactNode;
 }
-
-const FALLBACK_IMAGE =
-  "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1000&q=80";
 
 export const CartItemCard: React.FC<CartItemCardProps> = ({
   item,
@@ -51,13 +48,15 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
       })}`
     : formatPrice((product.basePrice || 0) * quantity);
 
-  // Extract clean product image with robust fallback and Cloudinary optimization
-  const rawItemImage =
-    (Array.isArray(product.images) && extractImageUrl(product.images[0])) ||
-    extractImageUrl(product.primaryImage) ||
-    (Array.isArray(product.galleryImages) && extractImageUrl(product.galleryImages[0])) ||
-    FALLBACK_IMAGE;
-  const itemImage = optimizeCloudinaryUrl(rawItemImage, 600) || FALLBACK_IMAGE;
+  // Extract clean product image only if product reviewStatus is CORRECT (never fall back to unapproved/stock image)
+  const isApprovedImage = !product.reviewStatus || product.reviewStatus === "CORRECT";
+  const rawItemImage = isApprovedImage
+    ? (Array.isArray(product.images) && extractImageUrl(product.images[0])) ||
+      extractImageUrl(product.primaryImage) ||
+      (Array.isArray(product.galleryImages) && extractImageUrl(product.galleryImages[0])) ||
+      ""
+    : "";
+  const itemImage = rawItemImage ? optimizeCloudinaryUrl(rawItemImage, 600) : "";
 
   const availableStock =
     typeof product.stock === "number"
@@ -69,22 +68,26 @@ export const CartItemCard: React.FC<CartItemCardProps> = ({
 
   return (
     <div className="flex gap-3 sm:gap-4 items-start py-2.5 group w-full">
-      {/* LEFT SIDE — PRODUCT IMAGE: Natural Intrinsic Proportions (no square box/frame, rounded corners on image itself) */}
+      {/* LEFT SIDE — PRODUCT IMAGE or Clean Image Pending Placeholder */}
       <Link
         to={`/product/${product.slug}`}
         onClick={onItemClick}
         className="shrink-0 block self-start max-w-[80px] sm:max-w-[100px] flex items-center justify-center"
       >
-        <img
-          src={itemImage}
-          alt={product.title}
-          loading="lazy"
-          decoding="async"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src = FALLBACK_IMAGE;
-          }}
-          className="max-h-20 sm:max-h-24 w-auto h-auto max-w-full object-contain rounded-lg"
-        />
+        {itemImage ? (
+          <img
+            src={itemImage}
+            alt={product.title}
+            loading="lazy"
+            decoding="async"
+            className="max-h-20 sm:max-h-24 w-auto h-auto max-w-full object-contain rounded-lg"
+          />
+        ) : (
+          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg bg-neutral-50 border border-dashed border-neutral-200 flex flex-col items-center justify-center text-neutral-400 p-1">
+            <Package size={18} className="text-neutral-300" />
+            <span className="text-[9px] text-neutral-400 mt-0.5 text-center leading-tight">Pending</span>
+          </div>
+        )}
       </Link>
 
       {/* RIGHT SIDE — PRODUCT DETAILS */}

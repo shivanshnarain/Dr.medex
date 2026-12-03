@@ -627,9 +627,12 @@ export const ProductDetailPage: React.FC = () => {
     };
   }, []);
 
-  // Authoritative canonical current gallery resolution: include every saved photograph preserving order
+  // Authoritative canonical current gallery resolution: strictly blocks unapproved images (non-CORRECT)
   const productImages = React.useMemo(() => {
     if (!product) return [];
+    if (product.reviewStatus && product.reviewStatus !== "CORRECT") {
+      return [];
+    }
     const extractUrl = (item: any): string => {
       if (!item) return "";
       if (typeof item === "string") return item.trim();
@@ -1291,7 +1294,15 @@ export const ProductDetailPage: React.FC = () => {
                     WebkitOverflowScrolling: "touch"
                   }}
                 >
-                  {productImages.map((imgUrl, idx) => {
+                  {productImages.length === 0 ? (
+                    <div className="w-full aspect-square bg-neutral-50 border border-dashed border-neutral-200 rounded-[12px] flex flex-col items-center justify-center text-neutral-400 p-8">
+                      <Package className="w-12 h-12 stroke-[1.2] text-neutral-300 mb-2" />
+                      <span className="text-sm font-semibold text-neutral-600">
+                        {product.brand || "DR.MEDEX"}
+                      </span>
+                      <span className="text-xs text-neutral-400 mt-1">Image Pending Review</span>
+                    </div>
+                  ) : productImages.map((imgUrl, idx) => {
                     const isPrimarySlide = idx === 0;
                     const shouldRenderImg = isPrimarySlide || allowSecondaryLoads || activeImageIndex > 0;
                     const slideSrc = optimizeCloudinaryUrl(imgUrl, 900);

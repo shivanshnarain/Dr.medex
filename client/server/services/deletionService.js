@@ -1312,6 +1312,154 @@ async function deleteOrphanedAssets(publicIds, adminEmail = "ADMIN") {
 }
 
 /**
+ * Record failed or interrupted media deletion cleanly in memory & MongoDB recovery store
+ */
+async function recordPendingMediaDeletion({ productId, publicIds = [], adminEmail = "ADMIN", error = "" }) {
+  const opId = `MEDIA-${productId}-${Date.now()}`;
+  const entry = {
+    opId,
+    type: "MEDIA_ASSET_DELETION",
+    targetId: String(productId),
+    publicIds: Array.isArray(publicIds) ? publicIds.filter(Boolean) : [],
+    adminEmail: adminEmail || "ADMIN",
+    stage: "FAILED_CLOUDINARY",
+    startedAt: new Date().toISOString(),
+    error: String(error || "Cloudinary deletion failed")
+  };
+  pendingOperations.set(opId, entry);
+
+  if (isMongoConfigured()) {
+    try {
+      const c = await getClient();
+      const db = c.db(process.env.MONGODB_DB || "drmedex");
+      await db.collection("site_settings").updateOne(
+        { key: "pending_media_deletions" },
+        { $push: { items: { $each: [entry], $slice: -100 } }, $set: { updatedAt: new Date().toISOString() } },
+        { upsert: true }
+      );
+    } catch {}
+  }
+  return entry;
+}
+
+/**
+ * Authoritative Storage Summary for Admin Dashboard
+ * Returns separate real provider statistics for MongoDB text/data & Cloudinary image storage.
+ * Never combines providers into one number and returns null when a limit is unavailable.
+ */
+async function getStorageSummary() {
+  const measuredAt = new Date().toISOString();
+
+  // 1. MongoDB Atlas Database Text/Data Storage (actual dbStats)
+  const mongoConfigured = isMongoConfigured();
+  let databaseStorage = {
+    provider: "MongoDB Atlas",
+    configured: mongoConfigured,
+    connected: false,
+    databaseName: process.env.MONGODB_DB || "drmedex",
+    storageSizeBytes: null,
+    dataSizeBytes: null,
+    indexSizeBytes: null,
+    collections: null,
+    objects: null,
+    quotaBytes: null,
+    usagePercent: null,
+    error: null
+  };
+
+  if (mongoConfigured) {
+    try {
+      const c = await getClient(true);
+      const db = c.db(process.env.MONGODB_DB || "drmedex");
+      const stats = await db.command({ dbStats: 1, scale: 1 });
+      databaseStorage = {
+        ...databaseStorage,
+        connected: true,
+        databaseName: stats.db || db.databaseName,
+        storageSizeBytes: typeof stats.storageSize === "number" ? stats.storageSize : null,
+        dataSizeBytes: typeof stats.dataSize === "number" ? stats.dataSize : null,
+        indexSizeBytes: typeof stats.indexSize === "number" ? stats.indexSize : null,
+        collections: typeof stats.collections === "number" ? stats.collections : null,
+        objects: typeof stats.objects === "number" ? stats.objects : null,
+        // MongoDB dbStats does not expose Atlas cluster disk limit natively
+        quotaBytes: null,
+        usagePercent: null
+      };
+    } catch (mErr) {
+      databaseStorage.error = sanitizeMongoError(mErr);
+    }
+  }
+
+  // 2. Product Image Storage (official Cloudinary Usage API)
+  const cloudinaryConfigured = cloudinaryService.isConfigured();
+  let imageStorage = {
+    provider: cloudinaryConfigured ? "Cloudinary" : "Not configured",
+    configured: cloudinaryConfigured,
+    connected: false,
+    plan: null,
+    storageUsedBytes: null,
+    totalStoredImages: null,
+    bandwidthUsedBytes: null,
+    transformationsUsed: null,
+    creditsUsed: null,
+    creditsLimit: null,
+    creditsUsedPercent: null,
+    quotaBytes: null,
+    usagePercent: null,
+    error: null
+  };
+
+  if (cloudinaryConfigured) {
+    try {
+      const usage = await cloudinaryService.getAccountUsage();
+      if (usage && !usage.error) {
+        imageStorage = {
+          provider: "Cloudinary",
+          configured: true,
+          connected: true,
+          plan: usage.plan || null,
+          storageUsedBytes: typeof usage.storage?.bytes === "number" ? usage.storage.bytes : null,
+          totalStoredImages: typeof usage.objects?.usage === "number" ? usage.objects.usage : null,
+          bandwidthUsedBytes: typeof usage.bandwidth?.bytes === "number" ? usage.bandwidth.bytes : null,
+          transformationsUsed: typeof usage.transformations?.usage === "number" ? usage.transformations.usage : null,
+          creditsUsed: typeof usage.credits?.usage === "number" ? usage.credits.usage : null,
+          creditsLimit: typeof usage.credits?.limit === "number" ? usage.credits.limit : null,
+          creditsUsedPercent: typeof usage.credits?.usedPercent === "number" ? usage.credits.usedPercent : null,
+          // Cloudinary Free/credit plans share overall credits rather than a fixed byte quota
+          quotaBytes: null,
+          usagePercent: typeof usage.credits?.usedPercent === "number" ? usage.credits.usedPercent : null,
+          error: null
+        };
+      } else {
+        imageStorage.error = usage?.error || "Failed to fetch Cloudinary usage metrics";
+      }
+    } catch (cErr) {
+      imageStorage.error = cErr.message || "Failed to connect to Cloudinary Usage API";
+    }
+  }
+
+  let persistedPending = [];
+  if (isMongoConfigured()) {
+    try {
+      const c = await getClient();
+      const db = c.db(process.env.MONGODB_DB || "drmedex");
+      const doc = await db.collection("site_settings").findOne({ key: "pending_media_deletions" });
+      if (doc && Array.isArray(doc.items)) {
+        persistedPending = doc.items;
+      }
+    } catch {}
+  }
+
+  return {
+    measuredAt,
+    databaseStorage,
+    imageStorage,
+    pendingDeletionsCount: pendingOperations.size + persistedPending.length,
+    pendingMediaDeletions: persistedPending
+  };
+}
+
+/**
  * Get active pending/failed deletion operations
  */
 function getPendingOperations() {
@@ -1331,6 +1479,39 @@ async function retryPendingOperation(opId, adminEmail = "ADMIN") {
     return await deleteProductPermanently(op.targetId, adminEmail);
   }
 
+  if (op.type === "MEDIA_ASSET_DELETION") {
+    const retried = [];
+    const remainingErrors = [];
+    for (const pubId of op.publicIds || []) {
+      try {
+        const res = await cloudinary.uploader.destroy(pubId, { invalidate: true });
+        if (res.result === "ok" || res.result === "not found") {
+          retried.push(pubId);
+        } else {
+          remainingErrors.push(pubId);
+        }
+      } catch {
+        remainingErrors.push(pubId);
+      }
+    }
+    if (remainingErrors.length === 0) {
+      pendingOperations.delete(opId);
+      if (isMongoConfigured()) {
+        try {
+          const c = await getClient();
+          const db = c.db(process.env.MONGODB_DB || "drmedex");
+          await db.collection("site_settings").updateOne(
+            { key: "pending_media_deletions" },
+            { $pull: { items: { opId } } }
+          );
+        } catch {}
+      }
+      return { success: true, opId, deletedCount: retried.length };
+    }
+    op.publicIds = remainingErrors;
+    throw new Error(`${remainingErrors.length} asset(s) still failed to delete on retry.`);
+  }
+
   throw new Error(`Retry handler for operation type "${op.type}" is not supported.`);
 }
 
@@ -1340,6 +1521,8 @@ module.exports = {
   deleteCategoryWithDependencies,
   deleteSingleProductImage,
   getStorageInventory,
+  getStorageSummary,
+  recordPendingMediaDeletion,
   scanOrphanedCloudinaryAssets,
   deleteOrphanedAssets,
   getPendingOperations,

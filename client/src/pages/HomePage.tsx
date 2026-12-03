@@ -214,8 +214,7 @@ export const HomePage: React.FC = () => {
         typeof p === "object" &&
         (p.status || "ACTIVE") === "ACTIVE" &&
         p.status !== "ARCHIVED" &&
-        !p.isRetired &&
-        p.reviewStatus === "CORRECT"
+        !p.isRetired
     );
 
     if (selectedCategory) {
