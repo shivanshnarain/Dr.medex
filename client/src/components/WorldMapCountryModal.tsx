@@ -158,15 +158,32 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
       }
     }
 
+    // Ensure key ISO 3166-1 territories present on world map also resolve with local ISO currency
+    for (const terrCode of ["TW", "HK", "MO", "PR", "GL", "FK", "NC"]) {
+      baseNameMap.set(resolveCountryByCode(terrCode, configuredMarkets, exchangeRates).name.toLowerCase(), terrCode);
+      if (!list.some((item) => item.code === terrCode)) {
+        const resolved = resolveCountryByCode(terrCode, configuredMarkets, exchangeRates);
+        list.push({
+          code: resolved.code,
+          name: resolved.name,
+          flag: resolved.flag,
+          currency: resolved.currency,
+          symbol: resolved.symbol,
+          isFeaturedMarket: false
+        });
+      }
+    }
+
+    const activeCode = (previewCode || currentCountry.code).toUpperCase();
     list.sort((a, b) => {
-      if (a.code === currentCountry.code) return -1;
-      if (b.code === currentCountry.code) return 1;
+      if (a.code === activeCode) return -1;
+      if (b.code === activeCode) return 1;
       if (a.isFeaturedMarket !== b.isFeaturedMarket) return a.isFeaturedMarket ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
 
     return { list, baseNameMap };
-  }, [configuredMarkets, exchangeRates, currentCountry.code]);
+  }, [configuredMarkets, exchangeRates, currentCountry.code, previewCode]);
 
   const { mapFeatures, focusMap } = useMemo(() => {
     const topo = worldAtlasCountries as any;
@@ -253,6 +270,8 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
     );
   }, [searchQuery, unifiedCountries.list]);
 
+  const activeSelectionCode = (previewCode || currentCountry.code).toUpperCase();
+
   const previewCountry = useMemo(() => {
     if (!previewCode) return null;
     return unifiedCountries.list.find((c) => c.code === previewCode) || null;
@@ -279,12 +298,13 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
 
   if (!isOpen || typeof document === "undefined") return null;
 
-  const handlePreviewCountry = (code: string) => {
-    setPreviewCode(code.toUpperCase());
+  const handleSelectAndZoomCountry = (code: string) => {
+    const upper = code.toUpperCase();
+    setCountry(upper);
+    setPreviewCode(upper);
   };
 
-  const handleApplyAndNavigateHome = (code: string) => {
-    setCountry(code);
+  const handleOpenHomepage = () => {
     onClose();
     navigate("/");
   };
@@ -300,23 +320,23 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
       }}
     >
       <div className="bg-white rounded-2xl border border-neutral-200 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Clean Minimal White Header */}
+        {/* Clean White Modal Header */}
         <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between gap-4 bg-white">
           <h2 className="text-base sm:text-lg font-black text-[#111111] flex items-center gap-2 min-w-0">
-            <Globe size={18} className="text-neutral-700 shrink-0" />
+            <Globe size={18} className="text-[#2D5A4A] shrink-0" />
             <span className="truncate">Select Country</span>
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
+            className="p-2 rounded-xl text-neutral-400 hover:text-[#2D5A4A] hover:bg-[#EAF5EF] transition-colors cursor-pointer shrink-0"
             aria-label="Close country selector"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Body: Clean White Interactive Map + Searchable Country Directory */}
+        {/* Body: Interactive Grey + MEDEX Light-Green Border World Map + Searchable Country Directory */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden bg-white">
           {/* Interactive World Map Canvas */}
           <div className="lg:col-span-7 bg-white border-b lg:border-b-0 lg:border-r border-neutral-200 p-3 sm:p-5 flex items-center justify-center min-h-[220px] sm:min-h-[340px]">
@@ -325,8 +345,8 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                 <button
                   type="button"
                   onClick={() => setPreviewCode(null)}
-                  className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-neutral-100 text-neutral-700 border border-neutral-200 text-[11px] font-semibold shadow-xs transition-colors cursor-pointer"
-                  aria-label="Reset map view"
+                  className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-[#EAF5EF] text-[#2D5A4A] border border-[#7AA05A]/45 text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
+                  aria-label="Reset to World View"
                 >
                   <RotateCcw size={12} />
                   <span>World View</span>
@@ -344,16 +364,14 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                   style={{ transition: "transform 420ms cubic-bezier(0.22, 1, 0.36, 1)" }}
                 >
                   {mapFeatures.map((feat) => {
-                    const isPreview = Boolean(feat.alpha2 && feat.alpha2 === previewCode);
-                    const isActiveMarket = Boolean(feat.alpha2 && feat.alpha2 === currentCountry.code);
+                    const isSelected = Boolean(feat.alpha2 && feat.alpha2 === activeSelectionCode);
+                    const isZoomedCurrent = Boolean(feat.alpha2 && previewCode && feat.alpha2 === previewCode);
                     const isHovered = Boolean(feat.alpha2 && feat.alpha2 === hoveredCode);
 
-                    const fill = isPreview
-                      ? "#1F2937"
-                      : isActiveMarket
-                      ? "#374151"
+                    const fill = isSelected
+                      ? "#2D5A4A"
                       : isHovered
-                      ? "#9CA3AF"
+                      ? "#D1D5DB"
                       : "#E5E7EB";
 
                     return (
@@ -361,13 +379,18 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                         key={feat.key}
                         d={feat.pathD}
                         fill={fill}
-                        stroke="#FFFFFF"
-                        strokeWidth={(isPreview ? 1.2 : 0.6) / zoomTransform.scale}
-                        className={feat.alpha2 ? "cursor-pointer transition-colors duration-100" : "opacity-75"}
+                        stroke="#7AA05A"
+                        strokeWidth={(isSelected ? 1.15 : 0.65) / zoomTransform.scale}
+                        className={feat.alpha2 ? "cursor-pointer transition-colors duration-100" : "opacity-80"}
                         onMouseEnter={() => setHoveredCode(feat.alpha2)}
                         onMouseLeave={() => setHoveredCode(null)}
                         onClick={() => {
-                          if (feat.alpha2) handlePreviewCountry(feat.alpha2);
+                          if (!feat.alpha2) return;
+                          if (isZoomedCurrent) {
+                            handleOpenHomepage();
+                          } else {
+                            handleSelectAndZoomCountry(feat.alpha2);
+                          }
                         }}
                       >
                         <title>
@@ -377,23 +400,23 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                     );
                   })}
 
-                  {/* Interactive Geographic Flag Marker on Selected Country */}
+                  {/* Selected Country Geographic Flag Overlay */}
                   {previewCountry && zoomTransform.focus && (
                     <g
                       transform={`translate(${zoomTransform.focus.centroid[0]}, ${zoomTransform.focus.centroid[1]}) scale(${1 / zoomTransform.scale})`}
                       role="button"
                       tabIndex={0}
-                      aria-label={`Apply ${previewCountry.name} and go to homepage`}
+                      aria-label={`Continue to DR.MEDEX homepage with ${previewCountry.name} selected`}
                       className="cursor-pointer group"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleApplyAndNavigateHome(previewCountry.code);
+                        handleOpenHomepage();
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           e.stopPropagation();
-                          handleApplyAndNavigateHome(previewCountry.code);
+                          handleOpenHomepage();
                         }
                       }}
                     >
@@ -402,9 +425,9 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                         cy={0}
                         r={24}
                         fill="#FFFFFF"
-                        stroke="#111827"
-                        strokeWidth={1.75}
-                        style={{ filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.22))" }}
+                        stroke="#7AA05A"
+                        strokeWidth={2}
+                        style={{ filter: "drop-shadow(0 4px 10px rgba(45, 90, 74, 0.25))" }}
                       />
                       <text
                         x={0}
@@ -416,7 +439,7 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                       >
                         {previewCountry.flag}
                       </text>
-                      <title>{`Click flag to apply ${previewCountry.name} (${previewCountry.currency})`}</title>
+                      <title>{`Tap to open homepage with ${previewCountry.name} (${previewCountry.currency})`}</title>
                     </g>
                   )}
                 </g>
@@ -434,7 +457,7 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search country, ISO code or currency..."
-                  className="w-full pl-8 pr-8 py-2 text-xs bg-neutral-50 border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-neutral-300 text-neutral-900"
+                  className="w-full pl-8 pr-8 py-2 text-xs bg-neutral-50 border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#7AA05A] text-neutral-900"
                 />
                 {searchQuery && (
                   <button
@@ -449,25 +472,24 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1 [scrollbar-color:#7AA05A_#F3F4F6] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-[#F3F4F6] [&::-webkit-scrollbar-thumb]:bg-[#7AA05A] [&::-webkit-scrollbar-thumb]:rounded-full">
               {filteredCountries.length === 0 ? (
                 <p className="text-xs text-neutral-500 text-center py-8">
                   No matching countries found.
                 </p>
               ) : (
                 filteredCountries.map((c) => {
-                  const isPreviewed = c.code === previewCode;
-                  const isActiveMarket = c.code === currentCountry.code;
+                  const isSelected = c.code === activeSelectionCode;
                   return (
                     <button
                       key={c.code}
                       type="button"
-                      onClick={() => handlePreviewCountry(c.code)}
+                      onClick={() => handleSelectAndZoomCountry(c.code)}
                       onMouseEnter={() => setHoveredCode(c.code)}
                       onMouseLeave={() => setHoveredCode(null)}
                       className={`w-full px-3 py-2 rounded-xl flex items-center justify-between text-left transition-colors cursor-pointer ${
-                        isPreviewed || isActiveMarket
-                          ? "bg-neutral-100 border border-neutral-300 text-neutral-900"
+                        isSelected
+                          ? "bg-[#EAF5EF] border border-[#7AA05A]/50 text-[#2D5A4A]"
                           : "hover:bg-neutral-50 border border-transparent text-neutral-800"
                       }`}
                     >
@@ -478,12 +500,12 @@ export const WorldMapCountryModal: React.FC<WorldMapCountryModalProps> = ({ isOp
                             {c.name}
                           </div>
                           <div className="text-[10px] text-neutral-500">
-                            <span className="font-semibold text-neutral-800">{c.currency}</span> ({c.symbol}) · {c.code}
+                            <span className="font-semibold text-[#2D5A4A]">{c.currency}</span> ({c.symbol}) · {c.code}
                           </div>
                         </div>
                       </div>
-                      {(isPreviewed || isActiveMarket) && (
-                        <Check size={15} className="text-neutral-900 shrink-0" />
+                      {isSelected && (
+                        <Check size={15} className="text-[#2D5A4A] shrink-0" />
                       )}
                     </button>
                   );

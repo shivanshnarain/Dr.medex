@@ -83,11 +83,11 @@ const CURRENCY_LOCALE_MAP: Record<string, string> = {
   EUR: "de-DE",
   AED: "en-AE",
   SAR: "en-SA",
-  CAD: "en-CA",
-  AUD: "en-AU",
+  CAD: "en-US",
+  AUD: "en-US",
   ZAR: "en-ZA",
   NGN: "en-NG",
-  SGD: "en-SG",
+  SGD: "en-US",
   JPY: "ja-JP",
   CHF: "de-CH",
   RUB: "ru-RU",
@@ -95,7 +95,7 @@ const CURRENCY_LOCALE_MAP: Record<string, string> = {
   CNY: "zh-CN",
   KRW: "ko-KR",
   BRL: "pt-BR",
-  MXN: "es-MX",
+  MXN: "en-US",
   TRY: "tr-TR",
   THB: "th-TH",
   MYR: "ms-MY",
@@ -106,8 +106,8 @@ const CURRENCY_LOCALE_MAP: Record<string, string> = {
   SEK: "sv-SE",
   NOK: "nb-NO",
   DKK: "da-DK",
-  NZD: "en-NZ",
-  HKD: "en-HK",
+  NZD: "en-US",
+  HKD: "en-US",
   EGP: "en-EG",
   KES: "en-KE",
   BDT: "bn-BD",
@@ -117,8 +117,85 @@ const CURRENCY_LOCALE_MAP: Record<string, string> = {
   KWD: "en-KW",
   OMR: "en-OM",
   BHD: "en-BH",
-  TWD: "zh-TW"
+  TWD: "en-US"
 };
+
+const ISO_TERRITORY_DETAILS: Record<string, { name: string; flag: string; currency: string; symbol: string; dialCode: string }> = {
+  TW: { name: "Taiwan", flag: "🇹🇼", currency: "TWD", symbol: "NT$", dialCode: "+886" },
+  HK: { name: "Hong Kong", flag: "🇭🇰", currency: "HKD", symbol: "HK$", dialCode: "+852" },
+  MO: { name: "Macau", flag: "🇲🇴", currency: "MOP", symbol: "MOP$", dialCode: "+853" },
+  PR: { name: "Puerto Rico", flag: "🇵🇷", currency: "USD", symbol: "$", dialCode: "+1" },
+  GL: { name: "Greenland", flag: "🇬🇱", currency: "DKK", symbol: "kr", dialCode: "+299" },
+  FK: { name: "Falkland Islands", flag: "🇫🇰", currency: "FKP", symbol: "£", dialCode: "+500" },
+  NC: { name: "New Caledonia", flag: "🇳🇨", currency: "XPF", symbol: "₣", dialCode: "+687" }
+};
+
+const FX_STORAGE_KEY = "drmedex_fx_cache_v1";
+const decimalsCache = new Map<string, number>();
+
+export function getCurrencyDecimals(currencyCode: string): number {
+  const code = String(currencyCode || "INR").trim().toUpperCase();
+  const cached = decimalsCache.get(code);
+  if (cached !== undefined) return cached;
+  try {
+    const resolved = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code
+    }).resolvedOptions();
+    const digits = typeof resolved.maximumFractionDigits === "number" ? resolved.maximumFractionDigits : 2;
+    decimalsCache.set(code, digits);
+    return digits;
+  } catch {
+    decimalsCache.set(code, 2);
+    return 2;
+  }
+}
+
+export function convertInrToTarget(
+  inrAmount: number,
+  targetCurrency: string,
+  rates: Record<string, number>
+): number {
+  if (typeof inrAmount !== "number" || Number.isNaN(inrAmount) || inrAmount < 0) return 0;
+  const code = String(targetCurrency || "INR").trim().toUpperCase();
+  const decimals = getCurrencyDecimals(code);
+  const scale = Math.pow(10, decimals);
+
+  if (code === "INR") {
+    return Math.round(inrAmount * scale) / scale;
+  }
+
+  const rawRate = rates[code];
+  const validRate =
+    typeof rawRate === "number" && Number.isFinite(rawRate) && rawRate > 0
+      ? rawRate
+      : rates.USD && rates.USD > 0
+      ? rates.USD
+      : defaultFallbackRatesAgainstINR.USD;
+
+  // Normalize canonical INR to integer paise to prevent float drift before currency-specific final rounding
+  const paise = Math.round(inrAmount * 100);
+  const rawConverted = (paise * validRate) / 100;
+  return Math.round((rawConverted + Number.EPSILON) * scale) / scale;
+}
+
+export function formatCurrencyAmount(amount: number, currencyCode: string, localeHint?: string): string {
+  const code = String(currencyCode || "INR").trim().toUpperCase();
+  const locale = CURRENCY_LOCALE_MAP[code] || localeHint || "en-US";
+  const safeAmount = typeof amount === "number" && Number.isFinite(amount) ? amount : 0;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: code
+    }).format(safeAmount);
+  } catch {
+    const decimals = getCurrencyDecimals(code);
+    return `${code} ${safeAmount.toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    })}`;
+  }
+}
 
 const CURRENCY_SYMBOL_MAP: Record<string, string> = {
   INR: "₹",
@@ -163,8 +240,6 @@ const CURRENCY_SYMBOL_MAP: Record<string, string> = {
   BHD: "BHD ",
   TWD: "NT$"
 };
-
-const ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "KRW", "VND", "IDR"]);
 
 const defaultCountry: Country = {
   code: "IN",
@@ -336,14 +411,57 @@ export function resolveCountryByCode(
     };
   }
 
+  const territory = ISO_TERRITORY_DETAILS[upper];
+  if (territory) {
+    const rawCurr = territory.currency.toUpperCase();
+    const resolvedRate = rates[rawCurr] || defaultFallbackRatesAgainstINR[rawCurr];
+    const supportedCurr = typeof resolvedRate === "number" && resolvedRate > 0 ? rawCurr : "USD";
+    return {
+      code: upper,
+      name: territory.name,
+      flag: territory.flag,
+      currency: supportedCurr,
+      symbol: CURRENCY_SYMBOL_MAP[supportedCurr]?.trim() || territory.symbol,
+      locale: CURRENCY_LOCALE_MAP[supportedCurr] || "en-US",
+      dialCode: territory.dialCode,
+      postalLabel: "Postal Code",
+      stateLabel: "State / Region",
+      postalRegex: "^.*$",
+      defaultRate: resolvedRate || defaultFallbackRatesAgainstINR.USD,
+      voltage: "110V–240V / 50–60Hz",
+      plugType: "Regional Medical Adapter",
+      leadTimeAirDays: "4–7 Days",
+      regulatoryStandards: "ISO 13485:2016 / CE / WHO GMP"
+    };
+  }
+
   return defaultCountry;
 }
 
-function getInitialCountryState(): Country {
+function getStoredExchangeRates(): { rates: Record<string, number>; fetchedAt: string | null; hasLiveCache: boolean } {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = localStorage.getItem(FX_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.rates && typeof parsed.rates === "object" && parsed.rates.USD > 0) {
+          return {
+            rates: { ...defaultFallbackRatesAgainstINR, ...parsed.rates, INR: 1.0 },
+            fetchedAt: parsed.lastFetchedAt || null,
+            hasLiveCache: true
+          };
+        }
+      }
+    }
+  } catch {}
+  return { rates: defaultFallbackRatesAgainstINR, fetchedAt: null, hasLiveCache: false };
+}
+
+function getInitialCountryState(rates: Record<string, number> = getStoredExchangeRates().rates): Country {
   try {
     const savedCode = typeof window !== "undefined" ? localStorage.getItem("drmedex_country") : null;
     if (savedCode) {
-      return resolveCountryByCode(savedCode, INITIAL_COUNTRIES);
+      return resolveCountryByCode(savedCode, INITIAL_COUNTRIES, rates);
     }
   } catch {}
   return defaultCountry;
@@ -352,15 +470,16 @@ function getInitialCountryState(): Country {
 const CurrencyContext = createContext<CurrencyContextType | undefined>(undefined);
 
 export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const storedFx = getStoredExchangeRates();
   const initialCountry = getInitialCountryState();
   const [countries, setCountries] = useState<Country[]>(INITIAL_COUNTRIES);
   const [currentCountry, setCurrentCountryState] = useState<Country>(initialCountry);
   const [currentCurrency, setCurrentCurrencyState] = useState<string>(initialCountry.currency || "INR");
-  const [exchangeRates, setExchangeRates] = useState<Record<string, number>>(defaultFallbackRatesAgainstINR);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [exchangeRates, setExchangeRates] = useState<Record<string, number>>(storedFx.rates);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(storedFx.fetchedAt);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Load authoritative countries and live exchange rates from backend
+  // Load authoritative countries and daily cached/live exchange rates from backend
   useEffect(() => {
     async function initData() {
       try {
@@ -369,17 +488,35 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           fetch("/api/currency/rates")
         ]);
 
-        let activeRates = { ...defaultFallbackRatesAgainstINR };
+        let activeRates = storedFx.rates;
         if (rateRes.ok) {
           const rateData = await rateRes.json();
-          if (rateData.success && rateData.rates) {
-            activeRates = {
-              ...defaultFallbackRatesAgainstINR,
-              ...rateData.rates
-            };
-            setExchangeRates(activeRates);
-            if (rateData.lastFetchedAt) {
-              setLastUpdated(rateData.lastFetchedAt);
+          if (rateData.success && rateData.rates && typeof rateData.rates === "object") {
+            const shouldPreferBackend = !rateData.isCachedFallback || !storedFx.hasLiveCache || rateData.rateStatus === "LAST_KNOWN_STORED" || rateData.rateStatus === "CACHED" || rateData.rateStatus === "LIVE_REFRESHED";
+            if (shouldPreferBackend) {
+              activeRates = {
+                ...(storedFx.hasLiveCache ? storedFx.rates : defaultFallbackRatesAgainstINR),
+                ...rateData.rates,
+                INR: 1.0
+              };
+              setExchangeRates(activeRates);
+              if (rateData.lastFetchedAt || rateData.providerLastUpdatedAt) {
+                const stamp = rateData.lastFetchedAt || rateData.providerLastUpdatedAt;
+                setLastUpdated(stamp);
+              }
+              if (!rateData.isCachedFallback || rateData.rateStatus === "LAST_KNOWN_STORED" || rateData.rateStatus === "CACHED") {
+                try {
+                  localStorage.setItem(
+                    FX_STORAGE_KEY,
+                    JSON.stringify({
+                      rates: activeRates,
+                      lastFetchedAt: rateData.lastFetchedAt || new Date().toISOString(),
+                      providerLastUpdatedAt: rateData.providerLastUpdatedAt || null,
+                      source: rateData.source || "ExchangeRate-API (open.er-api.com)"
+                    })
+                  );
+                } catch {}
+              }
             }
           }
         }
@@ -479,17 +616,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const convertPrice = (inrAmount: number): number => {
-    if (typeof inrAmount !== "number" || isNaN(inrAmount)) return 0;
     const code = (currentCurrency || "INR").toUpperCase();
-    if (code === "INR") {
-      return Number(inrAmount.toFixed(2));
-    }
-    const rate = exchangeRates[code] || defaultFallbackRatesAgainstINR[code] || 1.0;
-    const converted = inrAmount * rate;
-    if (ZERO_DECIMAL_CURRENCIES.has(code)) {
-      return Math.round(converted);
-    }
-    return Number(converted.toFixed(2));
+    return convertInrToTarget(inrAmount, code, exchangeRates);
   };
 
   const getSymbol = (): string => {
@@ -501,28 +629,19 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const locale =
-    currentCountry.locale ||
     CURRENCY_LOCALE_MAP[(currentCurrency || "INR").toUpperCase()] ||
+    currentCountry.locale ||
     "en-US";
 
-  const formatTargetAmount = (targetAmount: number, options?: { forceDecimals?: boolean }): string => {
+  const formatTargetAmount = (targetAmount: number): string => {
     const code = (currentCurrency || "INR").toUpperCase();
-    const symbol = getSymbol();
-    const isZeroDecimal = ZERO_DECIMAL_CURRENCIES.has(code);
-    const rounded = isZeroDecimal ? Math.round(targetAmount) : Number(targetAmount.toFixed(2));
-    const hasDecimals = !isZeroDecimal && ((rounded % 1 !== 0) || options?.forceDecimals || code === "INR" || code === "USD" || code === "GBP" || code === "EUR");
-    const decimals = isZeroDecimal ? 0 : (hasDecimals ? 2 : 0);
-    const formattedNum = rounded.toLocaleString(locale, {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals
-    });
-    return `${symbol}${formattedNum}`;
+    return formatCurrencyAmount(targetAmount, code, locale);
   };
 
-  const formatPrice = (inrAmount: number, options?: { forceDecimals?: boolean }): string => {
+  const formatPrice = (inrAmount: number): string => {
     if (typeof inrAmount !== "number" || isNaN(inrAmount) || inrAmount <= 0) return "Quote";
     const converted = convertPrice(inrAmount);
-    return formatTargetAmount(converted, options);
+    return formatTargetAmount(converted);
   };
 
   const formatProductPrice = (product: any, type: "sale" | "regular" | "base" = "sale"): string => {
@@ -539,11 +658,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ) {
       const overrideVal = type === "regular" ? marketOverride.regularPrice : marketOverride.price;
       if (typeof overrideVal === "number" && overrideVal > 0) {
-        return formatTargetAmount(overrideVal, { forceDecimals: true });
+        return formatTargetAmount(overrideVal);
       }
     }
 
-    // Mode 1: Canonical base INR price converted dynamically using cached exchange rate
+    // Mode 1: Canonical base INR price converted dynamically using cached daily exchange rate
     let inrVal = product.basePrice;
     if (type === "regular") {
       inrVal = product.regularPrice || product.originalPrice || product.basePrice;
@@ -551,7 +670,7 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       inrVal = product.salePrice || product.basePrice;
     }
 
-    return formatPrice(inrVal, { forceDecimals: true });
+    return formatPrice(inrVal);
   };
 
   return (

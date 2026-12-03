@@ -242,7 +242,7 @@ async function runTests() {
     );
     const currencySvc = require("../services/currencyService");
 
-    // WorldMapCountryModal refinements
+    // WorldMapCountryModal green theme, single selection, zoom, flag overlay, and homepage navigation
     assert.ok(modalSrc.includes("world-atlas/countries-110m.json"));
     assert.ok(modalSrc.includes("geoNaturalEarth1"));
     assert.ok(modalSrc.includes("setCountry"));
@@ -253,19 +253,28 @@ async function runTests() {
     assert.ok(!modalSrc.includes("Click any country on the map"));
     assert.ok(!modalSrc.includes("190+ Countries Supported"));
     assert.ok(!modalSrc.includes("checkout update automatically"));
-    assert.ok(!modalSrc.includes("bg-[#F6FAF7]"));
-    assert.ok(!modalSrc.includes("border-[#DCECE3]"));
+    assert.ok(modalSrc.includes('stroke="#7AA05A"'), "Country boundary lines must use MEDEX light-green #7AA05A");
+    assert.ok(modalSrc.includes('"#2D5A4A"'), "Selected country must highlight using DR. brand dark-green #2D5A4A");
+    assert.ok(modalSrc.includes("activeSelectionCode"), "Single selection code enforced across map & list");
+    assert.ok(modalSrc.includes("World View"), "World View reset button must be present");
     assert.ok(modalSrc.includes("zoomTransform.focus.centroid"));
     assert.ok(modalSrc.includes('navigate("/")'));
     assert.ok(modalSrc.includes("resolveCountryByCode"));
 
-    // Footer button refinement & CSS float animation
+    // Footer & AccountPage green floating "Select Country ->" control and reused modal
+    const accountSrc = fs.readFileSync(
+      path.join(__dirname, "../../client/src/pages/AccountPage.tsx"),
+      "utf8"
+    );
     assert.ok(footerSrc.includes("Select Country"));
     assert.ok(footerSrc.includes("ArrowRight"));
     assert.ok(footerSrc.includes("animate-country-float"));
+    assert.ok(footerSrc.includes("text-[#7AA05A]"));
     assert.ok(!footerSrc.includes("Select Country / Region"));
-    assert.ok(!footerSrc.includes("bg-[#EAF5EF]"));
-    assert.ok(!footerSrc.includes("border-[#7AA05A]/30"));
+    assert.ok(accountSrc.includes("Select Country for Pricing"));
+    assert.ok(accountSrc.includes("Choose your country to view product prices in your local currency."));
+    assert.ok(accountSrc.includes("WorldMapCountryModal"));
+    assert.ok(!accountSrc.includes('id="account-country-select"'));
     assert.ok(cssSrc.includes("@keyframes countryFloat"));
     assert.ok(cssSrc.includes("prefers-reduced-motion: reduce"));
 
@@ -275,6 +284,87 @@ async function runTests() {
     assert.ok(rateInfo.rates.PKR > 0, "PKR rate missing in currencyService");
     assert.ok(currencyCtxSrc.includes("RUB:"), "RUB missing in CurrencyContext");
     assert.ok(currencyCtxSrc.includes("PKR:"), "PKR missing in CurrencyContext");
+  });
+
+  await test("Part 5: Exact FX conversion formula (INR ₹92.95 -> USD/GBP/RUB/AUD/CAD/EUR/JPY/KWD), ISO precision & API failure fallback", async () => {
+    const currencySvc = require("../services/currencyService");
+    const countryGeoList = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "../../client/src/data/geo/countries.json"), "utf8")
+    );
+
+    // 1. Deterministic live refresh test (1 USD = ₹92.95 -> 1 INR = 1/92.95 USD)
+    currencySvc._resetForTest();
+    const mockRates = {
+      INR: 1,
+      USD: 1 / 92.95,
+      GBP: 0.0086,
+      RUB: 0.893232,
+      AUD: 0.01674,
+      CAD: 0.01501,
+      EUR: 0.00991,
+      JPY: 1.652,
+      KWD: 0.003363
+    };
+    await currencySvc.syncLiveRates(true, {
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          result: "success",
+          time_last_update_unix: 1796256151,
+          time_next_update_unix: 1796343661,
+          rates: mockRates
+        })
+      })
+    });
+
+    const refreshedState = currencySvc.getExchangeRates();
+    assert.strictEqual(refreshedState.rateStatus, "LIVE_REFRESHED");
+    assert.strictEqual(refreshedState.isCachedFallback, false);
+    assert.ok(refreshedState.providerLastUpdatedAt, "Provider last update timestamp must be stored");
+
+    // 2. Verify exact ₹92.95 INR -> INR / USD / GBP / RUB / AUD / CAD / EUR / JPY / KWD conversions
+    assert.strictEqual(currencySvc.convertPrice(92.95, "INR"), 92.95, "Base INR must remain ₹92.95");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "USD"), 1.0, "₹92.95 at 1 USD = ₹92.95 must convert to $1.00");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "GBP"), 0.8, "₹92.95 at 0.0086 must round cleanly to £0.80");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "RUB"), 83.03, "RUB precision = 2 decimals");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "AUD"), 1.56, "AUD precision = 2 decimals");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "CAD"), 1.4, "CAD precision = 2 decimals");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "JPY"), 154, "JPY must format with 0 decimals");
+    assert.strictEqual(currencySvc.convertPrice(92.95, "KWD"), 0.313, "KWD must use 3 decimals");
+
+    // 3. Shared EUR countries resolve identically
+    const germany = countryGeoList.find((c) => c.code === "DE");
+    const france = countryGeoList.find((c) => c.code === "FR");
+    assert.strictEqual(germany.currency, "EUR");
+    assert.strictEqual(france.currency, "EUR");
+    assert.strictEqual(
+      currencySvc.convertPrice(92.95, germany.currency),
+      currencySvc.convertPrice(92.95, france.currency)
+    );
+
+    // 4. Intl.NumberFormat output checks
+    assert.ok(currencySvc.formatPrice(154, "JPY").includes("154") && !currencySvc.formatPrice(154, "JPY").includes("."));
+    assert.ok(currencySvc.formatPrice(0.313, "KWD").includes("0.313"));
+    assert.ok(currencySvc.formatPrice(1.4, "CAD").includes("CA$"));
+    assert.ok(currencySvc.formatPrice(1.56, "AUD").includes("A$"));
+
+    // 5. Missing currency must NEVER return 1.0 (₹1 != $1 safety)
+    assert.strictEqual(currencySvc.getRateForCurrency("ZZZ"), null);
+    assert.strictEqual(currencySvc.convertPrice(92.95, "ZZZ"), null);
+
+    // 6. Failure fallback: API down after valid sync preserves last stored valid rates & marks LAST_KNOWN_STORED
+    await currencySvc.syncLiveRates(true, {
+      fetchFn: async () => {
+        throw new Error("Simulated upstream API outage");
+      }
+    });
+    const failedFallbackState = currencySvc.getExchangeRates();
+    assert.strictEqual(failedFallbackState.rateStatus, "LAST_KNOWN_STORED");
+    assert.strictEqual(failedFallbackState.isCachedFallback, true);
+    assert.strictEqual(currencySvc.convertPrice(92.95, "USD"), 1.0, "Must keep previously stored valid USD rate");
+
+    currencySvc._resetForTest();
   });
 
   console.log(`\n📊 Summary: ${passed} passed, ${failed} failed.`);

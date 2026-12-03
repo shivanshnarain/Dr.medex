@@ -29,8 +29,9 @@ import { useAuth } from "../context/AuthContext";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
-import { useCurrency } from "../context/CurrencyContext";
+import { useCurrency, formatCurrencyAmount } from "../context/CurrencyContext";
 import { Logo } from "../components/Logo";
+import { WorldMapCountryModal } from "../components/WorldMapCountryModal";
 import { CUSTOMER_AVATARS, DEFAULT_AVATAR_ID, getAvatarById } from "../data/avatars";
 import { formatCustomerDisplayName } from "../utils/customerName";
 import { CartItemCard } from "../components/cart/CartItemCard";
@@ -55,7 +56,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const { isAuthenticated: isAdminAuthenticated, setAdminSession } = useAdminAuth();
   const { addToCart } = useCart();
   const { wishlist, toggleWishlist } = useWishlist();
-  const { formatPrice, currentCountry, countries, setCountry } = useCurrency();
+  const { formatPrice, currentCountry, setCountry } = useCurrency();
+  const [isCountryMapOpen, setIsCountryMapOpen] = useState(false);
 
   // Authentication mode for unauthenticated visitors
   const [authTab, setAuthTab] = useState<"signin" | "signup">(() => {
@@ -1176,37 +1178,40 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
             <div>
               <div className="text-xs font-semibold text-neutral-700 flex items-center flex-wrap gap-2">
                 <Globe size={14} className="text-[#2D5A4A]" />
-                <span>Delivery &amp; Pricing Country</span>
+                <span>Select Country for Pricing</span>
                 <span className="text-2xs font-bold text-[#2D5A4A] bg-[#EAF5EF] px-2.5 py-0.5 rounded-full">
-                  {currentCountry.currency} ({currentCountry.symbol})
+                  {currentCountry.flag} {currentCountry.name} · {currentCountry.currency} ({currentCountry.symbol})
                 </span>
               </div>
               <p className="text-[11px] text-neutral-500 mt-1">
-                Allow location permission to auto-detect your country &amp; local prices, or select manually.
+                Choose your country to view product prices in your local currency.
               </p>
             </div>
 
             <div className="space-y-2.5 max-w-md">
               <div>
-                <label htmlFor="account-country-select" className="sr-only">
-                  Select delivery and pricing country
-                </label>
-                <select
-                  id="account-country-select"
-                  value={currentCountry.code}
-                  onChange={(e) => {
-                    setCountry(e.target.value);
+                <button
+                  type="button"
+                  id="account-country-selector-btn"
+                  onClick={() => {
                     setLocationCountryNotice(null);
+                    setIsCountryMapOpen(true);
                   }}
-                  className="w-full px-3 py-2.5 border border-[#EAEAEA] hover:border-[#7AA05A] rounded-xl bg-white text-xs font-bold text-[#111111] focus:outline-none focus:border-[#2D5A4A] transition-colors cursor-pointer"
+                  className="group animate-country-float inline-flex items-center gap-2 py-1 text-sm font-bold text-[#7AA05A] hover:text-[#2D5A4A] bg-transparent border-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7AA05A] transition-colors cursor-pointer"
                 >
-                  {countries.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.flag} {c.name} — {c.currency} ({c.symbol})
-                    </option>
-                  ))}
-                </select>
+                  <span>Select Country</span>
+                  <ArrowRight
+                    size={16}
+                    className="shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+                    aria-hidden="true"
+                  />
+                </button>
               </div>
+
+              <WorldMapCountryModal
+                isOpen={isCountryMapOpen}
+                onClose={() => setIsCountryMapOpen(false)}
+              />
 
               <button
                 type="button"
@@ -1348,7 +1353,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                   <div className="space-y-4">
                     {placedOrders.map((ord) => {
                       const orderCurr = ord.pricing?.displayCurrency || ord.pricing?.currency || "USD";
-                      const orderTotal = ord.pricing?.grandTotal ?? ord.pricing?.grandTotalDisplay ?? 0;
+                      const orderTotal = ord.pricing?.grandTotalDisplay ?? ord.pricing?.grandTotal ?? 0;
+                      const payCurr = ord.pricing?.currency || orderCurr;
+                      const payTotal = ord.pricing?.grandTotal ?? orderTotal;
                       const carrierLabel = ord.shippingMethod?.carrier || "Express Freight";
                       const payStatus = ord.payment?.status || "PAID";
                       return (
@@ -1393,18 +1400,21 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                                 </div>
                               </div>
                               <span className="font-bold text-neutral-800 whitespace-nowrap">
-                                {orderCurr} {((it.unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * (it.quantity || 1)).toLocaleString()}
+                                {formatCurrencyAmount((it.unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * (it.quantity || 1), orderCurr)}
                               </span>
                             </div>
                           ))}
                         </div>
 
-                        <div className="pt-3.5 border-t border-[#EAEAEA] flex items-center justify-between text-xs">
+                        <div className="pt-3.5 border-t border-[#EAEAEA] flex items-center justify-between text-xs gap-2 flex-wrap">
                           <div className="text-3xs text-neutral-500">
                             Carrier: <strong>{carrierLabel}</strong> • Payment: <strong>{payStatus}</strong>
+                            {payCurr !== orderCurr && (
+                              <span> • Settled: <strong>{formatCurrencyAmount(payTotal, payCurr)}</strong></span>
+                            )}
                           </div>
                           <div className="font-black text-[#111111] text-sm">
-                            Total: {orderCurr} {Number(orderTotal).toLocaleString()}
+                            Total: {formatCurrencyAmount(orderTotal, orderCurr)}
                           </div>
                         </div>
                       </div>

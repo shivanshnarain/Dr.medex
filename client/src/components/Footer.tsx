@@ -321,7 +321,7 @@ export const Footer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsWorldMapOpen(true)}
-                  className="group animate-country-float inline-flex items-center gap-2 py-1 text-sm font-bold text-neutral-900 hover:text-[#2D5A4A] bg-transparent border-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400 transition-colors cursor-pointer"
+                  className="group animate-country-float inline-flex items-center gap-2 py-1 text-sm font-bold text-[#7AA05A] hover:text-[#2D5A4A] bg-transparent border-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7AA05A] transition-colors cursor-pointer"
                 >
                   <span>Select Country</span>
                   <ArrowRight

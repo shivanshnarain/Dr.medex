@@ -261,16 +261,20 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
     let unitPriceDisplay;
     let unitPricePayment;
     if (hasMarketOverride) {
-      unitPriceDisplay = Number(Number(marketOverride.price).toFixed(requestedCurrency === "JPY" ? 0 : 2));
+      const displayDecimals = currencyService.getCurrencyDecimals(requestedCurrency);
+      unitPriceDisplay = Number(Number(marketOverride.price).toFixed(displayDecimals));
       const reqRate = currencyService.getRateForCurrency(requestedCurrency) || 1;
       unitPriceINR = requestedCurrency === "INR" ? unitPriceDisplay : Math.round(unitPriceDisplay / reqRate);
+      const paymentConverted = currencyService.convertPrice(unitPriceINR, paymentCurrency);
       unitPricePayment =
         paymentCurrency === requestedCurrency
           ? unitPriceDisplay
-          : currencyService.convertPrice(unitPriceINR, paymentCurrency);
+          : (paymentConverted !== null ? paymentConverted : currencyService.convertPrice(unitPriceINR, "USD"));
     } else {
-      unitPriceDisplay = currencyService.convertPrice(unitPriceINR, requestedCurrency);
-      unitPricePayment = currencyService.convertPrice(unitPriceINR, paymentCurrency);
+      const displayConverted = currencyService.convertPrice(unitPriceINR, requestedCurrency);
+      const paymentConverted = currencyService.convertPrice(unitPriceINR, paymentCurrency);
+      unitPricePayment = paymentConverted !== null ? paymentConverted : currencyService.convertPrice(unitPriceINR, "USD");
+      unitPriceDisplay = displayConverted !== null ? displayConverted : unitPricePayment;
     }
 
     const itemTotalINR = unitPriceINR * qty;
@@ -327,20 +331,27 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
   const taxINR = 0; // Applicable statutory tax/GST included in catalog pricing
   const grandTotalINR = Math.max(0, totalBaseINR - discountINR + shippingINR + taxINR);
 
-  // 6. Final amounts in payment currency
+  // 6. Final amounts in payment currency & display currency
   const hasMarketOverrides = validatedItems.some((it) => it.pricingMode === "MARKET_OVERRIDE");
-  const exactDecimals = paymentCurrency === "JPY" ? 0 : 2;
+  const exactDecimals = currencyService.getCurrencyDecimals(paymentCurrency);
   const subtotalPayment =
     hasMarketOverrides && paymentCurrency === requestedCurrency
       ? Number(validatedItems.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0).toFixed(exactDecimals))
-      : currencyService.convertPrice(totalBaseINR, paymentCurrency);
-  const discountPayment = currencyService.convertPrice(discountINR, paymentCurrency);
-  const shippingPayment = currencyService.convertPrice(shippingINR, paymentCurrency);
-  const taxPayment = currencyService.convertPrice(taxINR, paymentCurrency);
+      : (currencyService.convertPrice(totalBaseINR, paymentCurrency) ?? 0);
+  const discountPayment = currencyService.convertPrice(discountINR, paymentCurrency) ?? 0;
+  const shippingPayment = currencyService.convertPrice(shippingINR, paymentCurrency) ?? 0;
+  const taxPayment = currencyService.convertPrice(taxINR, paymentCurrency) ?? 0;
   const grandTotalPayment =
     hasMarketOverrides && paymentCurrency === requestedCurrency
       ? Number(Math.max(0, subtotalPayment - discountPayment + shippingPayment + taxPayment).toFixed(exactDecimals))
-      : currencyService.convertPrice(grandTotalINR, paymentCurrency);
+      : (currencyService.convertPrice(grandTotalINR, paymentCurrency) ?? 0);
+
+  const convertedDisplay = currencyService.convertPrice(grandTotalINR, requestedCurrency);
+  const grandTotalDisplay =
+    paymentCurrency === requestedCurrency
+      ? grandTotalPayment
+      : (convertedDisplay !== null ? convertedDisplay : grandTotalPayment);
+  const fxSnapshot = currencyService.getExchangeRates();
 
   return {
     items: validatedItems,
@@ -357,10 +368,14 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       shipping: shippingPayment,
       tax: taxPayment,
       grandTotal: grandTotalPayment,
+      grandTotalDisplay,
       currency: paymentCurrency,
       displayCurrency: requestedCurrency,
       appliedCoupon: appliedCoupon ? appliedCoupon.code : null,
       exchangeRateUsed: currencyService.getRateForCurrency(paymentCurrency),
+      exchangeRateSource: fxSnapshot.source,
+      exchangeRateStatus: fxSnapshot.rateStatus,
+      providerLastUpdatedAt: fxSnapshot.providerLastUpdatedAt,
       calculatedAt: new Date().toISOString()
     }
   };

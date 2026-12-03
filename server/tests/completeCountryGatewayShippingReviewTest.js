@@ -237,8 +237,14 @@ async function run() {
   pass("Part 1 UI contract: dynamic stars, white card bg, green check, hide suggestions on select");
 
   assert.ok(!accountSrc.includes("Total Orders") && !accountSrc.includes("B2B RFQ Quotes"), "Profile KPI stat cards removed");
-  assert.ok(accountSrc.includes("account-country-select") && accountSrc.includes("Edit Profile"), "Country selector and Edit Profile present on AccountPage");
-  pass("Part 2 & 3 UI contract: cleaned Account profile header + Delivery & Pricing Country selector");
+  assert.ok(
+    accountSrc.includes("account-country-selector-btn") &&
+      accountSrc.includes("Select Country for Pricing") &&
+      accountSrc.includes("WorldMapCountryModal") &&
+      accountSrc.includes("Edit Profile"),
+    "Shared WorldMap Country selector and Edit Profile present on AccountPage"
+  );
+  pass("Part 2 & 3 UI contract: cleaned Account profile header + Select Country for Pricing selector");
 
   assert.ok(cardSrc.includes("text-[#2D5A4A]") && cardSrc.includes("{categoryLabel}"), "ProductCard category label uses #2D5A4A");
   pass("Part 4 UI contract: ProductCard category labels use dark green #2D5A4A");

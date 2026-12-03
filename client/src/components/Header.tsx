@@ -795,8 +795,8 @@ export const Header: React.FC = () => {
               <button
                 onClick={() => setIsCountryModalOpen(!isCountryModalOpen)}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full hover:bg-neutral-100 text-neutral-800 transition-all text-xs font-semibold group cursor-pointer border border-transparent hover:border-neutral-200"
-                title="Select Country & Currency"
-                aria-label="Country and Currency Selector"
+                title="Select Country"
+                aria-label="Select Country"
                 aria-expanded={isCountryModalOpen}
               >
                 <Globe size={16} className="text-[#2D5A4A] group-hover:text-[#0D4C3C] transition-colors" />
@@ -809,13 +809,13 @@ export const Header: React.FC = () => {
                 <div
                   className="absolute right-0 top-full mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl p-5 shadow-2xl border border-neutral-200 z-[100] flex flex-col max-h-[80vh] sm:max-h-[500px] animate-in fade-in duration-150"
                   role="dialog"
-                  aria-label="Country and Currency Selection"
+                  aria-label="Select Country"
                 >
                   <div className="flex items-center justify-between pb-3.5 border-b border-neutral-100">
                     <div>
                       <h3 className="text-sm font-black text-neutral-900 flex items-center gap-2">
                         <Globe size={16} className="text-[#2D5A4A]" />
-                        <span>Select Country & Currency</span>
+                        <span>Select Country</span>
                       </h3>
                       <p className="text-[11px] text-neutral-500 mt-0.5">
                         Base prices convert dynamically using live exchange rates.

@@ -22,7 +22,7 @@ import {
   Edit3
 } from "lucide-react";
 import { useCart } from "../context/CartContext";
-import { useCurrency } from "../context/CurrencyContext";
+import { useCurrency, formatCurrencyAmount } from "../context/CurrencyContext";
 import { useAuth } from "../context/AuthContext";
 import { buyNowLocationController } from "../services/buyNowLocationController";
 import { CartItemCard } from "../components/cart/CartItemCard";
@@ -1490,11 +1490,10 @@ export const CheckoutPage: React.FC = () => {
               <div className="flex justify-between font-black text-sm text-[#171717]">
                 <span>Total Amount Paid ({isRazorpay ? "Razorpay" : "PayPal"}):</span>
                 <span className="text-base text-[#2D5A4A]">
-                  {completedOrder.pricing?.currency}{" "}
-                  {completedOrder.pricing?.grandTotal?.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                  })}
+                  {formatCurrencyAmount(
+                    Number(completedOrder.pricing?.grandTotal || 0),
+                    completedOrder.pricing?.currency || "USD"
+                  )}
                 </span>
               </div>
             </div>
@@ -2079,7 +2078,10 @@ export const CheckoutPage: React.FC = () => {
                             Pay with Razorpay
                           </div>
                           <div className="text-xs text-neutral-500 mt-0.5">
-                            Tap to pay securely with Razorpay
+                            Tap to pay securely with Razorpay · Final transaction currency:{" "}
+                            <strong className="text-[#072654]">
+                              {activePaymentSession.eligibility.providers?.RAZORPAY?.currency || "INR"}
+                            </strong>
                           </div>
                         </div>
                       </div>
@@ -2110,7 +2112,10 @@ export const CheckoutPage: React.FC = () => {
                           Pay with PayPal
                         </div>
                         <div className="text-xs text-neutral-500 mt-0.5">
-                          Tap to continue with PayPal
+                          Tap to continue with PayPal · Final transaction currency:{" "}
+                          <strong className="text-[#003087]">
+                            {activePaymentSession.eligibility.providers?.PAYPAL?.currency || activePaymentSession.pricing?.currency || "USD"}
+                          </strong>
                         </div>
                       </div>
                     </div>

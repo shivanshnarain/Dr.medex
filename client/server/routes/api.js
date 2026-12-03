@@ -476,23 +476,28 @@ router.get("/location/reverse-geocode", async (req, res) => {
 // CURRENCY & EXCHANGE RATES
 router.get("/currency/rates", async (req, res) => {
   try {
-    await currencyService.syncLiveRates();
+    const force = req.query.refresh === "1" || req.query.refresh === "true";
+    await currencyService.syncLiveRates(force);
   } catch (e) {
-    // Graceful fallback to cached
+    // Graceful fallback to last known stored rates
   }
   const data = currencyService.getExchangeRates();
   res.json({ success: true, ...data });
 });
 
 router.post("/currency/convert", (req, res) => {
-  const { amountUSD, targetCurrency } = req.body;
-  if (amountUSD === undefined || !targetCurrency) {
-    return res.status(400).json({ success: false, message: "Missing amountUSD or targetCurrency" });
+  const { amountINR, amountUSD, targetCurrency } = req.body;
+  const sourceAmount = amountINR !== undefined ? amountINR : amountUSD;
+  if (sourceAmount === undefined || !targetCurrency) {
+    return res.status(400).json({ success: false, message: "Missing amountINR or targetCurrency" });
   }
   const rate = currencyService.getRateForCurrency(targetCurrency);
-  const converted = currencyService.convertPrice(Number(amountUSD), targetCurrency);
+  const converted = currencyService.convertPrice(Number(sourceAmount), targetCurrency);
+  if (rate === null || converted === null) {
+    return res.status(400).json({ success: false, message: `Unsupported or unavailable currency rate: ${targetCurrency}` });
+  }
   const formatted = currencyService.formatPrice(converted, targetCurrency);
-  res.json({ success: true, amountUSD, targetCurrency, rate, converted, formatted });
+  res.json({ success: true, amountINR: Number(sourceAmount), amountUSD, targetCurrency, rate, converted, formatted });
 });
 
 // ORDERS
@@ -2223,7 +2228,7 @@ router.post("/auth/record-login", async (req, res) => {
   }
 });
 
-// Vercel Cron / Scheduled 30-Day Activity Cleanup Endpoint
+// Vercel Cron / Scheduled 30-Day Activity Cleanup & Daily FX Refresh Endpoint
 router.get("/cron/cleanup-activity", (req, res) => {
   // Protect with CRON_SECRET if configured
   const authHeader = req.headers.authorization;
@@ -2231,10 +2236,13 @@ router.get("/cron/cleanup-activity", (req, res) => {
     return res.status(401).json({ success: false, message: "Unauthorized: invalid cron authorization header." });
   }
 
+  // Trigger daily live exchange rate refresh cleanly in background
+  currencyService.syncLiveRates(true).catch(() => {});
+
   const result = supabaseService.cleanupExpiredActivity(30);
   res.json({
     success: true,
-    message: "30-day login activity retention cleanup completed successfully.",
+    message: "30-day login activity retention cleanup and daily FX sync completed successfully.",
     ...result
   });
 });
