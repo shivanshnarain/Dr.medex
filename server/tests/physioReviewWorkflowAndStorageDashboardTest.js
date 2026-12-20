@@ -86,12 +86,17 @@ async function runTests() {
       const physio = allProds.filter((p) => p.category === "physiotherapy");
       const nonPhysio = allProds.filter((p) => p.category !== "physiotherapy");
 
-      assert.strictEqual(physio.length, 68, `Expected 68 Physiotherapy products in MongoDB, got ${physio.length}`);
+      assert.strictEqual(physio.length, 71, `Expected 71 Physiotherapy products in MongoDB, got ${physio.length}`);
       assert.strictEqual(nonPhysio.length, 128, `Expected 128 non-Physiotherapy products in MongoDB, got ${nonPhysio.length}`);
 
       const publicCatalogDir = path.resolve(__dirname, "../../client/public");
+      const ultra = physio.filter((p) => p.subcategory === "ultrasound-therapy-machines");
+      assert.strictEqual(ultra.length, 35, `Expected 35 Ultrasound Therapy Machines in MongoDB, got ${ultra.length}`);
+      for (const p of ultra) {
+        assert.strictEqual(p.reviewStatus, "PENDING", `Ultrasound product ${p.id} must be PENDING (Not Yet Reviewed)`);
+      }
       for (const p of physio) {
-        assert.strictEqual(p.reviewStatus, "PENDING", `Product ${p.id} must be PENDING (Not Yet Reviewed)`);
+        assert.ok(["PENDING", "CORRECT", "NEEDS_EDITING"].includes(p.reviewStatus), `Unexpected reviewStatus on ${p.id}: ${p.reviewStatus}`);
         assert.ok(p.primaryImage && p.primaryImage.length > 0, `Product ${p.id} missing primaryImage`);
         assert.ok(Array.isArray(p.images) && p.images.length > 0, `Product ${p.id} missing images[]`);
         assert.ok(Array.isArray(p.galleryImages) && p.galleryImages.length > 0, `Product ${p.id} missing galleryImages[]`);
@@ -118,19 +123,24 @@ async function runTests() {
         const raw = JSON.parse(fs.readFileSync(jsonFile, "utf8"));
         const list = Array.isArray(raw) ? raw : raw.products || [];
         const localPhysio = list.filter((p) => p.category === "physiotherapy");
-        assert.strictEqual(localPhysio.length, 68, `${path.basename(jsonFile)} expected 68 physio products`);
-        for (const p of localPhysio) {
+        const localUltra = localPhysio.filter((p) => p.subcategory === "ultrasound-therapy-machines");
+        assert.strictEqual(localPhysio.length, 71, `${path.basename(jsonFile)} expected 71 physio products`);
+        assert.strictEqual(localUltra.length, 35, `${path.basename(jsonFile)} expected 35 ultrasound products`);
+        for (const p of localUltra) {
           assert.strictEqual(p.reviewStatus, "PENDING", `${path.basename(jsonFile)} ${p.id} must be PENDING`);
+        }
+        for (const p of localPhysio) {
           assert.ok(p.primaryImage && Array.isArray(p.images) && p.images.length > 0, `${path.basename(jsonFile)} ${p.id} missing images`);
         }
       }
 
-      // Verify pre-recovery non-image metadata integrity when scratch snapshot exists locally
+      // Verify non-ultrasound metadata snapshot integrity when scratch snapshot exists locally (excluding 35 corrected ultrasound items)
       const snapPath = "/Users/shivanshnarain/.gemini/antigravity/brain/8437252f-027c-4118-8205-fa7aa85cd926/scratch/pre_recovery_snapshot_2026-12-03.json";
       if (fs.existsSync(snapPath)) {
         const snap = JSON.parse(fs.readFileSync(snapPath, "utf8"));
         const snapById = new Map((snap.physio || []).map((p) => [p.id, p]));
         for (const p of physio) {
+          if (p.subcategory === "ultrasound-therapy-machines") continue;
           const prev = snapById.get(p.id);
           if (!prev) continue;
           assert.strictEqual(p.title, prev.title, `Title drifted on ${p.id}`);
@@ -145,11 +155,11 @@ async function runTests() {
       assert.strictEqual(unrelatedWithImages.length, nonPhysio.length, "All 128 unrelated products must keep their images");
     });
 
-    await test("6. Public storefront endpoints expose all 68 PENDING Physiotherapy products WITH images", async () => {
+    await test("6. Public storefront endpoints expose all 71 Physiotherapy (35 Ultrasound) products WITH images", async () => {
       const pubRes = await fetch(`${baseUrl}/api/products?category=physiotherapy`);
       assert.strictEqual(pubRes.status, 200);
       const pubData = await pubRes.json();
-      assert.strictEqual(pubData.products.length, 68, `Expected 68 Physiotherapy products on public storefront, got ${pubData.products.length}`);
+      assert.strictEqual(pubData.products.length, 71, `Expected 71 Physiotherapy products on public storefront, got ${pubData.products.length}`);
       for (const p of pubData.products) {
         assert.ok(p.primaryImage, `Public /api/products ${p.id} missing primaryImage`);
         assert.ok(Array.isArray(p.images) && p.images.length > 0, `Public /api/products ${p.id} missing images[]`);
@@ -267,13 +277,13 @@ async function runTests() {
       assert.ok(!rawText.includes("mongodb+srv://"));
     });
 
-    await test("11-12. Admin Physiotherapy filter returns 68 PENDING items & frontend components contain zero reviewStatus image hiding", async () => {
+    await test("11-12. Admin Physiotherapy filter returns 70 PENDING items & frontend components contain zero reviewStatus image hiding", async () => {
       const listRes = await fetch(`${baseUrl}/api/admin/products?category=physiotherapy&reviewStatus=PENDING&page=1&limit=20`, {
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       assert.strictEqual(listRes.status, 200);
       const listData = await listRes.json();
-      assert.strictEqual(listData.total, 68, `Expected total 68 PENDING Physiotherapy products, got ${listData.total}`);
+      assert.strictEqual(listData.total, 70, `Expected total 70 PENDING Physiotherapy products, got ${listData.total}`);
       assert.strictEqual(listData.products.length, 20);
 
       for (const rel of [

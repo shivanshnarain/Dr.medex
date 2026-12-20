@@ -580,7 +580,7 @@ router.post("/orders/:id/shiprocket/retry-sync", requireAdmin, async (req, res) 
 
 router.get("/products", requireAdmin, async (req, res) => {
   try {
-    const { search, category, status, includeArchived, stock, reviewStatus, sort = "updated_desc", page = 1, limit = 20 } = req.query;
+    const { search, category, subcategory, status, includeArchived, stock, reviewStatus, sort = "updated_desc", page = 1, limit = 20 } = req.query;
 
     // 1. Pre-calculate orders reference map so frontend knows whether each product has order history
     const orders = store.getOrders();
@@ -667,6 +667,11 @@ router.get("/products", requireAdmin, async (req, res) => {
     // Category filter
     if (category && category !== "ALL") {
       list = list.filter(p => p.category === category);
+    }
+
+    // Subcategory filter
+    if (subcategory && subcategory !== "ALL") {
+      list = list.filter(p => p.subcategory === subcategory || (Array.isArray(p.subcategories) && p.subcategories.includes(subcategory)));
     }
 
     // Status filter (Publication status: ACTIVE, DRAFT, ARCHIVED)

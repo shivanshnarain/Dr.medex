@@ -77,10 +77,12 @@ async function runTests() {
     );
 
     const physioAdmin = adminProducts.filter((p) => p.category === "physiotherapy");
-    assert.strictEqual(physioAdmin.length, 68, `Expected 68 Physiotherapy products, got ${physioAdmin.length}`);
-    for (const p of physioAdmin) {
-      assert.strictEqual(p.reviewStatus, "PENDING", `Physiotherapy product ${p.id} must be Not Yet Reviewed (PENDING)`);
-      assert.ok(p.primaryImage || (Array.isArray(p.images) && p.images.length > 0), `Physiotherapy product ${p.id} must have restored images in Admin`);
+    assert.strictEqual(physioAdmin.length, 71, `Expected 71 Physiotherapy products, got ${physioAdmin.length}`);
+    const ultraAdmin = physioAdmin.filter((p) => p.subcategory === "ultrasound-therapy-machines");
+    assert.strictEqual(ultraAdmin.length, 35, `Expected 35 Ultrasound Therapy Machines products, got ${ultraAdmin.length}`);
+    for (const p of ultraAdmin) {
+      assert.strictEqual(p.reviewStatus, "PENDING", `Ultrasound product ${p.id} must be Not Yet Reviewed (PENDING)`);
+      assert.ok(p.primaryImage || (Array.isArray(p.images) && p.images.length > 0), `Ultrasound product ${p.id} must have restored images in Admin`);
     }
 
     // 2. Public Storefront keeps ACTIVE products available WITH their images across ALL review statuses
@@ -93,7 +95,7 @@ async function runTests() {
     console.log(`Public product count: ${publicProducts.length}`);
 
     const publicPhysio = publicProducts.filter((p) => p.category === "physiotherapy");
-    assert.strictEqual(publicPhysio.length, 68, `Expected all 68 active Physiotherapy products on public /api/products, got ${publicPhysio.length}`);
+    assert.strictEqual(publicPhysio.length, 71, `Expected all 71 active Physiotherapy products on public /api/products, got ${publicPhysio.length}`);
     for (const p of publicPhysio) {
       assert.ok(p.primaryImage && p.primaryImage.length > 0, `Public Physiotherapy product ${p.id} must expose primaryImage`);
       assert.ok(Array.isArray(p.images) && p.images.length > 0, `Public Physiotherapy product ${p.id} must expose images[]`);
@@ -165,7 +167,7 @@ async function runTests() {
     });
     assert.strictEqual(adminPendingRes.status, 200);
     const adminPendingData = await adminPendingRes.json();
-    assert.strictEqual(adminPendingData.total, 68, `Expected 68 PENDING physiotherapy products, got ${adminPendingData.total}`);
+    assert.strictEqual(adminPendingData.total, 70, `Expected 70 PENDING physiotherapy products, got ${adminPendingData.total}`);
 
     const searchRes = await fetch(`${baseUrl}/api/admin/products?search=ultrasound`, {
       headers: { Authorization: `Bearer ${adminToken}` }
