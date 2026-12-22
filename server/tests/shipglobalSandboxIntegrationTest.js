@@ -143,8 +143,44 @@ async function run() {
     if (String(postcode).toUpperCase() === "BADPOST") {
       return res.status(400).json({ success: false, error: "Invalid destination postcode", error_code: "INVALID_POSTCODE" });
     }
+    if (String(postcode).toUpperCase() === "ERR403") {
+      return res.status(403).json({ success: false, error: "API permission denied", error_code: "EA_403" });
+    }
+    if (String(postcode).toUpperCase() === "ERR429") {
+      return res.status(429).json({ success: false, error: "Rate limit exceeded", error_code: "HTTP_429" });
+    }
+    if (String(postcode).toUpperCase() === "ERR500") {
+      return res.status(500).json({ success: false, error: "Internal provider failure", error_code: "HTTP_500" });
+    }
     if (String(postcode).toUpperCase() === "ERR502") {
       return res.status(502).json({ success: false, error: "Bad Gateway from carrier upstream", error_code: "HTTP_502" });
+    }
+    if (String(postcode).toUpperCase() === "EMPTYRATES") {
+      return res.json({ success: true, billed_weight: 0.5, billed_weight_unit: "kg", currency: "INR", services: [] });
+    }
+    if (String(postcode).toUpperCase() === "DOCSCHEMA") {
+      return res.json({
+        success: true,
+        billed_weight: 0.5,
+        billed_weight_unit: "kg",
+        currency: "INR",
+        services: [
+          {
+            title: "ShipGlobal Direct",
+            notes: "Customs duty excluded",
+            transit_time: "5-7 Business Days",
+            price: { logistic_fee: 1450 },
+            subtotal_fee: 1650
+          },
+          {
+            title: "UPS",
+            notes: "Priority Air",
+            transit_time: "3-5 Business Days",
+            price: { logistic_fee: 2900 },
+            subtotal_fee: 3150
+          }
+        ]
+      });
     }
     if (String(postcode).toUpperCase() === "BADJSON") {
       return res.status(200).type("text/html").send("<html><body>502 Bad Gateway</body></html>");
@@ -174,7 +210,7 @@ async function run() {
     }
     mockState.createdRefs.add(payload.order_reference);
     mockState.nextTrackingCounter++;
-    const tracking = `SG9999000${mockState.nextTrackingCounter}`;
+    const tracking = `SG${Date.now().toString().slice(-6)}${mockState.nextTrackingCounter}`;
     res.json({
       success: true,
       data: {
@@ -278,6 +314,82 @@ async function run() {
       // Exact password preservation check (no trim/lowercase/transform)
       const untrimmedCfg = shipglobalService.getConfig({ password: "  SecretPass@@  " });
       assert.strictEqual(untrimmedCfg.password, "  SecretPass@@  ");
+
+      // Strict Sandbox vs Production separation & zero cross-env fallback
+      const prodUnconfiguredCfg = shipglobalService.getConfig({ environment: "production" });
+      assert.strictEqual(prodUnconfiguredCfg.environment, "production");
+      assert.strictEqual(prodUnconfiguredCfg.baseUrl, "https://app.shipglobal.in");
+      assert.strictEqual(prodUnconfiguredCfg.configured, false);
+
+      const badEnvCfg = shipglobalService.getConfig({ environment: "qa-invalid" });
+      assert.strictEqual(badEnvCfg.configured, false);
+      assert.strictEqual(badEnvCfg.configErrorCode, "INVALID_SHIPGLOBAL_ENV");
+
+      const sandboxProdMismatch = shipglobalService.getConfig({ environment: "sandbox", baseUrl: "https://app.shipglobal.in" });
+      assert.strictEqual(sandboxProdMismatch.configured, false);
+      assert.strictEqual(sandboxProdMismatch.configErrorCode, "ENVIRONMENT_MISMATCH");
+
+      const prodSandboxMismatch = shipglobalService.getConfig({ environment: "production", baseUrl: "https://v1.sandbox.shipglobal.in" });
+      assert.strictEqual(prodSandboxMismatch.configured, false);
+      assert.strictEqual(prodSandboxMismatch.configErrorCode, "ENVIRONMENT_MISMATCH");
+
+      await assert.rejects(
+        () => shipglobalService.calculateRates(
+          { packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "AB32" },
+          { credentialsOverride: { environment: "production" } }
+        ),
+        (err) => err.errorCode === "SHIPGLOBAL_NOT_CONFIGURED"
+      );
+
+      // Official documented ShipGlobal schema (billed_weight, currency, services[].title, notes, transit_time, price.logistic_fee, subtotal_fee)
+      const rDoc = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          packageWeightKg: 0.02,
+          countryIsoCode2: "GB",
+          postcode: "DOCSCHEMA",
+          currency: "USD"
+        })
+      });
+      assert.strictEqual(rDoc.status, 200);
+      const jDoc = await rDoc.json();
+      assert.strictEqual(jDoc.success, true);
+      assert.strictEqual(jDoc.billedWeight, 0.5);
+      assert.strictEqual(jDoc.billedWeightUnit, "kg");
+      assert.strictEqual(jDoc.providerCurrency, "INR");
+      assert.strictEqual(jDoc.services.length, 2);
+      assert.strictEqual(jDoc.services[0].service, "ShipGlobal Direct");
+      assert.strictEqual(jDoc.services[0].rawAmount, 1650);
+      assert.strictEqual(jDoc.services[0].logisticFee, 1450);
+      assert.strictEqual(jDoc.services[0].estimatedDays, "5-7 Business Days");
+      assert.strictEqual(jDoc.services[0].notes, "Customs duty excluded");
+      assert.strictEqual(jDoc.services[0].displayCurrency, "USD");
+      assert.ok(jDoc.services[0].displayAmount > 0);
+
+      // Empty rates list (valid 200 with 0 services)
+      const rEmpty = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "EMPTYRATES" })
+      });
+      assert.strictEqual(rEmpty.status, 200);
+      const jEmpty = await rEmpty.json();
+      assert.strictEqual(jEmpty.success, true);
+      assert.strictEqual(jEmpty.services.length, 0);
+
+      // HTTP 403, 429, 500 error propagation
+      for (const [pc, code] of [["ERR403", 403], ["ERR429", 429], ["ERR500", 500]]) {
+        const errRes = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: pc })
+        });
+        assert.strictEqual(errRes.status, code);
+        const errJson = await errRes.json();
+        assert.strictEqual(errJson.success, false);
+        assert.strictEqual(errJson.services.length, 0);
+      }
 
       // Exact GB / AB32 / 0.02 kg request contract
       const rExact = await shipglobalService.calculateRates({

@@ -15,6 +15,8 @@
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const TRACKING_CACHE_TTL_MS = 60 * 1000; // 60s controlled polling cache
+const SHIPGLOBAL_SANDBOX_DEFAULT_URL = "https://v1.sandbox.shipglobal.in";
+const SHIPGLOBAL_PRODUCTION_DEFAULT_URL = "https://app.shipglobal.in";
 
 const trackingCache = new Map();
 let lastStatusSnapshot = {
@@ -39,22 +41,118 @@ class ShipGlobalError extends Error {
   }
 }
 
+function normalizeEnvironmentName(rawEnv) {
+  const env = String(rawEnv || "sandbox").trim().toLowerCase();
+  if (env === "sandbox" || env === "production") return env;
+  return null;
+}
+
 function getConfig(overrides = {}) {
-  const baseUrlRaw = overrides.baseUrl || process.env.SHIPGLOBAL_BASE_URL || "";
-  const baseUrl = String(baseUrlRaw).trim().replace(/\/+$/, "");
-  const username = String(overrides.username ?? process.env.SHIPGLOBAL_USERNAME ?? "").trim();
-  const password =
-    overrides.password != null
-      ? String(overrides.password)
-      : (process.env.SHIPGLOBAL_PASSWORD != null ? String(process.env.SHIPGLOBAL_PASSWORD) : "");
-  const environment = String(overrides.environment || process.env.SHIPGLOBAL_ENV || "sandbox").trim().toLowerCase();
+  const rawEnvInput = overrides.environment ?? process.env.SHIPGLOBAL_ENV ?? "sandbox";
+  const environment = normalizeEnvironmentName(rawEnvInput);
+  if (!environment) {
+    return {
+      baseUrl: "",
+      username: "",
+      password: "",
+      environment: String(rawEnvInput).trim().toLowerCase(),
+      configured: false,
+      configErrorCode: "INVALID_SHIPGLOBAL_ENV",
+      configError: `Invalid SHIPGLOBAL_ENV "${rawEnvInput}". Must be "sandbox" or "production".`
+    };
+  }
+
+  const globalEnv = normalizeEnvironmentName(process.env.SHIPGLOBAL_ENV || "sandbox") || "sandbox";
+  const globalBaseUrl = String(process.env.SHIPGLOBAL_BASE_URL || "").trim().replace(/\/+$/, "");
+
+  let rawBaseUrl = "";
+  let rawUsername = "";
+  let rawPassword = "";
+
+  if (environment === "sandbox") {
+    const safeGlobalBase =
+      globalEnv === "sandbox" && globalBaseUrl && !/\/\/app\.shipglobal\.in/i.test(globalBaseUrl)
+        ? globalBaseUrl
+        : "";
+    rawBaseUrl = overrides.baseUrl ?? (process.env.SHIPGLOBAL_SANDBOX_BASE_URL || safeGlobalBase || SHIPGLOBAL_SANDBOX_DEFAULT_URL);
+    rawUsername =
+      overrides.username ??
+      process.env.SHIPGLOBAL_SANDBOX_USERNAME ??
+      (globalEnv === "sandbox" ? process.env.SHIPGLOBAL_USERNAME : "");
+    rawPassword =
+      overrides.password ??
+      process.env.SHIPGLOBAL_SANDBOX_PASSWORD ??
+      (globalEnv === "sandbox" ? process.env.SHIPGLOBAL_PASSWORD : "");
+  } else {
+    const safeGlobalBase =
+      globalEnv === "production" && globalBaseUrl && !/sandbox\.shipglobal\.in/i.test(globalBaseUrl)
+        ? globalBaseUrl
+        : "";
+    rawBaseUrl = overrides.baseUrl ?? (process.env.SHIPGLOBAL_PRODUCTION_BASE_URL || safeGlobalBase || SHIPGLOBAL_PRODUCTION_DEFAULT_URL);
+    rawUsername =
+      overrides.username ??
+      process.env.SHIPGLOBAL_PRODUCTION_USERNAME ??
+      (globalEnv === "production" ? process.env.SHIPGLOBAL_USERNAME : "");
+    rawPassword =
+      overrides.password ??
+      process.env.SHIPGLOBAL_PRODUCTION_PASSWORD ??
+      (globalEnv === "production" ? process.env.SHIPGLOBAL_PASSWORD : "");
+  }
+
+  const baseUrl = String(rawBaseUrl || "").trim().replace(/\/+$/, "");
+  const username = String(rawUsername ?? "").trim();
+  const password = rawPassword != null ? String(rawPassword) : "";
+
+  if (environment === "sandbox" && /\/\/app\.shipglobal\.in/i.test(baseUrl)) {
+    return {
+      baseUrl,
+      username,
+      password,
+      environment,
+      configured: false,
+      configErrorCode: "ENVIRONMENT_MISMATCH",
+      configError: "Sandbox environment cannot target ShipGlobal Production URL (app.shipglobal.in)."
+    };
+  }
+  if (environment === "production" && /sandbox\.shipglobal\.in/i.test(baseUrl)) {
+    return {
+      baseUrl,
+      username,
+      password,
+      environment,
+      configured: false,
+      configErrorCode: "ENVIRONMENT_MISMATCH",
+      configError: "Production environment cannot target ShipGlobal Sandbox URL (v1.sandbox.shipglobal.in)."
+    };
+  }
 
   return {
     baseUrl,
     username,
     password,
     environment,
-    configured: Boolean(baseUrl && username && password)
+    configured: Boolean(baseUrl && username && password),
+    configErrorCode: null,
+    configError: null
+  };
+}
+
+function getEnvironmentMatrix() {
+  const active = getConfig();
+  const sandbox = getConfig({ environment: "sandbox" });
+  const production = getConfig({ environment: "production" });
+  return {
+    activeEnvironment: active.environment,
+    sandbox: {
+      configured: sandbox.configured,
+      baseUrl: sandbox.baseUrl || SHIPGLOBAL_SANDBOX_DEFAULT_URL,
+      usernameMasked: sandbox.username ? maskEmail(sandbox.username) : null
+    },
+    production: {
+      configured: production.configured,
+      baseUrl: production.baseUrl || SHIPGLOBAL_PRODUCTION_DEFAULT_URL,
+      usernameMasked: production.username ? maskEmail(production.username) : null
+    }
   };
 }
 
@@ -83,6 +181,7 @@ function getStatus() {
     environment: cfg.environment,
     baseUrl: cfg.baseUrl || null,
     usernameMasked: cfg.username ? maskEmail(cfg.username) : null,
+    environments: getEnvironmentMatrix(),
     lastAuthOk: lastStatusSnapshot.lastAuthOk,
     lastCheckedAt: lastStatusSnapshot.lastCheckedAt,
     lastError: lastStatusSnapshot.lastError,
@@ -227,8 +326,13 @@ async function requestShipGlobal(endpoint, payload, options = {}) {
   const cfg = getConfig(options.credentialsOverride || {});
   if (!cfg.configured) {
     throw new ShipGlobalError(
-      "ShipGlobal API credentials are not configured on the server (SHIPGLOBAL_BASE_URL, SHIPGLOBAL_USERNAME, SHIPGLOBAL_PASSWORD).",
-      { httpStatus: 503, errorCode: "SHIPGLOBAL_NOT_CONFIGURED", isAuthError: true }
+      cfg.configError ||
+        `ShipGlobal ${cfg.environment || "sandbox"} API credentials are not configured on the server.`,
+      {
+        httpStatus: cfg.configErrorCode === "ENVIRONMENT_MISMATCH" || cfg.configErrorCode === "INVALID_SHIPGLOBAL_ENV" ? 500 : 503,
+        errorCode: cfg.configErrorCode || "SHIPGLOBAL_NOT_CONFIGURED",
+        isAuthError: !cfg.configErrorCode
+      }
     );
   }
 
@@ -255,17 +359,40 @@ async function requestShipGlobal(endpoint, payload, options = {}) {
   throw lastErr;
 }
 
+function pickFinitePositiveNumber(...values) {
+  for (const val of values) {
+    if (val === null || val === undefined || val === "" || typeof val === "object") continue;
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 0) return num;
+  }
+  return null;
+}
+
+function extractRateSummary(parsed) {
+  const dataObj = parsed?.data && !Array.isArray(parsed.data) && typeof parsed.data === "object" ? parsed.data : null;
+  const billedWeightRaw = parsed?.billed_weight ?? dataObj?.billed_weight ?? null;
+  const billedWeight =
+    billedWeightRaw !== null && billedWeightRaw !== undefined && billedWeightRaw !== "" && Number.isFinite(Number(billedWeightRaw))
+      ? Number(billedWeightRaw)
+      : null;
+  const billedWeightUnit = String(parsed?.billed_weight_unit ?? dataObj?.billed_weight_unit ?? "").trim() || null;
+  const currency = String(parsed?.currency || dataObj?.currency || dataObj?.currency_code || "INR").trim().toUpperCase();
+  return { billedWeight, billedWeightUnit, currency };
+}
+
 /**
  * Validate and extract clean rate options from ShipGlobal Rate Calculator response
  */
 function normalizeRatesResponse(parsed) {
+  const dataObj = parsed?.data && !Array.isArray(parsed.data) && typeof parsed.data === "object" ? parsed.data : null;
+  const { currency: topCurrency } = extractRateSummary(parsed);
   const candidates =
-    parsed?.data?.services ||
-    parsed?.data?.rates ||
-    parsed?.data?.available_courier_companies ||
-    (Array.isArray(parsed?.data?.data) ? parsed.data.data : null) ||
-    (Array.isArray(parsed?.data) ? parsed.data : null) ||
     parsed?.services ||
+    dataObj?.services ||
+    dataObj?.rates ||
+    dataObj?.available_courier_companies ||
+    (Array.isArray(dataObj?.data) ? dataObj.data : null) ||
+    (Array.isArray(parsed?.data) ? parsed.data : null) ||
     parsed?.rates ||
     [];
 
@@ -275,35 +402,45 @@ function normalizeRatesResponse(parsed) {
     .filter((item) => item && typeof item === "object")
     .map((item) => {
       const serviceName = String(
-        item.service_name ||
+        item.title ||
+          item.service_name ||
           item.service ||
           item.provider_name ||
           item.courier_name ||
           item.name ||
-          "ShipGlobal Express"
+          ""
       ).trim();
-      const rawRate = Number(
-        item.total_charge ??
-          item.total_charges ??
-          item.rate ??
-          item.price ??
-          item.charge ??
-          item.shipping_charge ??
-          item.amount ??
-          0
+      const priceObj = item.price && typeof item.price === "object" ? item.price : null;
+      const logisticFee = pickFinitePositiveNumber(priceObj?.logistic_fee, item.logistic_fee);
+      const rawRate = pickFinitePositiveNumber(
+        item.subtotal_fee,
+        item.total_charge,
+        item.total_charges,
+        priceObj?.subtotal_fee,
+        priceObj?.total_fee,
+        priceObj?.logistic_fee,
+        typeof item.price === "number" || typeof item.price === "string" ? item.price : null,
+        item.logistic_fee,
+        item.rate,
+        item.charge,
+        item.shipping_charge,
+        item.amount
       );
-      const currency = String(item.currency || item.currency_code || "INR").trim().toUpperCase();
+      if (!serviceName || rawRate === null) return null;
+      const currency = String(item.currency || item.currency_code || topCurrency || "INR").trim().toUpperCase();
       return {
         service: serviceName,
-        courierName: String(item.courier_name || item.carrier || serviceName).trim(),
-        amount: Number.isFinite(rawRate) ? rawRate : 0,
+        courierName: String(item.courier_name || item.carrier || item.title || serviceName).trim(),
+        amount: rawRate,
+        logisticFee,
         currency,
-        estimatedDays: String(item.estimated_delivery || item.tat || item.transit_time || item.eta || "").trim() || null,
+        estimatedDays: String(item.transit_time || item.estimated_delivery || item.tat || item.eta || "").trim() || null,
+        notes: String(item.notes || item.note || "").trim() || null,
         zone: item.zone || null,
         raw: item
       };
     })
-    .filter((s) => s.service && Number.isFinite(s.amount) && s.amount >= 0);
+    .filter(Boolean);
 }
 
 /**
@@ -343,10 +480,14 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
     maxRetries: 1,
     ...options
   });
+  const summary = extractRateSummary(raw);
   const services = normalizeRatesResponse(raw);
   return {
     success: true,
     request: requestBody,
+    billedWeight: summary.billedWeight,
+    billedWeightUnit: summary.billedWeightUnit,
+    providerCurrency: summary.currency,
     services,
     raw
   };
@@ -725,6 +866,7 @@ function clearTrackingCache() {
 module.exports = {
   ShipGlobalError,
   getConfig,
+  getEnvironmentMatrix,
   getStatus,
   requestShipGlobal,
   calculateRates,

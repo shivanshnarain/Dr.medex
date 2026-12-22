@@ -712,12 +712,14 @@ router.post("/shipping/rates", async (req, res) => {
         service: svc.service,
         courierName: svc.courierName,
         rawAmount: svc.amount,
+        logisticFee: svc.logisticFee ?? null,
         rawCurrency: svc.currency,
         amountINR: Number(amountINR.toFixed(2)),
         displayAmount,
         displayCurrency,
         formattedDisplayAmount: currencyService.formatPrice(displayAmount, displayCurrency),
-        estimatedDays: svc.estimatedDays
+        estimatedDays: svc.estimatedDays,
+        notes: svc.notes || null
       };
     });
 
@@ -726,6 +728,9 @@ router.post("/shipping/rates", async (req, res) => {
       unavailable: false,
       environment: shipglobalService.getConfig().environment,
       packageWeightKg,
+      billedWeight: sgRates.billedWeight ?? packageWeightKg,
+      billedWeightUnit: sgRates.billedWeightUnit || "kg",
+      providerCurrency: sgRates.providerCurrency || "INR",
       countryIsoCode2,
       postcode,
       services: formattedServices

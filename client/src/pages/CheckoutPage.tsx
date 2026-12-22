@@ -347,6 +347,7 @@ export const CheckoutPage: React.FC = () => {
       displayCurrency: string;
       formattedDisplayAmount: string;
       estimatedDays: string | null;
+      notes?: string | null;
     }[]
   >([]);
   const [shipglobalRatesLoading, setShipglobalRatesLoading] = useState(false);
@@ -2111,6 +2112,9 @@ export const CheckoutPage: React.FC = () => {
                               <div className="font-semibold truncate">{svc.service}</div>
                               {svc.estimatedDays && (
                                 <div className="text-[10px] text-neutral-500 truncate">{svc.estimatedDays}</div>
+                              )}
+                              {svc.notes && (
+                                <div className="text-[10px] text-neutral-400 truncate">{svc.notes}</div>
                               )}
                             </div>
                             <span className="font-bold text-[#2D5A4A] tabular-nums shrink-0">
