@@ -69,7 +69,7 @@ function sanitizeLogPayload(obj) {
   if (!obj || typeof obj !== "object") return obj;
   const clone = Array.isArray(obj) ? [...obj] : { ...obj };
   for (const key of Object.keys(clone)) {
-    if (/password|secret|token|authorization/i.test(key)) {
+    if (/password|secret|token|authorization|email|phone|mobile/i.test(key)) {
       clone[key] = "[REDACTED]";
     }
   }
@@ -90,22 +90,14 @@ function getStatus() {
   };
 }
 
-async function requestShipGlobal(endpoint, payload, options = {}) {
-  const cfg = getConfig(options.credentialsOverride || {});
-  if (!cfg.configured) {
-    throw new ShipGlobalError(
-      "ShipGlobal API credentials are not configured on the server (SHIPGLOBAL_BASE_URL, SHIPGLOBAL_USERNAME, SHIPGLOBAL_PASSWORD).",
-      { httpStatus: 503, errorCode: "SHIPGLOBAL_NOT_CONFIGURED", isAuthError: true }
-    );
-  }
+function isTransientRetryableError(err) {
+  if (!err || err.isAuthError) return false;
+  if (err.errorCode === "NETWORK_ERROR" || err.isTimeout) return true;
+  return [408, 429, 502, 503, 504].includes(Number(err.httpStatus));
+}
 
-  const fetchImpl = options.fetchFn || globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
-    throw new ShipGlobalError("Global fetch implementation unavailable.", { httpStatus: 500, errorCode: "FETCH_UNAVAILABLE" });
-  }
-
+async function performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload, timeoutMs) {
   const url = `${cfg.baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -231,6 +223,38 @@ async function requestShipGlobal(endpoint, payload, options = {}) {
   return parsed;
 }
 
+async function requestShipGlobal(endpoint, payload, options = {}) {
+  const cfg = getConfig(options.credentialsOverride || {});
+  if (!cfg.configured) {
+    throw new ShipGlobalError(
+      "ShipGlobal API credentials are not configured on the server (SHIPGLOBAL_BASE_URL, SHIPGLOBAL_USERNAME, SHIPGLOBAL_PASSWORD).",
+      { httpStatus: 503, errorCode: "SHIPGLOBAL_NOT_CONFIGURED", isAuthError: true }
+    );
+  }
+
+  const fetchImpl = options.fetchFn || globalThis.fetch;
+  if (typeof fetchImpl !== "function") {
+    throw new ShipGlobalError("Global fetch implementation unavailable.", { httpStatus: 500, errorCode: "FETCH_UNAVAILABLE" });
+  }
+
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS;
+  const maxRetries = options.retrySafe === true ? Math.max(0, Math.min(2, Number(options.maxRetries ?? 1))) : 0;
+
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxRetries || !isTransientRetryableError(err)) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  throw lastErr;
+}
+
 /**
  * Validate and extract clean rate options from ShipGlobal Rate Calculator response
  */
@@ -314,7 +338,11 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
     postcode: cleanPostcode
   };
 
-  const raw = await requestShipGlobal("/apiv1/rates/calculate", requestBody, options);
+  const raw = await requestShipGlobal("/apiv1/rates/calculate", requestBody, {
+    retrySafe: options.timeoutMs ? false : true,
+    maxRetries: 1,
+    ...options
+  });
   const services = normalizeRatesResponse(raw);
   return {
     success: true,
@@ -539,7 +567,11 @@ async function getLabel(trackingNumber, options = {}) {
   }
 
   const requestBody = { tracking, label: true };
-  const raw = await requestShipGlobal("/apiv1/order/getLabel", requestBody, options);
+  const raw = await requestShipGlobal("/apiv1/order/getLabel", requestBody, {
+    retrySafe: options.timeoutMs ? false : true,
+    maxRetries: 1,
+    ...options
+  });
   const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
 
   const labelUrl = String(
@@ -612,7 +644,11 @@ async function trackShipment(trackingNumber, options = {}) {
   }
 
   const requestBody = { tracking };
-  const raw = await requestShipGlobal("/apiv1/tools/tracking", requestBody, options);
+  const raw = await requestShipGlobal("/apiv1/tools/tracking", requestBody, {
+    retrySafe: options.timeoutMs ? false : true,
+    maxRetries: 1,
+    ...options
+  });
   const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
   const events = normalizeTrackingEvents(raw);
   const shipmentStatus = String(
@@ -702,5 +738,6 @@ module.exports = {
   normalizeRatesResponse,
   normalizeTrackingEvents,
   splitCustomerName,
-  maskEmail
+  maskEmail,
+  sanitizeLogPayload
 };

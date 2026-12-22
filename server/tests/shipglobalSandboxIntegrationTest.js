@@ -580,6 +580,49 @@ async function run() {
         !checkoutSrc.includes(passSecret) && !adminOrdersSrc.includes(passSecret),
         "Never expose password in frontend"
       );
+
+      // Verify sanitizeLogPayload redacts secrets & PII
+      const redacted = shipglobalService.sanitizeLogPayload({
+        password: "secret",
+        authorization: "Basic abc",
+        customer_shipping_email: "patient@example.com",
+        customer_shipping_mobile: "+44-7700-900077",
+        postcode: "AB32"
+      });
+      assert.strictEqual(redacted.password, "[REDACTED]");
+      assert.strictEqual(redacted.authorization, "[REDACTED]");
+      assert.strictEqual(redacted.customer_shipping_email, "[REDACTED]");
+      assert.strictEqual(redacted.customer_shipping_mobile, "[REDACTED]");
+      assert.strictEqual(redacted.postcode, "AB32");
+
+      // Safe read-only rate call retries once on transient 503 and succeeds; addOrder never auto-retries
+      let transientAttempts = 0;
+      const retryRes = await shipglobalService.calculateRates(
+        { packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "AB32" },
+        {
+          fetchFn: async () => {
+            transientAttempts++;
+            if (transientAttempts === 1) {
+              return new Response(JSON.stringify({ success: false, error: "Temporary busy", error_code: "HTTP_503" }), { status: 503 });
+            }
+            return new Response(JSON.stringify({ success: true, data: { services: [{ service_name: "Shipglobal Direct", total_charge: 1850, currency: "INR" }] } }), { status: 200 });
+          }
+        }
+      );
+      assert.strictEqual(transientAttempts, 2);
+      assert.strictEqual(retryRes.services.length, 1);
+
+      let nonIdempotentAttempts = 0;
+      await assert.rejects(
+        () => shipglobalService.requestShipGlobal("/apiv1/order/add", { invoice_no: "NO-RETRY" }, {
+          fetchFn: async () => {
+            nonIdempotentAttempts++;
+            return new Response(JSON.stringify({ success: false, error: "Upstream 502" }), { status: 502 });
+          }
+        }),
+        (err) => err.httpStatus === 502
+      );
+      assert.strictEqual(nonIdempotentAttempts, 1);
     });
 
     console.log("\nLive Sandbox Probe Summary:", JSON.stringify(liveProbeResults, null, 2));
