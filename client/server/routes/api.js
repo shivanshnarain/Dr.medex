@@ -19,6 +19,7 @@ const emailService = require("../services/emailService");
 const razorpayService = require("../services/razorpayService");
 const paymentEligibilityService = require("../services/paymentEligibilityService");
 const siteSettingsService = require("../services/siteSettingsService");
+const shipglobalService = require("../services/shipglobalService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -537,35 +538,191 @@ router.put("/orders/:id/status", (req, res) => {
 });
 
 // TRACKING
-router.get("/track/:orderId", (req, res) => {
-  const order = store.getOrderById(req.params.orderId);
-  if (!order) {
-    return res.status(404).json({ success: false, message: "Tracking record not found for this Order ID" });
+router.get("/track/:orderId", async (req, res) => {
+  try {
+    let order = await orderService.getOrder(req.params.orderId);
+    if (!order) {
+      order = store.getOrderById(req.params.orderId);
+    }
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Tracking record not found for this Order ID" });
+    }
+
+    let shipglobalState = order.shipglobal || null;
+    let shipglobalTrackingError = null;
+    if (shipglobalState?.trackingNumber && shipglobalState.cancellationStatus !== "CANCELLED") {
+      try {
+        const refreshed = await orderService.refreshShipGlobalTracking(order.orderNumber, {
+          forceRefresh: req.query.refresh === "true" || req.query.refresh === "1"
+        });
+        if (refreshed?.order) {
+          order = refreshed.order;
+          shipglobalState = refreshed.order.shipglobal;
+        }
+      } catch (sgErr) {
+        shipglobalTrackingError = sgErr.message || "Unable to fetch live ShipGlobal tracking update.";
+      }
+    }
+
+    res.json({
+      success: true,
+      orderId: order.id || order.orderNumber,
+      orderNumber: order.orderNumber,
+      carrier: shipglobalState?.selectedService
+        ? `ShipGlobal (${shipglobalState.selectedService})`
+        : (order.shippingMethod?.carrier || "Express Freight"),
+      trackingNumber: shipglobalState?.trackingNumber || order.shippingMethod?.trackingNumber || "",
+      estimatedDays: order.shippingMethod?.estimatedDays || "3–6 Business Days",
+      trackingUrl: order.shippingMethod?.trackingUrl || "",
+      status: order.orderStatus || order.status,
+      fulfillmentStatus: order.fulfillmentStatus,
+      paymentStatus: order.payment?.status || "PENDING",
+      shipglobal: shipglobalState
+        ? {
+            environment: shipglobalState.environment,
+            shipmentId: shipglobalState.shipmentId,
+            trackingNumber: shipglobalState.trackingNumber,
+            selectedService: shipglobalState.selectedService,
+            shipmentStatus: shipglobalState.shipmentStatus,
+            cancellationStatus: shipglobalState.cancellationStatus,
+            trackingHistory: Array.isArray(shipglobalState.trackingHistory) ? shipglobalState.trackingHistory : [],
+            lastTrackingUpdate: shipglobalState.lastTrackingUpdate,
+            lastError: shipglobalTrackingError || shipglobalState.lastError,
+            lastErrorCode: shipglobalState.lastErrorCode
+          }
+        : null,
+      shippingAddress: order.shippingAddress,
+      timeline: order.trackingTimeline || [],
+      items: (order.items || []).map(it => {
+        const prod = store.getProductById(it.productId, true);
+        const isRetired = prod ? (prod.status === "ARCHIVED" || prod.isRetired === true) : false;
+        return {
+          title: it.title,
+          quantity: it.quantity,
+          sku: it.sku,
+          isRetired,
+          availabilityLabel: isRetired ? "Product retired from active catalogue" : "Active"
+        };
+      })
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
-  res.json({
-    success: true,
-    orderId: order.id,
-    orderNumber: order.orderNumber,
-    carrier: order.shippingMethod.carrier,
-    trackingNumber: order.shippingMethod.trackingNumber,
-    estimatedDays: order.shippingMethod.estimatedDays,
-    trackingUrl: order.shippingMethod.trackingUrl,
-    status: order.status,
-    fulfillmentStatus: order.fulfillmentStatus,
-    shippingAddress: order.shippingAddress,
-    timeline: order.trackingTimeline,
-    items: order.items.map(it => {
-      const prod = store.getProductById(it.productId, true);
-      const isRetired = prod ? (prod.status === "ARCHIVED" || prod.isRetired === true) : false;
+});
+
+router.post("/orders/:orderNumber/tracking/refresh", async (req, res) => {
+  try {
+    const result = await orderService.refreshShipGlobalTracking(req.params.orderNumber, { forceRefresh: true });
+    res.json({
+      success: true,
+      tracking: result.tracking,
+      shipglobal: result.order?.shipglobal || null
+    });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({
+      success: false,
+      errorCode: err.errorCode || "TRACKING_FAILED",
+      message: err.message
+    });
+  }
+});
+
+router.post("/orders/:orderNumber/shipping/select", async (req, res) => {
+  try {
+    const { service, shippingCost, currency } = req.body || {};
+    if (!service || typeof service !== "string") {
+      return res.status(400).json({ success: false, message: "Selected shipping service is required." });
+    }
+    const updatedOrder = await orderService.saveSelectedShipGlobalService(req.params.orderNumber, {
+      service,
+      shippingCost,
+      currency
+    });
+    res.json({ success: true, order: updatedOrder });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// Live ShipGlobal Rate Calculator endpoint (never fabricates rates on API failure)
+router.post("/shipping/rates", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const countryIsoCode2 = String(body.countryIsoCode2 || body.countryCode || "").trim().toUpperCase();
+    const postcode = String(body.postcode || body.postalCode || "").trim();
+    const displayCurrency = String(body.currency || "INR").trim().toUpperCase();
+
+    if (!countryIsoCode2 || !postcode) {
+      return res.status(400).json({
+        success: false,
+        unavailable: true,
+        errorCode: "MISSING_DESTINATION",
+        message: "Destination country code and postcode are required to calculate ShipGlobal rates.",
+        services: []
+      });
+    }
+
+    let packageWeightKg = Number(body.packageWeightKg || body.package_weight || 0);
+    if (!Number.isFinite(packageWeightKg) || packageWeightKg <= 0) {
+      if (Array.isArray(body.items) && body.items.length > 0) {
+        const metrics = orderService.calculatePackageMetricsForItems(body.items);
+        packageWeightKg = metrics.totalWeightKg;
+      } else {
+        packageWeightKg = 0.5;
+      }
+    }
+
+    await currencyService.syncLiveRates().catch(() => {});
+    const sgRates = await shipglobalService.calculateRates({
+      packageWeightKg,
+      countryIsoCode2,
+      postcode
+    });
+
+    const formattedServices = (sgRates.services || []).map((svc) => {
+      let amountINR = svc.amount;
+      if (svc.currency && svc.currency !== "INR") {
+        const rateTargetPerINR = currencyService.getRateForCurrency(svc.currency);
+        amountINR = rateTargetPerINR && rateTargetPerINR > 0 ? svc.amount / rateTargetPerINR : svc.amount;
+      }
+      const displayAmount =
+        displayCurrency === svc.currency
+          ? svc.amount
+          : (currencyService.convertPrice(amountINR, displayCurrency) ?? svc.amount);
       return {
-        title: it.title,
-        quantity: it.quantity,
-        sku: it.sku,
-        isRetired,
-        availabilityLabel: isRetired ? "Product retired from active catalogue" : "Active"
+        service: svc.service,
+        courierName: svc.courierName,
+        rawAmount: svc.amount,
+        rawCurrency: svc.currency,
+        amountINR: Number(amountINR.toFixed(2)),
+        displayAmount,
+        displayCurrency,
+        formattedDisplayAmount: currencyService.formatPrice(displayAmount, displayCurrency),
+        estimatedDays: svc.estimatedDays
       };
-    })
-  });
+    });
+
+    res.json({
+      success: true,
+      unavailable: false,
+      environment: shipglobalService.getConfig().environment,
+      packageWeightKg,
+      countryIsoCode2,
+      postcode,
+      services: formattedServices
+    });
+  } catch (err) {
+    const status = err.httpStatus && err.httpStatus < 500 ? err.httpStatus : 200;
+    // Never fabricate rates when ShipGlobal Sandbox/Live API returns an error (e.g. EA_401)
+    res.status(status).json({
+      success: false,
+      unavailable: true,
+      environment: shipglobalService.getConfig().environment,
+      errorCode: err.errorCode || "SHIPGLOBAL_RATES_UNAVAILABLE",
+      message: err.message || "ShipGlobal rate calculator unavailable.",
+      services: []
+    });
+  }
 });
 
 // PAYMENT PROVIDER ELIGIBILITY & 15-MINUTE CHECKOUT SESSION ENDPOINTS

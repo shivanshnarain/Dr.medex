@@ -136,6 +136,46 @@ interface OrderRecord {
     labelUrl?: string;
     lastSyncTime?: string;
   };
+  shippingMethod?: {
+    id?: string;
+    name?: string;
+    carrier?: string;
+    shipglobalService?: string | null;
+    estimatedDays?: string;
+    trackingNumber?: string;
+    trackingUrl?: string;
+  };
+  shipglobal?: {
+    provider?: string;
+    environment?: string;
+    shipmentId?: string | null;
+    trackingNumber?: string | null;
+    selectedService?: string | null;
+    shippingCost?: number | null;
+    shippingCostCurrency?: string | null;
+    shipmentStatus?: string;
+    labelUrl?: string | null;
+    labelData?: string | null;
+    trackingHistory?: {
+      timestamp?: string | null;
+      status?: string;
+      location?: string;
+      details?: string;
+    }[];
+    cancellationStatus?: string;
+    cancelledAt?: string | null;
+    cancellationResponse?: any;
+    lastTrackingUpdate?: string | null;
+    lastError?: string | null;
+    lastErrorCode?: string | null;
+    apiTimestamps?: {
+      rateCalculatedAt?: string | null;
+      createdAt?: string | null;
+      labelRequestedAt?: string | null;
+      lastTrackedAt?: string | null;
+      cancelledAt?: string | null;
+    };
+  };
 }
 
 export const AdminOrdersPage: React.FC = () => {
@@ -174,14 +214,38 @@ export const AdminOrdersPage: React.FC = () => {
   const [refundAmountInput, setRefundAmountInput] = useState("");
   const [refundReasonInput, setRefundReasonInput] = useState("");
 
-  // Shiprocket Diagnostics & Live State
-  const [shiprocketStatus, setShiprocketStatus] = useState<{
-    isConfigured: boolean;
-    isAuthenticated: boolean;
-    integrationStatus: string;
+  // ShipGlobal Sandbox & Fulfillment Diagnostics State
+  const [shipglobalStatus, setShipglobalStatus] = useState<{
+    configured: boolean;
+    environment: string;
+    baseUrl?: string | null;
+    usernameMasked?: string | null;
+    lastAuthOk?: boolean | null;
+    lastCheckedAt?: string | null;
     lastError?: string | null;
-    lastSyncTime?: string | null;
+    lastErrorCode?: string | null;
   } | null>(null);
+  const [sgRates, setSgRates] = useState<
+    { service: string; courierName?: string; amount: number; currency: string; formattedAmount?: string; estimatedDays?: string | null }[]
+  >([]);
+  const [sgSelectedService, setSgSelectedService] = useState<string>("Shipglobal Direct");
+  const [sgRatesLoading, setSgRatesLoading] = useState(false);
+  const [sgCancelModalOpen, setSgCancelModalOpen] = useState(false);
+  const [sgCancelReason, setSgCancelReason] = useState("");
+  const [sgLastActionError, setSgLastActionError] = useState<string | null>(null);
+
+  // Load ShipGlobal Status
+  const loadShipGlobalStatus = useCallback(async (probe = false) => {
+    try {
+      const res = await adminFetch(`/api/admin/shipglobal/status${probe ? "?probe=true" : ""}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          setShipglobalStatus(data);
+        }
+      }
+    } catch {}
+  }, [adminFetch]);
 
   // Load orders
   const loadOrders = useCallback(async () => {
@@ -210,23 +274,10 @@ export const AdminOrdersPage: React.FC = () => {
     }
   }, [adminFetch, currentPage, statusFilter, paymentFilter, searchQuery]);
 
-  // Load Shiprocket Status
-  const loadShiprocketStatus = useCallback(async () => {
-    try {
-      const res = await adminFetch("/api/admin/orders/shiprocket/status");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setShiprocketStatus(data.status);
-        }
-      }
-    } catch (e) {}
-  }, [adminFetch]);
-
   useEffect(() => {
     loadOrders();
-    loadShiprocketStatus();
-  }, [loadOrders, loadShiprocketStatus]);
+    loadShipGlobalStatus(false);
+  }, [loadOrders, loadShipGlobalStatus]);
 
   // Open detail modal
   const openOrderDetails = (order: OrderRecord) => {
@@ -234,6 +285,13 @@ export const AdminOrdersPage: React.FC = () => {
     setNewOrderStatus(order.orderStatus || "PLACED");
     setNewPaymentStatus(order.payment?.status || "PENDING");
     setAdminNote("");
+    setSgRates([]);
+    setSgLastActionError(order.shipglobal?.lastError || null);
+    setSgSelectedService(
+      order.shipglobal?.selectedService ||
+        order.shippingMethod?.name ||
+        "Shipglobal Direct"
+    );
     setIsDetailOpen(true);
   };
 
@@ -389,47 +447,108 @@ export const AdminOrdersPage: React.FC = () => {
     }
   };
 
-  // Shiprocket Actions
-  const handleShiprocketAction = async (action: "create" | "awb" | "label" | "track" | "retry") => {
+  // ShipGlobal Actions (Create, Label, Track, Cancel, Rates, Connection Test)
+  const handleShipGlobalTestConnection = async () => {
+    setActionLoading(true);
+    setSgLastActionError(null);
+    try {
+      const res = await adminFetch("/api/admin/shipglobal/status?probe=true");
+      const data = await res.json();
+      setShipglobalStatus(data);
+      if (data.ok) {
+        setToastMessage({ type: "success", text: `ShipGlobal Sandbox (${data.environment}) authenticated successfully.` });
+      } else {
+        setSgLastActionError(`${data.lastErrorCode || data.errorCode || "AUTH_ERROR"}: ${data.error || data.lastError || "Sandbox auth failed"}`);
+        setToastMessage({
+          type: "error",
+          text: `ShipGlobal (${data.lastErrorCode || data.errorCode || "ERROR"}): ${data.error || data.lastError || "Failed to authenticate"}`
+        });
+      }
+    } catch (err: any) {
+      setToastMessage({ type: "error", text: `ShipGlobal Connection Error: ${err.message}` });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleShipGlobalRateLookup = async () => {
+    if (!selectedOrder) return;
+    setSgRatesLoading(true);
+    setSgLastActionError(null);
+    try {
+      const res = await adminFetch("/api/admin/shipglobal/rates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: selectedOrder.orderNumber })
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.services)) {
+        setSgRates(data.services);
+        if (data.services[0]?.service) {
+          setSgSelectedService(data.services[0].service);
+        }
+        setToastMessage({ type: "success", text: `Retrieved ${data.services.length} live ShipGlobal rate option(s).` });
+      } else {
+        setSgRates([]);
+        const errMsg = `${data.errorCode || "RATES_ERROR"}: ${data.message || "Rate lookup failed."}`;
+        setSgLastActionError(errMsg);
+        setToastMessage({ type: "error", text: errMsg });
+      }
+    } catch (err: any) {
+      setSgLastActionError(err.message);
+      setToastMessage({ type: "error", text: `ShipGlobal Rate Lookup Error: ${err.message}` });
+    } finally {
+      setSgRatesLoading(false);
+    }
+  };
+
+  const handleShipGlobalAction = async (action: "create" | "label" | "track" | "cancel") => {
     if (!selectedOrder) return;
     setActionLoading(true);
+    setSgLastActionError(null);
     try {
-      let endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shiprocket/create-shipment`;
+      let endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/create`;
       let method = "POST";
-      let body: any = null;
+      let body: any = JSON.stringify({ service: sgSelectedService || "Shipglobal Direct" });
 
-      if (action === "awb") {
-        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shiprocket/generate-awb`;
-        body = JSON.stringify({ shipmentId: selectedOrder.shiprocket?.shipmentId || "12345" });
-      } else if (action === "label") {
-        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shiprocket/generate-label`;
-        body = JSON.stringify({ shipmentId: selectedOrder.shiprocket?.shipmentId || "12345" });
+      if (action === "label") {
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/label`;
+        body = JSON.stringify({ forceRefresh: false });
       } else if (action === "track") {
-        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shiprocket/track?awb=${encodeURIComponent(selectedOrder.shiprocket?.awbCode || "")}`;
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/track?refresh=true`;
         method = "GET";
-      } else if (action === "retry") {
-        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shiprocket/retry-sync`;
+        body = undefined;
+      } else if (action === "cancel") {
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/cancel`;
+        body = JSON.stringify({ confirmed: true, reason: sgCancelReason.trim() || "Cancelled by admin" });
       }
 
       const res = await adminFetch(endpoint, {
         method,
         headers: body ? { "Content-Type": "application/json" } : {},
-        body: body || undefined
+        body
       });
       const data = await res.json();
 
       if (data.success) {
-        setToastMessage({ type: "success", text: `Shiprocket action (${action}) completed successfully.` });
-        loadShiprocketStatus();
+        if (data.order) {
+          setSelectedOrder(data.order);
+          setOrders((prev) => prev.map((o) => (o.orderNumber === data.order.orderNumber ? data.order : o)));
+        }
+        if (action === "cancel") {
+          setSgCancelModalOpen(false);
+          setSgCancelReason("");
+        }
+        setToastMessage({ type: "success", text: `ShipGlobal action (${action}) succeeded.` });
+        loadShipGlobalStatus(false);
       } else {
-        // Display real API diagnostic safely
-        setToastMessage({
-          type: "error",
-          text: `Shiprocket: ${data.message || "Authentication / API failure. Check SHIPROCKET_EMAIL & SHIPROCKET_PASSWORD."}`
-        });
+        const errText = `${data.errorCode || "ERROR"}: ${data.message || "ShipGlobal operation failed."}`;
+        setSgLastActionError(errText);
+        setToastMessage({ type: "error", text: `ShipGlobal: ${errText}` });
       }
     } catch (err: any) {
-      setToastMessage({ type: "error", text: `Shiprocket Error: ${err.message}` });
+      setSgLastActionError(err.message);
+      setToastMessage({ type: "error", text: `ShipGlobal Error: ${err.message}` });
     } finally {
       setActionLoading(false);
     }
@@ -532,23 +651,43 @@ export const AdminOrdersPage: React.FC = () => {
 
           <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Shiprocket Courier</div>
-              <div className="text-sm font-extrabold mt-1 flex items-center gap-1.5">
-                <span className={`w-2 h-2 rounded-full ${shiprocketStatus?.isAuthenticated ? "bg-emerald-400" : "bg-amber-400"}`} />
-                <span>{shiprocketStatus?.integrationStatus || "CHECKING..."}</span>
+              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">
+                ShipGlobal ({shipglobalStatus?.environment || "sandbox"})
               </div>
-              <div className="text-3xs text-white/60 mt-0.5 truncate max-w-[150px]">
-                {shiprocketStatus?.lastError ? "Auth check required" : "Ready for courier dispatch"}
+              <div className="text-sm font-extrabold mt-1 flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    shipglobalStatus?.lastAuthOk === true
+                      ? "bg-emerald-400"
+                      : shipglobalStatus?.lastAuthOk === false
+                        ? "bg-red-400"
+                        : "bg-amber-400"
+                  }`}
+                />
+                <span>
+                  {shipglobalStatus?.configured
+                    ? shipglobalStatus.lastAuthOk === true
+                      ? "CONNECTED"
+                      : shipglobalStatus.lastAuthOk === false
+                        ? "AUTH ERROR"
+                        : "CONFIGURED"
+                    : "UNCONFIGURED"}
+                </span>
+              </div>
+              <div className="text-3xs text-white/60 mt-0.5 truncate max-w-[160px]" title={shipglobalStatus?.lastError || ""}>
+                {shipglobalStatus?.lastError
+                  ? `${shipglobalStatus.lastErrorCode || "Error"}`
+                  : (shipglobalStatus?.usernameMasked || "Ready for Sandbox check")}
               </div>
             </div>
             <button
               type="button"
-              onClick={() => handleShiprocketAction("retry")}
+              onClick={handleShipGlobalTestConnection}
               disabled={actionLoading}
               className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#FFD400] text-3xs font-bold transition-colors cursor-pointer"
-              title="Test Shiprocket Connection"
+              title="Verify ShipGlobal Sandbox Credentials"
             >
-              Test Sync
+              Test Auth
             </button>
           </div>
         </div>
@@ -1134,77 +1273,177 @@ export const AdminOrdersPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Section G: Shiprocket Courier & Tracking Integration */}
+                {/* Section G: ShipGlobal Fulfillment, Rate Lookup, Labels & Tracking */}
                 <div className="bg-neutral-50 p-4 rounded-xl border border-neutral-200 space-y-3">
-                  <div className="flex items-center justify-between border-b border-neutral-200 pb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-1.5">
                     <div className="flex items-center gap-2 font-bold text-[#2D5A4A] uppercase text-3xs">
                       <Truck size={13} />
-                      <span>G. Fulfillment & Courier Tracking (Shiprocket)</span>
+                      <span>G. ShipGlobal Fulfillment &amp; Tracking ({shipglobalStatus?.environment || "sandbox"})</span>
                     </div>
-                    <span className={`text-3xs font-bold px-2 py-0.5 rounded ${shiprocketStatus?.isAuthenticated ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                      Integration: {shiprocketStatus?.integrationStatus || "READY"}
+                    <span
+                      className={`text-3xs font-bold px-2 py-0.5 rounded ${
+                        selectedOrder.shipglobal?.cancellationStatus === "CANCELLED"
+                          ? "bg-red-100 text-red-700"
+                          : selectedOrder.shipglobal?.trackingNumber
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-neutral-200 text-neutral-700"
+                      }`}
+                    >
+                      {selectedOrder.shipglobal?.shipmentStatus || "UNCREATED"}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold">Delivery Partner</span>
-                      <div className="font-bold text-neutral-800">DHL Express / Shiprocket Air</div>
-                    </div>
-                    <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold">Shipment / AWB #</span>
-                      <div className="font-mono text-neutral-800 font-bold">
-                        {selectedOrder.shiprocket?.awbCode || "Pending AWB assignment"}
+                      <span className="text-3xs text-neutral-500 uppercase font-bold">Shipment ID</span>
+                      <div className="font-mono font-bold text-neutral-800 break-all">
+                        {selectedOrder.shipglobal?.shipmentId || "—"}
                       </div>
                     </div>
                     <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold">Courier Name</span>
-                      <div className="font-bold text-neutral-800">
-                        {selectedOrder.shiprocket?.courierName || "DHL Medical Air Cargo"}
+                      <span className="text-3xs text-neutral-500 uppercase font-bold">Tracking Number</span>
+                      <div className="font-mono font-bold text-neutral-800 break-all">
+                        {selectedOrder.shipglobal?.trackingNumber || "Not assigned"}
                       </div>
                     </div>
                     <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold">Tracking Status</span>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold">Selected Service</span>
                       <div className="font-bold text-neutral-800">
-                        {selectedOrder.shiprocket?.trackingStatus || "In Facility Verification"}
+                        {selectedOrder.shipglobal?.selectedService || sgSelectedService || "Unselected"}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold">Last Tracking Update</span>
+                      <div className="text-neutral-700 font-mono text-3xs mt-0.5">
+                        {selectedOrder.shipglobal?.lastTrackingUpdate
+                          ? new Date(selectedOrder.shipglobal.lastTrackingUpdate).toLocaleString()
+                          : "Never tracked"}
                       </div>
                     </div>
                   </div>
+
+                  {(sgLastActionError || selectedOrder.shipglobal?.lastError) && (
+                    <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-2xs text-red-700 flex items-center justify-between gap-2">
+                      <span>{sgLastActionError || selectedOrder.shipglobal?.lastError}</span>
+                      <button
+                        type="button"
+                        onClick={handleShipGlobalTestConnection}
+                        disabled={actionLoading}
+                        className="px-2 py-1 rounded bg-white border border-red-300 text-red-700 font-bold text-3xs cursor-pointer shrink-0"
+                      >
+                        Retry Auth
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Service selector / Rate Lookup results */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={sgSelectedService}
+                      onChange={(e) => setSgSelectedService(e.target.value)}
+                      placeholder="ShipGlobal Service (e.g. Shipglobal Direct)"
+                      className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleShipGlobalRateLookup}
+                      disabled={sgRatesLoading || actionLoading}
+                      className="px-3 py-1.5 border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      {sgRatesLoading ? "Fetching Rates..." : "Lookup Live Rates"}
+                    </button>
+                  </div>
+
+                  {sgRates.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {sgRates.map((svc) => (
+                        <button
+                          key={svc.service}
+                          type="button"
+                          onClick={() => setSgSelectedService(svc.service)}
+                          className={`px-2.5 py-1 rounded-lg border text-3xs font-bold cursor-pointer ${
+                            sgSelectedService === svc.service
+                              ? "bg-[#EAF5EF] border-[#2D5A4A] text-[#2D5A4A]"
+                              : "bg-white border-neutral-300 text-neutral-700"
+                          }`}
+                        >
+                          {svc.service} ({svc.formattedAmount || `${svc.currency} ${svc.amount}`})
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-200">
                     <button
                       type="button"
-                      onClick={() => handleShiprocketAction("create")}
-                      disabled={actionLoading}
-                      className="px-3 py-1.5 bg-[#2D5A4A] hover:bg-[#1E3F33] text-white text-xs font-bold rounded-lg cursor-pointer"
+                      onClick={() => handleShipGlobalAction("create")}
+                      disabled={
+                        actionLoading ||
+                        selectedOrder.payment?.status !== "PAID" ||
+                        (Boolean(selectedOrder.shipglobal?.trackingNumber) && selectedOrder.shipglobal?.cancellationStatus !== "CANCELLED")
+                      }
+                      className="px-3 py-1.5 bg-[#2D5A4A] hover:bg-[#1E3F33] text-white text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
+                      title={selectedOrder.payment?.status !== "PAID" ? "Order must be PAID before shipment creation" : ""}
                     >
                       Create Shipment
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleShiprocketAction("awb")}
-                      disabled={actionLoading}
-                      className="px-3 py-1.5 border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer"
+                      onClick={() => handleShipGlobalAction("label")}
+                      disabled={actionLoading || !selectedOrder.shipglobal?.trackingNumber}
+                      className="px-3 py-1.5 border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
                     >
-                      Assign Courier & AWB
+                      Get Shipping Label
+                    </button>
+                    {(selectedOrder.shipglobal?.labelUrl || selectedOrder.shipglobal?.labelData) && (
+                      <a
+                        href={`/api/admin/orders/${encodeURIComponent(selectedOrder.orderNumber)}/shipglobal/label/download`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 bg-white border border-[#2D5A4A] text-[#2D5A4A] text-xs font-bold rounded-lg inline-flex items-center gap-1"
+                      >
+                        <FileText size={12} />
+                        <span>Download Label</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleShipGlobalAction("track")}
+                      disabled={actionLoading || !selectedOrder.shipglobal?.trackingNumber}
+                      className="px-3 py-1.5 border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
+                    >
+                      Refresh Tracking
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleShiprocketAction("label")}
-                      disabled={actionLoading}
-                      className="px-3 py-1.5 border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer"
+                      onClick={() => setSgCancelModalOpen(true)}
+                      disabled={
+                        actionLoading ||
+                        !selectedOrder.shipglobal?.trackingNumber ||
+                        selectedOrder.shipglobal?.cancellationStatus === "CANCELLED"
+                      }
+                      className="px-3 py-1.5 border border-red-300 hover:bg-red-50 text-red-700 text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
                     >
-                      Generate Label
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleShiprocketAction("retry")}
-                      disabled={actionLoading}
-                      className="px-3 py-1.5 border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer"
-                    >
-                      Retry Failed Sync
+                      Cancel Shipment
                     </button>
                   </div>
+
+                  {Array.isArray(selectedOrder.shipglobal?.trackingHistory) && selectedOrder.shipglobal.trackingHistory.length > 0 && (
+                    <div className="pt-2 border-t border-neutral-200 space-y-1.5">
+                      <div className="text-3xs font-bold uppercase text-neutral-500">Live Tracking History</div>
+                      <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                        {selectedOrder.shipglobal.trackingHistory.map((ev, i) => (
+                          <div key={i} className="text-2xs bg-white p-2 rounded border border-neutral-200 flex justify-between gap-2">
+                            <span>
+                              <strong>{ev.status}</strong> {ev.location ? `(${ev.location})` : ""} {ev.details}
+                            </span>
+                            {ev.timestamp && <span className="font-mono text-3xs text-neutral-400 shrink-0">{new Date(ev.timestamp).toLocaleString()}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1216,6 +1455,50 @@ export const AdminOrdersPage: React.FC = () => {
                   className="px-5 py-2 bg-neutral-800 hover:bg-neutral-900 text-white font-bold text-xs rounded-xl cursor-pointer"
                 >
                   Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ShipGlobal Shipment Cancellation Confirmation Dialog */}
+        {sgCancelModalOpen && selectedOrder && (
+          <div className="fixed inset-0 z-[10001] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-neutral-200 space-y-4 text-neutral-900">
+              <div className="flex items-center gap-2.5 text-red-600">
+                <AlertTriangle size={20} />
+                <h4 className="font-bold text-base">Confirm ShipGlobal Shipment Cancellation</h4>
+              </div>
+              <p className="text-xs text-neutral-600 leading-relaxed">
+                This will cancel tracking #{" "}
+                <span className="font-mono font-bold text-neutral-900">{selectedOrder.shipglobal?.trackingNumber}</span> in ShipGlobal.
+                <strong className="block mt-1.5 text-red-700">
+                  Cancelling the ShipGlobal shipment does NOT automatically refund the customer&apos;s Razorpay or PayPal payment.
+                </strong>
+              </p>
+              <input
+                type="text"
+                value={sgCancelReason}
+                onChange={(e) => setSgCancelReason(e.target.value)}
+                placeholder="Reason for shipment cancellation (optional)"
+                className="w-full px-3 py-2 border border-neutral-300 rounded-xl text-xs"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={() => setSgCancelModalOpen(false)}
+                  className="px-4 py-2 border border-neutral-300 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                >
+                  Keep Shipment
+                </button>
+                <button
+                  type="button"
+                  disabled={actionLoading}
+                  onClick={() => handleShipGlobalAction("cancel")}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {actionLoading ? "Cancelling..." : "Confirm Cancel Shipment"}
                 </button>
               </div>
             </div>

@@ -11,6 +11,9 @@ const { isPayPalSupportedCurrency } = require("./paypalService");
 const notificationService = require("./notificationService");
 const emailService = require("./emailService");
 const shiprocketService = require("./shiprocketService");
+const shipglobalService = require("./shipglobalService");
+
+const inFlightShipmentOps = new Set();
 
 const ORDERS_COLLECTION = "orders";
 const ADDRESSES_COLLECTION = "customer_addresses";
@@ -123,25 +126,30 @@ function extractProductMetrics(prod = {}) {
     parseNumericMetric(prod.weightKg) ||
     parseNumericMetric(prod.packageWeightKg) ||
     parseNumericMetric(prod.weight) ||
+    parseNumericMetric(prod.specifications?.Weight) ||
+    parseNumericMetric(prod.technicalSpecifications?.Weight) ||
     1;
 
+  let lengthCm = parseNumericMetric(prod.lengthCm) || 35;
+  let breadthCm = parseNumericMetric(prod.widthCm || prod.breadthCm) || 28;
+  let heightCm = parseNumericMetric(prod.heightCm) || 22;
   let volumeCm3 = null;
-  if (prod.lengthCm && prod.widthCm && prod.heightCm) {
-    const l = parseNumericMetric(prod.lengthCm);
-    const w = parseNumericMetric(prod.widthCm);
-    const h = parseNumericMetric(prod.heightCm);
-    if (l && w && h) volumeCm3 = l * w * h;
+  if (prod.lengthCm && (prod.widthCm || prod.breadthCm) && prod.heightCm) {
+    volumeCm3 = lengthCm * breadthCm * heightCm;
   } else if (typeof prod.dimensions === "string" || typeof prod.packageDimensions === "string") {
     const dimStr = String(prod.packageDimensions || prod.dimensions);
     const nums = dimStr.match(/\d+(?:\.\d+)?/g);
     if (nums && nums.length >= 3) {
-      volumeCm3 = Number(nums[0]) * Number(nums[1]) * Number(nums[2]);
+      lengthCm = Number(nums[0]) || 35;
+      breadthCm = Number(nums[1]) || 28;
+      heightCm = Number(nums[2]) || 22;
+      volumeCm3 = lengthCm * breadthCm * heightCm;
     }
   }
   if (!volumeCm3 || !Number.isFinite(volumeCm3) || volumeCm3 <= 0) {
     volumeCm3 = 40 * 30 * 25; // Conservative 30,000 cm³ standard medical parcel default
   }
-  return { weightKg, volumeCm3 };
+  return { weightKg, lengthCm, breadthCm, heightCm, volumeCm3 };
 }
 
 function calculateDeliveryCharge(configInput, itemMetrics = []) {
@@ -193,6 +201,10 @@ async function ensureIndexes() {
     await db.collection(ORDERS_COLLECTION).createIndex({ "customer.email": 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ "payment.paypalOrderId": 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ "payment.razorpayOrderId": 1 });
+    await db.collection(ORDERS_COLLECTION).createIndex(
+      { "shipglobal.trackingNumber": 1 },
+      { unique: true, partialFilterExpression: { "shipglobal.trackingNumber": { $type: "string" } } }
+    );
     await db.collection(ADDRESSES_COLLECTION).createIndex({ userId: 1 });
     indexesEnsured = true;
   } catch (err) {
@@ -284,6 +296,8 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       productId: prod.id,
       title: prod.title || prod.productName,
       sku: prod.sku || `MED-${prod.id.slice(-6).toUpperCase()}`,
+      hsn: String(prod.hsn || prod.hsnCode || "90189099").trim(),
+      taxRate: Number(prod.taxRate ?? 0),
       quantity: qty,
       basePriceINR: unitPriceINR,
       unitPrice: unitPricePayment,
@@ -353,8 +367,21 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       : (convertedDisplay !== null ? convertedDisplay : grandTotalPayment);
   const fxSnapshot = currencyService.getExchangeRates();
 
+  const totalWeightKg = Number(
+    itemMetrics.reduce((acc, m) => acc + (m.weightKg || 1) * (m.quantity || 1), 0).toFixed(3)
+  );
+  const maxLengthCm = Math.max(10, ...itemMetrics.map((m) => m.lengthCm || 35));
+  const maxBreadthCm = Math.max(10, ...itemMetrics.map((m) => m.breadthCm || 28));
+  const sumHeightCm = Math.max(10, Math.round(itemMetrics.reduce((acc, m) => acc + (m.heightCm || 20) * Math.min(2, m.quantity || 1), 0)));
+
   return {
     items: validatedItems,
+    packageMetrics: {
+      totalWeightKg: totalWeightKg > 0 ? totalWeightKg : 0.5,
+      lengthCm: maxLengthCm,
+      breadthCm: maxBreadthCm,
+      heightCm: sumHeightCm
+    },
     pricing: {
       baseSubtotalINR: totalBaseINR,
       discountINR,
@@ -396,7 +423,7 @@ async function createPendingOrder(payload) {
   await ensureIndexes();
   await currencyService.syncLiveRates().catch(() => {});
   const shippingConfig = await getDeliveryChargeConfig();
-  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig);
+  const { items, pricing, packageMetrics } = validateAndCalculateOrder(payload, shippingConfig);
 
   const orderNumber = generateOrderNumber();
   const nowMs = Date.now();
@@ -449,6 +476,8 @@ async function createPendingOrder(payload) {
   const defaultProvider = isRazorpayProvider ? "RAZORPAY" : "PAYPAL";
   const defaultMethod = isRazorpayProvider ? "Razorpay Secure (Cards, UPI, NetBanking)" : "PayPal International";
 
+  const selectedShipGlobal = payload.selectedShipGlobalService || payload.shippingMethod?.shipglobalService || null;
+
   const orderRecord = {
     id: orderNumber,
     orderNumber,
@@ -460,14 +489,43 @@ async function createPendingOrder(payload) {
     billingAddress,
     deliveryInstructions: payload.deliveryInstructions || "",
     items,
+    packageMetrics,
     pricing,
     shippingMethod: payload.shippingMethod || {
-      id: "dhl-air-express",
-      name: "DHL Express Medical Air Cargo",
-      carrier: "DHL Express",
+      id: selectedShipGlobal ? "shipglobal-selected" : "dhl-air-express",
+      name: selectedShipGlobal || "DHL Express Medical Air Cargo",
+      carrier: selectedShipGlobal ? `ShipGlobal (${selectedShipGlobal})` : "DHL Express",
+      shipglobalService: selectedShipGlobal || null,
       estimatedDays: "3–6 Business Days",
       trackingNumber: `DHL-${Math.floor(100000000 + Math.random() * 900000000)}`,
       trackingUrl: "https://www.dhl.com/en/express/tracking.html"
+    },
+    shipglobal: {
+      provider: "SHIPGLOBAL",
+      environment: process.env.SHIPGLOBAL_ENV || "sandbox",
+      shipmentId: null,
+      trackingNumber: null,
+      selectedService: selectedShipGlobal || null,
+      shippingCost: payload.selectedShipGlobalCost !== undefined ? Number(payload.selectedShipGlobalCost) : null,
+      shippingCostCurrency: selectedShipGlobal ? pricing.displayCurrency : null,
+      shipmentStatus: "UNCREATED",
+      labelUrl: null,
+      labelData: null,
+      trackingHistory: [],
+      cancellationStatus: "NONE",
+      cancelledAt: null,
+      cancellationResponse: null,
+      lastTrackingUpdate: null,
+      lastError: null,
+      lastErrorCode: null,
+      apiTimestamps: {
+        rateCalculatedAt: selectedShipGlobal ? now : null,
+        createdAt: null,
+        labelRequestedAt: null,
+        lastTrackedAt: null,
+        cancelledAt: null
+      },
+      auditTrail: []
     },
     payment: {
       provider: payload.paymentProvider || payload.provider || defaultProvider,
@@ -601,7 +659,7 @@ async function createOrRetrieveCheckoutSession(payload) {
 
   // Validate stock & calculate trusted server-side pricing
   const shippingConfig = await getDeliveryChargeConfig();
-  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig);
+  const { items, pricing, packageMetrics } = validateAndCalculateOrder(payload, shippingConfig);
   const cleanSessionId = payload.checkoutSessionId ? String(payload.checkoutSessionId).trim() : null;
   const refreshExpired = Boolean(payload.refreshExpired);
 
@@ -1832,6 +1890,516 @@ async function upsertCustomerProfile(updates = {}) {
   return profile;
 }
 
+function calculatePackageMetricsForItems(items = []) {
+  const metrics = [];
+  for (const item of items) {
+    const prodId = item.productId || item.id;
+    let prod = store.getProductById(prodId, true);
+    if (!prod) {
+      prod = store.getProducts(true).find(
+        (p) => String(p.id) === String(prodId) || String(p._id) === String(prodId) || String(p.slug) === String(prodId)
+      );
+    }
+    const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+    metrics.push({ ...extractProductMetrics(prod || {}), quantity: qty });
+  }
+  const totalWeightKg = Number(
+    metrics.reduce((acc, m) => acc + (m.weightKg || 1) * (m.quantity || 1), 0).toFixed(3)
+  );
+  const lengthCm = Math.max(10, ...metrics.map((m) => m.lengthCm || 35));
+  const breadthCm = Math.max(10, ...metrics.map((m) => m.breadthCm || 28));
+  const heightCm = Math.max(10, Math.round(metrics.reduce((acc, m) => acc + (m.heightCm || 20) * Math.min(2, m.quantity || 1), 0)));
+  return {
+    totalWeightKg: totalWeightKg > 0 ? totalWeightKg : 0.5,
+    lengthCm,
+    breadthCm,
+    heightCm
+  };
+}
+
+function buildDefaultShipGlobalState(existing = {}) {
+  return {
+    provider: "SHIPGLOBAL",
+    environment: process.env.SHIPGLOBAL_ENV || "sandbox",
+    shipmentId: null,
+    trackingNumber: null,
+    selectedService: null,
+    shippingCost: null,
+    shippingCostCurrency: null,
+    shipmentStatus: "UNCREATED",
+    labelUrl: null,
+    labelData: null,
+    trackingHistory: [],
+    cancellationStatus: "NONE",
+    cancelledAt: null,
+    cancellationResponse: null,
+    lastTrackingUpdate: null,
+    lastError: null,
+    lastErrorCode: null,
+    apiTimestamps: {
+      rateCalculatedAt: null,
+      createdAt: null,
+      labelRequestedAt: null,
+      lastTrackedAt: null,
+      cancelledAt: null
+    },
+    auditTrail: [],
+    ...(existing && typeof existing === "object" ? existing : {})
+  };
+}
+
+async function persistShipGlobalOrderPatch(orderNumber, patchSet, memoryUpdater) {
+  const now = new Date().toISOString();
+  const safeSet = { ...patchSet, updatedAt: now };
+
+  const memOrder = store.getOrders().find((o) => o.orderNumber === orderNumber || o.id === orderNumber);
+  if (memOrder) {
+    memoryUpdater(memOrder, now);
+    memOrder.updatedAt = now;
+  }
+
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(ORDERS_COLLECTION).updateOne(
+      { orderNumber },
+      { $set: safeSet }
+    );
+  } catch (err) {
+    console.warn("[OrderService] Failed updating ShipGlobal fields in MongoDB:", err.message);
+  }
+
+  return getOrder(orderNumber);
+}
+
+async function saveSelectedShipGlobalService(orderNumber, { service, shippingCost, currency } = {}) {
+  const order = await getOrder(orderNumber);
+  if (!order) throw new Error(`Order not found: ${orderNumber}`);
+  const cleanService = service ? String(service).trim() : null;
+  const now = new Date().toISOString();
+
+  const sg = buildDefaultShipGlobalState(order.shipglobal);
+  sg.selectedService = cleanService;
+  if (shippingCost !== undefined && Number.isFinite(Number(shippingCost))) {
+    sg.shippingCost = Number(shippingCost);
+    sg.shippingCostCurrency = currency ? String(currency).toUpperCase() : (order.pricing?.displayCurrency || "INR");
+  }
+  sg.apiTimestamps = { ...(sg.apiTimestamps || {}), rateCalculatedAt: now };
+  sg.auditTrail = [
+    ...(Array.isArray(sg.auditTrail) ? sg.auditTrail : []),
+    { action: "SERVICE_SELECTED", at: now, actor: "CUSTOMER_CHECKOUT", service: cleanService }
+  ];
+
+  const nextShippingMethod = {
+    ...(order.shippingMethod || {}),
+    id: cleanService ? "shipglobal-selected" : (order.shippingMethod?.id || "dhl-air-express"),
+    name: cleanService || order.shippingMethod?.name || "DHL Express Medical Air Cargo",
+    carrier: cleanService ? `ShipGlobal (${cleanService})` : (order.shippingMethod?.carrier || "DHL Express"),
+    shipglobalService: cleanService
+  };
+
+  return persistShipGlobalOrderPatch(
+    order.orderNumber,
+    { shipglobal: sg, shippingMethod: nextShippingMethod },
+    (mem) => {
+      mem.shipglobal = sg;
+      mem.shippingMethod = nextShippingMethod;
+    }
+  );
+}
+
+async function createShipGlobalShipment(orderNumber, options = {}) {
+  const lockKey = `create:${String(orderNumber).trim().toUpperCase()}`;
+  if (inFlightShipmentOps.has(lockKey)) {
+    throw new shipglobalService.ShipGlobalError("Shipment creation already in progress for this order.", {
+      httpStatus: 409,
+      errorCode: "SHIPMENT_IN_PROGRESS"
+    });
+  }
+  inFlightShipmentOps.add(lockKey);
+
+  try {
+    const order = await getOrder(orderNumber);
+    if (!order) {
+      throw new shipglobalService.ShipGlobalError(`Order not found: ${orderNumber}`, {
+        httpStatus: 404,
+        errorCode: "ORDER_NOT_FOUND"
+      });
+    }
+
+    // Never create a shipment for an unpaid order unless explicitly permitted (paid orders only)
+    if (order.payment?.status !== "PAID") {
+      throw new shipglobalService.ShipGlobalError(
+        `Cannot create ShipGlobal shipment for unpaid order (Payment Status: ${order.payment?.status || "PENDING"}).`,
+        { httpStatus: 400, errorCode: "ORDER_UNPAID" }
+      );
+    }
+
+    const currentSg = buildDefaultShipGlobalState(order.shipglobal);
+    if (currentSg.trackingNumber && currentSg.cancellationStatus !== "CANCELLED") {
+      throw new shipglobalService.ShipGlobalError(
+        `Duplicate shipment blocked: active tracking #${currentSg.trackingNumber} already exists for order ${order.orderNumber}.`,
+        { httpStatus: 409, errorCode: "DUPLICATE_SHIPMENT" }
+      );
+    }
+
+    const now = new Date().toISOString();
+    try {
+      const apiRes = await shipglobalService.addOrder(
+        order,
+        {
+          service: options.service,
+          packageWeightKg: options.packageWeightKg,
+          packageLengthCm: options.packageLengthCm,
+          packageBreadthCm: options.packageBreadthCm,
+          packageHeightCm: options.packageHeightCm,
+          currencyCode: options.currencyCode,
+          csb5Status: options.csb5Status,
+          csbv5LimitConfirmation: options.csbv5LimitConfirmation,
+          iossNumber: options.iossNumber
+        },
+        {
+          fetchFn: options.fetchFn,
+          credentialsOverride: options.credentialsOverride
+        }
+      );
+
+      const nextSg = {
+        ...currentSg,
+        environment: shipglobalService.getConfig(options.credentialsOverride || {}).environment,
+        shipmentId: apiRes.shipmentId,
+        trackingNumber: apiRes.trackingNumber,
+        selectedService: apiRes.service,
+        shipmentStatus: apiRes.status || "CREATED",
+        cancellationStatus: "NONE",
+        lastError: null,
+        lastErrorCode: null,
+        apiTimestamps: {
+          ...(currentSg.apiTimestamps || {}),
+          createdAt: now
+        },
+        auditTrail: [
+          ...(Array.isArray(currentSg.auditTrail) ? currentSg.auditTrail : []),
+          {
+            action: "SHIPMENT_CREATED",
+            at: now,
+            actor: options.adminEmail || "ADMIN",
+            trackingNumber: apiRes.trackingNumber,
+            shipmentId: apiRes.shipmentId,
+            service: apiRes.service
+          }
+        ]
+      };
+
+      const nextShippingMethod = {
+        ...(order.shippingMethod || {}),
+        name: apiRes.service,
+        carrier: `ShipGlobal (${apiRes.service})`,
+        shipglobalService: apiRes.service,
+        trackingNumber: apiRes.trackingNumber,
+        trackingUrl: `/track-order?orderId=${encodeURIComponent(order.orderNumber)}`
+      };
+
+      const updatedOrder = await persistShipGlobalOrderPatch(
+        order.orderNumber,
+        { shipglobal: nextSg, shippingMethod: nextShippingMethod },
+        (mem) => {
+          mem.shipglobal = nextSg;
+          mem.shippingMethod = nextShippingMethod;
+        }
+      );
+
+      return { success: true, shipment: apiRes, order: updatedOrder };
+    } catch (err) {
+      const nextSg = {
+        ...currentSg,
+        lastError: err.message,
+        lastErrorCode: err.errorCode || "CREATE_SHIPMENT_FAILED",
+        auditTrail: [
+          ...(Array.isArray(currentSg.auditTrail) ? currentSg.auditTrail : []),
+          {
+            action: "SHIPMENT_CREATE_FAILED",
+            at: now,
+            actor: options.adminEmail || "ADMIN",
+            errorCode: err.errorCode || "CREATE_SHIPMENT_FAILED",
+            error: err.message
+          }
+        ]
+      };
+      await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+        mem.shipglobal = nextSg;
+      });
+      throw err;
+    }
+  } finally {
+    inFlightShipmentOps.delete(lockKey);
+  }
+}
+
+async function fetchShipGlobalLabel(orderNumber, options = {}) {
+  const lockKey = `label:${String(orderNumber).trim().toUpperCase()}`;
+  if (inFlightShipmentOps.has(lockKey)) {
+    throw new shipglobalService.ShipGlobalError("Label retrieval already in progress for this order.", {
+      httpStatus: 409,
+      errorCode: "LABEL_IN_PROGRESS"
+    });
+  }
+  inFlightShipmentOps.add(lockKey);
+
+  try {
+    const order = await getOrder(orderNumber);
+    if (!order) {
+      throw new shipglobalService.ShipGlobalError(`Order not found: ${orderNumber}`, {
+        httpStatus: 404,
+        errorCode: "ORDER_NOT_FOUND"
+      });
+    }
+
+    const currentSg = buildDefaultShipGlobalState(order.shipglobal);
+    const tracking = String(options.trackingNumber || currentSg.trackingNumber || "").trim();
+    if (!tracking) {
+      throw new shipglobalService.ShipGlobalError("Order has no ShipGlobal tracking number. Create shipment first.", {
+        httpStatus: 400,
+        errorCode: "MISSING_TRACKING_NUMBER"
+      });
+    }
+
+    if (!options.forceRefresh && (currentSg.labelUrl || currentSg.labelData)) {
+      return {
+        success: true,
+        cached: true,
+        label: {
+          tracking,
+          available: true,
+          labelUrl: currentSg.labelUrl,
+          labelBase64: currentSg.labelData
+        },
+        order
+      };
+    }
+
+    const now = new Date().toISOString();
+    try {
+      const apiRes = await shipglobalService.getLabel(tracking, {
+        fetchFn: options.fetchFn,
+        credentialsOverride: options.credentialsOverride
+      });
+
+      const nextSg = {
+        ...currentSg,
+        labelUrl: apiRes.labelUrl || currentSg.labelUrl || null,
+        labelData: apiRes.labelBase64 || currentSg.labelData || null,
+        lastError: apiRes.available ? null : "Label not available yet from ShipGlobal.",
+        lastErrorCode: apiRes.available ? null : "LABEL_UNAVAILABLE",
+        apiTimestamps: {
+          ...(currentSg.apiTimestamps || {}),
+          labelRequestedAt: now
+        },
+        auditTrail: [
+          ...(Array.isArray(currentSg.auditTrail) ? currentSg.auditTrail : []),
+          {
+            action: "LABEL_FETCHED",
+            at: now,
+            actor: options.adminEmail || "ADMIN",
+            trackingNumber: tracking,
+            available: apiRes.available
+          }
+        ]
+      };
+
+      const updatedOrder = await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+        mem.shipglobal = nextSg;
+      });
+
+      return { success: true, cached: false, label: apiRes, order: updatedOrder };
+    } catch (err) {
+      const nextSg = {
+        ...currentSg,
+        lastError: err.message,
+        lastErrorCode: err.errorCode || "LABEL_FETCH_FAILED"
+      };
+      await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+        mem.shipglobal = nextSg;
+      });
+      throw err;
+    }
+  } finally {
+    inFlightShipmentOps.delete(lockKey);
+  }
+}
+
+async function refreshShipGlobalTracking(orderNumber, options = {}) {
+  const order = await getOrder(orderNumber);
+  if (!order) {
+    throw new shipglobalService.ShipGlobalError(`Order not found: ${orderNumber}`, {
+      httpStatus: 404,
+      errorCode: "ORDER_NOT_FOUND"
+    });
+  }
+
+  const currentSg = buildDefaultShipGlobalState(order.shipglobal);
+  const tracking = String(options.trackingNumber || currentSg.trackingNumber || "").trim();
+  if (!tracking) {
+    throw new shipglobalService.ShipGlobalError("No ShipGlobal tracking number assigned to this order yet.", {
+      httpStatus: 400,
+      errorCode: "MISSING_TRACKING_NUMBER"
+    });
+  }
+
+  const now = new Date().toISOString();
+  try {
+    const trackRes = await shipglobalService.trackShipment(tracking, {
+      forceRefresh: options.forceRefresh !== false,
+      fetchFn: options.fetchFn,
+      credentialsOverride: options.credentialsOverride
+    });
+
+    const nextSg = {
+      ...currentSg,
+      shipmentStatus: trackRes.shipmentStatus || currentSg.shipmentStatus,
+      trackingHistory: trackRes.events || [],
+      lastTrackingUpdate: trackRes.lastTrackingUpdate || now,
+      lastError: null,
+      lastErrorCode: null,
+      apiTimestamps: {
+        ...(currentSg.apiTimestamps || {}),
+        lastTrackedAt: now
+      }
+    };
+
+    const updatedOrder = await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+      mem.shipglobal = nextSg;
+    });
+
+    return { success: true, tracking: trackRes, order: updatedOrder };
+  } catch (err) {
+    const nextSg = {
+      ...currentSg,
+      lastError: err.message,
+      lastErrorCode: err.errorCode || "TRACKING_FAILED",
+      apiTimestamps: {
+        ...(currentSg.apiTimestamps || {}),
+        lastTrackedAt: now
+      }
+    };
+    await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+      mem.shipglobal = nextSg;
+    });
+    throw err;
+  }
+}
+
+async function cancelShipGlobalShipment(orderNumber, options = {}) {
+  const lockKey = `cancel:${String(orderNumber).trim().toUpperCase()}`;
+  if (inFlightShipmentOps.has(lockKey)) {
+    throw new shipglobalService.ShipGlobalError("Cancellation already in progress for this shipment.", {
+      httpStatus: 409,
+      errorCode: "CANCELLATION_IN_PROGRESS"
+    });
+  }
+  inFlightShipmentOps.add(lockKey);
+
+  try {
+    if (options.confirmed !== true) {
+      throw new shipglobalService.ShipGlobalError("Explicit cancellation confirmation is required.", {
+        httpStatus: 400,
+        errorCode: "CONFIRMATION_REQUIRED"
+      });
+    }
+
+    const order = await getOrder(orderNumber);
+    if (!order) {
+      throw new shipglobalService.ShipGlobalError(`Order not found: ${orderNumber}`, {
+        httpStatus: 404,
+        errorCode: "ORDER_NOT_FOUND"
+      });
+    }
+
+    const currentSg = buildDefaultShipGlobalState(order.shipglobal);
+    if (currentSg.cancellationStatus === "CANCELLED") {
+      throw new shipglobalService.ShipGlobalError("Duplicate cancellation prevented: shipment is already cancelled in ShipGlobal.", {
+        httpStatus: 409,
+        errorCode: "DUPLICATE_CANCELLATION"
+      });
+    }
+
+    const tracking = String(options.trackingNumber || currentSg.trackingNumber || "").trim();
+    if (!tracking) {
+      throw new shipglobalService.ShipGlobalError("No active ShipGlobal tracking number found for this order.", {
+        httpStatus: 400,
+        errorCode: "MISSING_TRACKING_NUMBER"
+      });
+    }
+
+    const now = new Date().toISOString();
+    try {
+      const apiRes = await shipglobalService.cancelOrder(tracking, {
+        fetchFn: options.fetchFn,
+        credentialsOverride: options.credentialsOverride
+      });
+
+      // Strictly keep Razorpay/PayPal payment status untouched!
+      const nextSg = {
+        ...currentSg,
+        shipmentStatus: "CANCELLED",
+        cancellationStatus: "CANCELLED",
+        cancelledAt: apiRes.cancelledAt || now,
+        cancellationResponse: {
+          message: apiRes.message,
+          reason: options.reason || "Admin requested cancellation",
+          raw: apiRes.raw || null
+        },
+        lastError: null,
+        lastErrorCode: null,
+        apiTimestamps: {
+          ...(currentSg.apiTimestamps || {}),
+          cancelledAt: apiRes.cancelledAt || now
+        },
+        auditTrail: [
+          ...(Array.isArray(currentSg.auditTrail) ? currentSg.auditTrail : []),
+          {
+            action: "SHIPMENT_CANCELLED",
+            at: apiRes.cancelledAt || now,
+            actor: options.adminEmail || "ADMIN",
+            trackingNumber: tracking,
+            reason: options.reason || "",
+            paymentRefundTriggered: false
+          }
+        ]
+      };
+
+      const updatedOrder = await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+        mem.shipglobal = nextSg;
+      });
+
+      return { success: true, cancellation: apiRes, order: updatedOrder };
+    } catch (err) {
+      const nextSg = {
+        ...currentSg,
+        cancellationStatus: "FAILED",
+        lastError: err.message,
+        lastErrorCode: err.errorCode || "CANCEL_FAILED",
+        auditTrail: [
+          ...(Array.isArray(currentSg.auditTrail) ? currentSg.auditTrail : []),
+          {
+            action: "SHIPMENT_CANCEL_FAILED",
+            at: now,
+            actor: options.adminEmail || "ADMIN",
+            errorCode: err.errorCode || "CANCEL_FAILED",
+            error: err.message
+          }
+        ]
+      };
+      await persistShipGlobalOrderPatch(order.orderNumber, { shipglobal: nextSg }, (mem) => {
+        mem.shipglobal = nextSg;
+      });
+      throw err;
+    }
+  } finally {
+    inFlightShipmentOps.delete(lockKey);
+  }
+}
+
 module.exports = {
   PAYMENT_SESSION_TTL_MS,
   DEFAULT_DELIVERY_CHARGE_CONFIG,
@@ -1870,6 +2438,13 @@ module.exports = {
   recordRefundAdmin,
   cancelOrderAdmin,
   softDeleteOrderAdmin,
-  resendInvoiceEmail
+  resendInvoiceEmail,
+  calculatePackageMetricsForItems,
+  buildDefaultShipGlobalState,
+  saveSelectedShipGlobalService,
+  createShipGlobalShipment,
+  fetchShipGlobalLabel,
+  refreshShipGlobalTracking,
+  cancelShipGlobalShipment
 };
 

@@ -1356,7 +1356,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                       const orderTotal = ord.pricing?.grandTotalDisplay ?? ord.pricing?.grandTotal ?? 0;
                       const payCurr = ord.pricing?.currency || orderCurr;
                       const payTotal = ord.pricing?.grandTotal ?? orderTotal;
-                      const carrierLabel = ord.shippingMethod?.carrier || "Express Freight";
+                      const carrierLabel =
+                        ord.shipglobal?.selectedService
+                          ? `ShipGlobal (${ord.shipglobal.selectedService})`
+                          : (ord.shippingMethod?.carrier || "Express Freight");
                       const payStatus = ord.payment?.status || "PAID";
                       return (
                       <div key={ord.id || ord.orderNumber} className="p-5 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] space-y-4">
@@ -1366,6 +1369,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                             <div className="text-sm font-mono font-bold text-[#111111]">{ord.orderNumber}</div>
                             <div className="text-3xs text-neutral-400 mt-0.5">
                               Placed on {new Date(ord.createdAt).toLocaleDateString()}
+                              {ord.shipglobal?.trackingNumber && (
+                                <span className="ml-2 font-mono text-[#2D5A4A]">
+                                  · Tracking: {ord.shipglobal.trackingNumber}
+                                </span>
+                              )}
                             </div>
                           </div>
 

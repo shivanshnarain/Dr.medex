@@ -19,6 +19,8 @@ const imageResolver = require("../services/imageResolver");
 const orderService = require("../services/orderService");
 const deletionService = require("../services/deletionService");
 const shiprocketService = require("../services/shiprocketService");
+const shipglobalService = require("../services/shipglobalService");
+const currencyService = require("../services/currencyService");
 const paypalService = require("../services/paypalService");
 const emailService = require("../services/emailService");
 const paypalTestRunner = require("../services/paypalTestRunner");
@@ -571,6 +573,189 @@ router.post("/orders/:id/shiprocket/retry-sync", requireAdmin, async (req, res) 
     res.json({ success: true, message: "Shiprocket session synchronized successfully.", tokenPreview: `${token.substring(0, 6)}***` });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message, status: "AUTH_FAILED", canRetry: true });
+  }
+});
+
+// ==========================================
+// 2B. SHIPGLOBAL SANDBOX / FULFILLMENT ENDPOINTS
+// ==========================================
+
+router.get("/shipglobal/status", requireAdmin, async (req, res) => {
+  try {
+    const shouldProbe = req.query.probe === "true" || req.query.probe === "1";
+    const status = shouldProbe ? await shipglobalService.testConnection() : shipglobalService.getStatus();
+    res.json({ success: true, ...status });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/rates", requireAdmin, async (req, res) => {
+  try {
+    const { orderId, packageWeightKg, countryIsoCode2, postcode } = req.body || {};
+    let resolvedWeight = Number(packageWeightKg || 0);
+    let resolvedCountry = String(countryIsoCode2 || "").trim().toUpperCase();
+    let resolvedPostcode = String(postcode || "").trim();
+
+    if (orderId) {
+      const order = await orderService.getOrder(orderId);
+      if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+      if (!resolvedWeight || resolvedWeight <= 0) {
+        resolvedWeight =
+          order.packageMetrics?.totalWeightKg ||
+          orderService.calculatePackageMetricsForItems(order.items || []).totalWeightKg;
+      }
+      if (!resolvedCountry) resolvedCountry = String(order.shippingAddress?.countryCode || "").toUpperCase();
+      if (!resolvedPostcode) resolvedPostcode = String(order.shippingAddress?.postalCode || "").trim();
+    }
+
+    const result = await shipglobalService.calculateRates({
+      packageWeightKg: resolvedWeight,
+      countryIsoCode2: resolvedCountry,
+      postcode: resolvedPostcode
+    });
+    await currencyService.syncLiveRates().catch(() => {});
+    const services = (result.services || []).map((svc) => ({
+      ...svc,
+      formattedAmount: currencyService.formatPrice(svc.amount, svc.currency || "INR")
+    }));
+
+    res.json({ success: true, packageWeightKg: resolvedWeight, countryIsoCode2: resolvedCountry, postcode: resolvedPostcode, services });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({
+      success: false,
+      errorCode: err.errorCode || "RATES_FAILED",
+      isAuthError: Boolean(err.isAuthError),
+      message: err.message
+    });
+  }
+});
+
+router.post("/orders/:id/shipglobal/create", requireAdmin, async (req, res) => {
+  try {
+    const adminEmail = req.admin?.email || "Admin";
+    const body = req.body || {};
+    const result = await orderService.createShipGlobalShipment(req.params.id, {
+      service: body.service,
+      packageWeightKg: body.packageWeightKg,
+      packageLengthCm: body.packageLengthCm,
+      packageBreadthCm: body.packageBreadthCm,
+      packageHeightCm: body.packageHeightCm,
+      currencyCode: body.currencyCode,
+      csb5Status: body.csb5Status,
+      csbv5LimitConfirmation: body.csbv5LimitConfirmation,
+      iossNumber: body.iossNumber,
+      adminEmail
+    });
+
+    auditService.logAction(adminEmail, "SHIPGLOBAL_SHIPMENT_CREATED", req.params.id, {
+      trackingNumber: result.shipment?.trackingNumber,
+      shipmentId: result.shipment?.shipmentId,
+      service: result.shipment?.service
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({
+      success: false,
+      errorCode: err.errorCode || "CREATE_SHIPMENT_FAILED",
+      isAuthError: Boolean(err.isAuthError),
+      message: err.message,
+      canRetry: true
+    });
+  }
+});
+
+router.post("/orders/:id/shipglobal/label", requireAdmin, async (req, res) => {
+  try {
+    const adminEmail = req.admin?.email || "Admin";
+    const { forceRefresh, trackingNumber } = req.body || {};
+    const result = await orderService.fetchShipGlobalLabel(req.params.id, {
+      forceRefresh: Boolean(forceRefresh),
+      trackingNumber,
+      adminEmail
+    });
+
+    auditService.logAction(adminEmail, "SHIPGLOBAL_LABEL_FETCHED", req.params.id, {
+      trackingNumber: result.label?.tracking,
+      available: Boolean(result.label?.available)
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({
+      success: false,
+      errorCode: err.errorCode || "LABEL_FETCH_FAILED",
+      isAuthError: Boolean(err.isAuthError),
+      message: err.message,
+      canRetry: true
+    });
+  }
+});
+
+router.get("/orders/:id/shipglobal/label/download", requireAdmin, async (req, res) => {
+  try {
+    const order = await orderService.getOrder(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+    const sg = order.shipglobal || {};
+    if (sg.labelData) {
+      const cleanBase64 = String(sg.labelData).replace(/^data:application\/pdf;base64,/i, "");
+      const buf = Buffer.from(cleanBase64, "base64");
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="ShipGlobal-Label-${sg.trackingNumber || order.orderNumber}.pdf"`);
+      return res.send(buf);
+    }
+    if (sg.labelUrl && /^https?:\/\//i.test(sg.labelUrl)) {
+      return res.redirect(sg.labelUrl);
+    }
+    return res.status(404).json({ success: false, message: "Shipping label not available for download yet." });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/orders/:id/shipglobal/track", requireAdmin, async (req, res) => {
+  try {
+    const forceRefresh = req.query.refresh !== "false";
+    const result = await orderService.refreshShipGlobalTracking(req.params.id, { forceRefresh });
+    res.json(result);
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({
+      success: false,
+      errorCode: err.errorCode || "TRACKING_FAILED",
+      isAuthError: Boolean(err.isAuthError),
+      message: err.message,
+      canRetry: true
+    });
+  }
+});
+
+router.post("/orders/:id/shipglobal/cancel", requireAdmin, async (req, res) => {
+  try {
+    const adminEmail = req.admin?.email || "Admin";
+    const { confirmed, reason, trackingNumber } = req.body || {};
+    const result = await orderService.cancelShipGlobalShipment(req.params.id, {
+      confirmed: confirmed === true,
+      reason,
+      trackingNumber,
+      adminEmail
+    });
+
+    auditService.logAction(adminEmail, "SHIPGLOBAL_SHIPMENT_CANCELLED", req.params.id, {
+      trackingNumber: result.cancellation?.tracking,
+      reason: reason || "",
+      paymentRefundTriggered: false
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({
+      success: false,
+      errorCode: err.errorCode || "CANCEL_SHIPMENT_FAILED",
+      isAuthError: Boolean(err.isAuthError),
+      message: err.message,
+      canRetry: true
+    });
   }
 });
 
