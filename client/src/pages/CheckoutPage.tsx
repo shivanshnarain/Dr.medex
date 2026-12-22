@@ -352,6 +352,8 @@ export const CheckoutPage: React.FC = () => {
   const [shipglobalRatesLoading, setShipglobalRatesLoading] = useState(false);
   const [shipglobalRatesNotice, setShipglobalRatesNotice] = useState<string | null>(null);
   const [selectedShipGlobalService, setSelectedShipGlobalService] = useState<string | null>(null);
+  const selectedShipGlobalServiceRef = useRef<string | null>(null);
+  selectedShipGlobalServiceRef.current = selectedShipGlobalService;
 
   // Active country metadata
   const activeCountry = useMemo<GeoCountry>(() => {
@@ -477,14 +479,26 @@ export const CheckoutPage: React.FC = () => {
       })
       .catch(() => {});
 
-    // Query live ShipGlobal Sandbox rates when country & postcode are available (never fabricates rates on failure)
+    // Query live ShipGlobal Sandbox rates when country & postcode are available (debounced, abortable, never fabricates rates)
     const cleanPostal = postalCode.trim();
     const targetCountry = (countryCode || currentCountry?.code || "").toUpperCase();
-    if (targetCountry && cleanPostal.length >= 2) {
-      setShipglobalRatesLoading(true);
+    if (!targetCountry || cleanPostal.length < 2) {
+      setShipglobalRates([]);
+      setShipglobalRatesNotice(null);
+      setSelectedShipGlobalService(null);
+      setShipglobalRatesLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const abortController = new AbortController();
+    setShipglobalRatesLoading(true);
+    const debounceTimer = setTimeout(() => {
       fetch("/api/shipping/rates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
         body: JSON.stringify({
           items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity })),
           countryIsoCode2: targetCountry,
@@ -494,44 +508,60 @@ export const CheckoutPage: React.FC = () => {
       })
         .then((r) => r.json().catch(() => null))
         .then((sgData) => {
-          if (cancelled || !sgData) return;
+          if (cancelled) return;
+          if (!sgData) {
+            setShipglobalRates([]);
+            setSelectedShipGlobalService(null);
+            setShipglobalRatesNotice(
+              "Unable to reach ShipGlobal rate service right now; using configured store delivery policy."
+            );
+            return;
+          }
           if (sgData.success && Array.isArray(sgData.services) && sgData.services.length > 0) {
             setShipglobalRates(sgData.services);
             setShipglobalRatesNotice(null);
-            const first = sgData.services[0];
-            setSelectedShipGlobalService((prev) => {
-              const chosen = sgData.services.find((s: any) => s.service === prev) || first;
-              setSelectedShippingMethod({
-                id: "shipglobal-selected",
-                name: chosen.service,
-                carrier: `ShipGlobal (${chosen.courierName || chosen.service})`,
-                costUSD: 0,
-                shipglobalService: chosen.service,
-                estimatedDays: chosen.estimatedDays || "3–6 Business Days"
-              });
-              return chosen.service;
+            const chosen =
+              sgData.services.find((s: any) => s.service === selectedShipGlobalServiceRef.current) ||
+              sgData.services[0];
+            setSelectedShipGlobalService(chosen.service);
+            setSelectedShippingMethod({
+              id: "shipglobal-selected",
+              name: chosen.service,
+              carrier: `ShipGlobal (${chosen.courierName || chosen.service})`,
+              costUSD: 0,
+              shipglobalService: chosen.service,
+              estimatedDays: chosen.estimatedDays || "3–6 Business Days"
             });
+          } else if (sgData.success && Array.isArray(sgData.services) && sgData.services.length === 0) {
+            setShipglobalRates([]);
+            setSelectedShipGlobalService(null);
+            setShipglobalRatesNotice("No ShipGlobal carrier services available for this destination.");
           } else {
             setShipglobalRates([]);
+            setSelectedShipGlobalService(null);
             setShipglobalRatesNotice(
               sgData.message || "Live ShipGlobal carrier rates unavailable; using configured store delivery policy."
             );
           }
         })
-        .catch(() => {
-          if (!cancelled) {
+        .catch((err) => {
+          if (!cancelled && err?.name !== "AbortError") {
             setShipglobalRates([]);
+            setSelectedShipGlobalService(null);
+            setShipglobalRatesNotice(
+              "Unable to reach ShipGlobal rate service right now; using configured store delivery policy."
+            );
           }
         })
         .finally(() => {
           if (!cancelled) setShipglobalRatesLoading(false);
         });
-    } else {
-      setShipglobalRates([]);
-      setShipglobalRatesNotice(null);
-    }
+    }, 350);
+
     return () => {
       cancelled = true;
+      clearTimeout(debounceTimer);
+      abortController.abort();
     };
   }, [items, countryCode, postalCode, currentCountry?.code, currentCurrency]);
 
@@ -2043,7 +2073,13 @@ export const CheckoutPage: React.FC = () => {
                   {shippingExplanation && (
                     <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
                   )}
-                  {shipglobalRates.length > 0 && (
+                  {shipglobalRatesLoading && (
+                    <div className="pt-2 flex items-center gap-2 text-[11px] text-neutral-500">
+                      <Loader2 size={13} className="animate-spin text-[#2D5A4A] shrink-0" />
+                      <span>Checking live ShipGlobal carrier rates...</span>
+                    </div>
+                  )}
+                  {!shipglobalRatesLoading && shipglobalRates.length > 0 && (
                     <div className="pt-2 space-y-1.5">
                       <div className="text-[11px] font-bold text-[#2D5A4A] uppercase tracking-wide">
                         ShipGlobal Service Options
@@ -2065,19 +2101,19 @@ export const CheckoutPage: React.FC = () => {
                                 estimatedDays: svc.estimatedDays || "3–6 Business Days"
                               });
                             }}
-                            className={`w-full text-left px-3 py-2 rounded-lg border text-xs flex items-center justify-between transition-colors ${
+                            className={`w-full text-left px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors ${
                               isChosen
                                 ? "border-[#2D5A4A] bg-[#EAF5EF] text-[#111111]"
                                 : "border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300"
                             }`}
                           >
-                            <div>
-                              <div className="font-semibold">{svc.service}</div>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold truncate">{svc.service}</div>
                               {svc.estimatedDays && (
-                                <div className="text-[10px] text-neutral-500">{svc.estimatedDays}</div>
+                                <div className="text-[10px] text-neutral-500 truncate">{svc.estimatedDays}</div>
                               )}
                             </div>
-                            <span className="font-bold text-[#2D5A4A] tabular-nums">
+                            <span className="font-bold text-[#2D5A4A] tabular-nums shrink-0">
                               {svc.formattedDisplayAmount}
                             </span>
                           </button>
@@ -2086,7 +2122,7 @@ export const CheckoutPage: React.FC = () => {
                     </div>
                   )}
                   {!shipglobalRatesLoading && shipglobalRates.length === 0 && shipglobalRatesNotice && (
-                    <p className="text-[10px] text-neutral-400 leading-snug">
+                    <p className="text-[10px] text-neutral-400 leading-snug break-words">
                       ShipGlobal Carrier Quotes: {shipglobalRatesNotice}
                     </p>
                   )}
