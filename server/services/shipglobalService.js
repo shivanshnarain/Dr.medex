@@ -43,7 +43,10 @@ function getConfig(overrides = {}) {
   const baseUrlRaw = overrides.baseUrl || process.env.SHIPGLOBAL_BASE_URL || "";
   const baseUrl = String(baseUrlRaw).trim().replace(/\/+$/, "");
   const username = String(overrides.username ?? process.env.SHIPGLOBAL_USERNAME ?? "").trim();
-  const password = String(overrides.password ?? process.env.SHIPGLOBAL_PASSWORD ?? "").trim();
+  const password =
+    overrides.password != null
+      ? String(overrides.password)
+      : (process.env.SHIPGLOBAL_PASSWORD != null ? String(process.env.SHIPGLOBAL_PASSWORD) : "");
   const environment = String(overrides.environment || process.env.SHIPGLOBAL_ENV || "sandbox").trim().toLowerCase();
 
   return {
@@ -123,13 +126,37 @@ async function requestShipGlobal(endpoint, payload, options = {}) {
       signal: controller.signal
     });
     rawText = await response.text();
+    let invalidJson = false;
     try {
       parsed = rawText ? JSON.parse(rawText) : {};
     } catch {
+      invalidJson = true;
       parsed = { rawText };
+    }
+    if (invalidJson && response.ok) {
+      throw new ShipGlobalError(
+        `Invalid non-JSON response received from ShipGlobal API (${endpoint}).`,
+        {
+          httpStatus: 502,
+          errorCode: "INVALID_API_RESPONSE",
+          details: { rawText: String(rawText || "").slice(0, 300) }
+        }
+      );
     }
   } catch (err) {
     clearTimeout(timer);
+    if (err instanceof ShipGlobalError) {
+      lastStatusSnapshot = {
+        environment: cfg.environment,
+        baseUrl: cfg.baseUrl,
+        configured: true,
+        lastAuthOk: lastStatusSnapshot.lastAuthOk,
+        lastCheckedAt: new Date().toISOString(),
+        lastError: err.message,
+        lastErrorCode: err.errorCode
+      };
+      throw err;
+    }
     const isAbort = err?.name === "AbortError" || /abort|timeout/i.test(err?.message || "");
     const errMsg = isAbort
       ? `ShipGlobal API request timed out after ${timeoutMs}ms (${endpoint})`
@@ -211,6 +238,8 @@ function normalizeRatesResponse(parsed) {
   const candidates =
     parsed?.data?.services ||
     parsed?.data?.rates ||
+    parsed?.data?.available_courier_companies ||
+    (Array.isArray(parsed?.data?.data) ? parsed.data.data : null) ||
     (Array.isArray(parsed?.data) ? parsed.data : null) ||
     parsed?.services ||
     parsed?.rates ||

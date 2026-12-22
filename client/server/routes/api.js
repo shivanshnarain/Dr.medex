@@ -662,14 +662,33 @@ router.post("/shipping/rates", async (req, res) => {
       });
     }
 
-    let packageWeightKg = Number(body.packageWeightKg || body.package_weight || 0);
-    if (!Number.isFinite(packageWeightKg) || packageWeightKg <= 0) {
-      if (Array.isArray(body.items) && body.items.length > 0) {
-        const metrics = orderService.calculatePackageMetricsForItems(body.items);
-        packageWeightKg = metrics.totalWeightKg;
-      } else {
-        packageWeightKg = 0.5;
+    if (!/^[A-Z]{2}$/.test(countryIsoCode2)) {
+      return res.status(400).json({
+        success: false,
+        unavailable: true,
+        errorCode: "INVALID_COUNTRY_CODE",
+        message: "Destination country must be a valid 2-letter ISO code.",
+        services: []
+      });
+    }
+
+    const hasExplicitWeight = body.packageWeightKg !== undefined || body.package_weight !== undefined;
+    let packageWeightKg = Number(hasExplicitWeight ? (body.packageWeightKg ?? body.package_weight) : 0);
+    if (hasExplicitWeight) {
+      if (!Number.isFinite(packageWeightKg) || packageWeightKg <= 0) {
+        return res.status(400).json({
+          success: false,
+          unavailable: true,
+          errorCode: "INVALID_WEIGHT",
+          message: "package_weight must be a positive number (kg).",
+          services: []
+        });
       }
+    } else if (Array.isArray(body.items) && body.items.length > 0) {
+      const metrics = orderService.calculatePackageMetricsForItems(body.items);
+      packageWeightKg = metrics.totalWeightKg;
+    } else {
+      packageWeightKg = 0.5;
     }
 
     await currencyService.syncLiveRates().catch(() => {});
@@ -712,7 +731,7 @@ router.post("/shipping/rates", async (req, res) => {
       services: formattedServices
     });
   } catch (err) {
-    const status = err.httpStatus && err.httpStatus < 500 ? err.httpStatus : 200;
+    const status = err.httpStatus || 502;
     // Never fabricate rates when ShipGlobal Sandbox/Live API returns an error (e.g. EA_401)
     res.status(status).json({
       success: false,

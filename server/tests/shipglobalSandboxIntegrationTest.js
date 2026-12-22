@@ -143,6 +143,12 @@ async function run() {
     if (String(postcode).toUpperCase() === "BADPOST") {
       return res.status(400).json({ success: false, error: "Invalid destination postcode", error_code: "INVALID_POSTCODE" });
     }
+    if (String(postcode).toUpperCase() === "ERR502") {
+      return res.status(502).json({ success: false, error: "Bad Gateway from carrier upstream", error_code: "HTTP_502" });
+    }
+    if (String(postcode).toUpperCase() === "BADJSON") {
+      return res.status(200).type("text/html").send("<html><body>502 Bad Gateway</body></html>");
+    }
     res.json({
       success: true,
       data: {
@@ -268,8 +274,23 @@ async function run() {
     process.env.SHIPGLOBAL_BASE_URL = mockSgUrl;
     shipglobalService.clearTrackingCache();
 
-    await test("1. Rate Calculator: valid rate, invalid postcode, invalid auth, timeout handling, no fabricated rates", async () => {
-      // Valid live calculation via public endpoint
+    await test("1. Rate Calculator: GB/AB32/0.02, validation, HTTP 401/502, invalid JSON, timeout, unmodified password", async () => {
+      // Exact password preservation check (no trim/lowercase/transform)
+      const untrimmedCfg = shipglobalService.getConfig({ password: "  SecretPass@@  " });
+      assert.strictEqual(untrimmedCfg.password, "  SecretPass@@  ");
+
+      // Exact GB / AB32 / 0.02 kg request contract
+      const rExact = await shipglobalService.calculateRates({
+        packageWeightKg: 0.02,
+        countryIsoCode2: "GB",
+        postcode: "AB32"
+      });
+      assert.strictEqual(rExact.request.package_weight, "0.02");
+      assert.strictEqual(rExact.request.country_iso_code_2, "GB");
+      assert.strictEqual(rExact.request.postcode, "AB32");
+      assert.strictEqual(rExact.services.length, 2);
+
+      // Valid live calculation via public endpoint with product cart items
       const r1 = await fetch(`${drBaseUrl}/api/shipping/rates`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -287,6 +308,33 @@ async function run() {
       assert.strictEqual(j1.services[0].service, "Shipglobal Direct");
       assert.strictEqual(j1.services[0].displayCurrency, "GBP");
 
+      // Validation: missing country
+      const rNoCountry = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postcode: "AB32" })
+      });
+      assert.strictEqual(rNoCountry.status, 400);
+      assert.strictEqual((await rNoCountry.json()).errorCode, "MISSING_DESTINATION");
+
+      // Validation: missing postcode
+      const rNoPost = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ countryIsoCode2: "GB" })
+      });
+      assert.strictEqual(rNoPost.status, 400);
+      assert.strictEqual((await rNoPost.json()).errorCode, "MISSING_DESTINATION");
+
+      // Validation: invalid weight
+      const rBadWeight = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ countryIsoCode2: "GB", postcode: "AB32", packageWeightKg: -2 })
+      });
+      assert.strictEqual(rBadWeight.status, 400);
+      assert.strictEqual((await rBadWeight.json()).errorCode, "INVALID_WEIGHT");
+
       // Invalid postcode
       const rBadPost = await fetch(`${drBaseUrl}/api/shipping/rates`, {
         method: "POST",
@@ -302,22 +350,45 @@ async function run() {
       assert.strictEqual(jBadPost.success, false);
       assert.strictEqual(jBadPost.services.length, 0);
 
-      // Invalid authentication must fail without fabricating rates
+      // Invalid authentication must fail (HTTP 401 / EA_401) without fabricating rates
       await assert.rejects(
         () =>
           shipglobalService.calculateRates(
-            { packageWeightKg: 0.5, countryIsoCode2: "GB", postcode: "AB32" },
+            { packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "AB32" },
             { credentialsOverride: { baseUrl: mockSgUrl, username: "wrong@user.com", password: "wrong" } }
           ),
-        (err) => err.isAuthError === true && err.errorCode === "EA_401"
+        (err) => err.isAuthError === true && err.httpStatus === 401 && err.errorCode === "EA_401"
       );
+
+      // HTTP 502 upstream gateway error handling
+      const r502 = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "ERR502" })
+      });
+      assert.strictEqual(r502.status, 502);
+      const j502 = await r502.json();
+      assert.strictEqual(j502.success, false);
+      assert.strictEqual(j502.services.length, 0);
+
+      // Invalid non-JSON API response handling
+      const rBadJson = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "BADJSON" })
+      });
+      assert.strictEqual(rBadJson.status, 502);
+      const jBadJson = await rBadJson.json();
+      assert.strictEqual(jBadJson.success, false);
+      assert.strictEqual(jBadJson.errorCode, "INVALID_API_RESPONSE");
+      assert.strictEqual(jBadJson.services.length, 0);
 
       // Timeout handling
       mockState.delayNextRateMs = 300;
       await assert.rejects(
         () =>
           shipglobalService.calculateRates(
-            { packageWeightKg: 0.5, countryIsoCode2: "GB", postcode: "AB32" },
+            { packageWeightKg: 0.02, countryIsoCode2: "GB", postcode: "AB32" },
             { timeoutMs: 80 }
           ),
         (err) => err.isTimeout === true && err.httpStatus === 504 && err.errorCode === "TIMEOUT"
