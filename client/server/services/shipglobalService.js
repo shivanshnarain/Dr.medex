@@ -19,6 +19,50 @@ const SHIPGLOBAL_SANDBOX_DEFAULT_URL = "https://v1.sandbox.shipglobal.in";
 const SHIPGLOBAL_PRODUCTION_DEFAULT_URL = "https://app.shipglobal.in";
 
 const trackingCache = new Map();
+const ratesQuoteCache = new Map();
+const RATES_QUOTE_CACHE_TTL_MS = 15 * 60 * 1000; // 15m server-side verified shipping rate lookup
+
+function makeRateQuoteKey({ countryIsoCode2, postcode, packageWeightKg }) {
+  const iso = String(countryIsoCode2 || "").trim().toUpperCase();
+  const post = String(postcode || "").trim().toUpperCase();
+  const wt = Number(packageWeightKg);
+  const wtKey = Number.isFinite(wt) && wt > 0 ? Number(wt.toFixed(3)) : "0.5";
+  return `${iso}:${post}:${wtKey}`;
+}
+
+function recordRatesQuote({ countryIsoCode2, postcode, packageWeightKg, services }) {
+  if (!Array.isArray(services) || services.length === 0) return;
+  const serviceMap = new Map();
+  for (const s of services) {
+    if (s && s.service && Number.isFinite(Number(s.amountINR)) && Number(s.amountINR) >= 0) {
+      serviceMap.set(String(s.service).trim(), Number(Number(s.amountINR).toFixed(2)));
+    }
+  }
+  if (serviceMap.size === 0) return;
+  const expiresAt = Date.now() + RATES_QUOTE_CACHE_TTL_MS;
+  ratesQuoteCache.set(makeRateQuoteKey({ countryIsoCode2, postcode, packageWeightKg }), { expiresAt, serviceMap });
+  // Also record without exact weight key as a secondary match on (country, postcode) when cart matches
+  ratesQuoteCache.set(makeRateQuoteKey({ countryIsoCode2, postcode, packageWeightKg: 0.5 }), { expiresAt, serviceMap });
+}
+
+function getCachedServiceRateINR({ countryIsoCode2, postcode, packageWeightKg, service }) {
+  if (!service) return null;
+  const cleanService = String(service).trim();
+  const exactKey = makeRateQuoteKey({ countryIsoCode2, postcode, packageWeightKg });
+  const now = Date.now();
+  for (const key of [exactKey, makeRateQuoteKey({ countryIsoCode2, postcode, packageWeightKg: 0.5 })]) {
+    const entry = ratesQuoteCache.get(key);
+    if (entry && entry.expiresAt > now && entry.serviceMap.has(cleanService)) {
+      return entry.serviceMap.get(cleanService);
+    }
+  }
+  return null;
+}
+
+function clearTrackingCache() {
+  trackingCache.clear();
+  ratesQuoteCache.clear();
+}
 let lastStatusSnapshot = {
   environment: null,
   baseUrl: null,
@@ -859,10 +903,6 @@ async function testConnection(options = {}) {
   }
 }
 
-function clearTrackingCache() {
-  trackingCache.clear();
-}
-
 module.exports = {
   ShipGlobalError,
   getConfig,
@@ -881,5 +921,7 @@ module.exports = {
   normalizeTrackingEvents,
   splitCustomerName,
   maskEmail,
-  sanitizeLogPayload
+  sanitizeLogPayload,
+  recordRatesQuote,
+  getCachedServiceRateINR
 };

@@ -367,6 +367,43 @@ async function run() {
       assert.strictEqual(jDoc.services[0].displayCurrency, "USD");
       assert.ok(jDoc.services[0].displayAmount > 0);
 
+      // Selected ShipGlobal carrier from items-based quote updates shippingINR & total cleanly (and rejects unknown forged carrier)
+      const rItemsDoc = await fetch(`${drBaseUrl}/api/shipping/rates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: [{ productId: sampleProduct.id, quantity: 1 }],
+          countryIsoCode2: "GB",
+          postcode: "DOCSCHEMA",
+          currency: "USD"
+        })
+      });
+      assert.strictEqual(rItemsDoc.status, 200);
+      const calcTotalSess = await orderService.validateAndCalculateOrder(
+        {
+          currency: "USD",
+          items: [{ productId: sampleProduct.id, quantity: 1 }],
+          shippingAddress: { countryCode: "GB", postalCode: "DOCSCHEMA" },
+          selectedShipGlobalService: "UPS",
+          selectedShipGlobalCost: 1 // client price ignored; must use cached server 3150 INR
+        },
+        null
+      );
+      assert.strictEqual(calcTotalSess.pricing.shippingINR, 3150);
+      assert.strictEqual(calcTotalSess.pricing.shippingChargeType, "SHIPGLOBAL_LIVE");
+
+      const forgedCarrierCalc = await orderService.validateAndCalculateOrder(
+        {
+          currency: "USD",
+          items: [{ productId: sampleProduct.id, quantity: 1 }],
+          shippingAddress: { countryCode: "GB", postalCode: "DOCSCHEMA" },
+          selectedShipGlobalService: "NonExistent Forged Carrier",
+          selectedShipGlobalCost: 1
+        },
+        null
+      );
+      assert.strictEqual(forgedCarrierCalc.pricing.shippingINR, 0);
+
       // Empty rates list (valid 200 with 0 services)
       const rEmpty = await fetch(`${drBaseUrl}/api/shipping/rates`, {
         method: "POST",

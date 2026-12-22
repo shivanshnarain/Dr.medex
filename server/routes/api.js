@@ -723,6 +723,13 @@ router.post("/shipping/rates", async (req, res) => {
       };
     });
 
+    shipglobalService.recordRatesQuote({
+      countryIsoCode2,
+      postcode,
+      packageWeightKg,
+      services: formattedServices
+    });
+
     res.json({
       success: true,
       unavailable: false,

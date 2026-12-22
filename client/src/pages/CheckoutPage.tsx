@@ -376,7 +376,11 @@ export const CheckoutPage: React.FC = () => {
     return Math.min(raw, maxDiscountINR);
   }, [subtotalINR, appliedCoupon, exchangeRates]);
 
-  const shippingCostINR = serverShippingINR;
+  const activeShipGlobalRate = useMemo(
+    () => shipglobalRates.find((r) => r.service === selectedShipGlobalService) || null,
+    [shipglobalRates, selectedShipGlobalService]
+  );
+  const shippingCostINR = activeShipGlobalRate ? activeShipGlobalRate.amountINR : serverShippingINR;
   const taxINR = 0;
   const grandTotalINR = Math.max(0, subtotalINR - discountINR + shippingCostINR + taxINR);
 
@@ -525,11 +529,12 @@ export const CheckoutPage: React.FC = () => {
               sgData.services.find((s: any) => s.service === selectedShipGlobalServiceRef.current) ||
               sgData.services[0];
             setSelectedShipGlobalService(chosen.service);
+            const usdRate = exchangeRates["USD"] || 0.01156;
             setSelectedShippingMethod({
               id: "shipglobal-selected",
               name: chosen.service,
               carrier: `ShipGlobal (${chosen.courierName || chosen.service})`,
-              costUSD: 0,
+              costUSD: Number(((Number(chosen.amountINR) || 0) * usdRate).toFixed(2)),
               shipglobalService: chosen.service,
               estimatedDays: chosen.estimatedDays || "3–6 Business Days"
             });
@@ -2093,11 +2098,12 @@ export const CheckoutPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setSelectedShipGlobalService(svc.service);
+                              const usdRate = exchangeRates["USD"] || 0.01156;
                               setSelectedShippingMethod({
                                 id: "shipglobal-selected",
                                 name: svc.service,
                                 carrier: `ShipGlobal (${svc.courierName || svc.service})`,
-                                costUSD: 0,
+                                costUSD: Number(((Number(svc.amountINR) || 0) * usdRate).toFixed(2)),
                                 shipglobalService: svc.service,
                                 estimatedDays: svc.estimatedDays || "3–6 Business Days"
                               });

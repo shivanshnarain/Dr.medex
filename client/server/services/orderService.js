@@ -329,17 +329,35 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
     }
   }
 
-  // 4. Calculate shipping from trusted admin configuration (ignoring client-forged shipping amounts)
+  // 4. Calculate shipping from verified server-side ShipGlobal quote (if selected) or trusted admin configuration
   const usdRate = currencyService.getRateForCurrency("USD") || 0.01156;
   const activeShippingConfig = shippingConfigOverride || cachedDeliveryConfig;
   const shippingCalc = calculateDeliveryCharge(activeShippingConfig, itemMetrics);
+  const totalWeightForRateKg = Number(
+    itemMetrics.reduce((acc, m) => acc + (m.weightKg || 1) * (m.quantity || 1), 0).toFixed(3)
+  );
+  const requestedShipGlobalService = String(
+    payload.selectedShipGlobalService || payload.shippingMethod?.shipglobalService || ""
+  ).trim();
+  const verifiedShipGlobalRateINR =
+    !shippingConfigOverride && requestedShipGlobalService && shipCountryCode && payload.shippingAddress?.postalCode
+      ? shipglobalService.getCachedServiceRateINR({
+          countryIsoCode2: shipCountryCode,
+          postcode: payload.shippingAddress.postalCode,
+          packageWeightKg: totalWeightForRateKg > 0 ? totalWeightForRateKg : 0.5,
+          service: requestedShipGlobalService
+        })
+      : null;
+
   const shippingINR = shippingConfigOverride
     ? shippingCalc.shippingINR
-    : activeShippingConfig?.enabled
-      ? shippingCalc.shippingINR
-      : payload.shippingMethod?.costUSD
-        ? (payload.shippingMethod.costUSD / usdRate)
-        : 0;
+    : verifiedShipGlobalRateINR !== null && Number.isFinite(verifiedShipGlobalRateINR)
+      ? Math.max(0, Number(verifiedShipGlobalRateINR.toFixed(2)))
+      : activeShippingConfig?.enabled
+        ? shippingCalc.shippingINR
+        : payload.shippingMethod?.costUSD
+          ? (payload.shippingMethod.costUSD / usdRate)
+          : 0;
 
   // 5. Tax & Grand total in INR
   const taxINR = 0; // Applicable statutory tax/GST included in catalog pricing
@@ -386,8 +404,11 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       baseSubtotalINR: totalBaseINR,
       discountINR,
       shippingINR,
-      shippingChargeType: shippingCalc.chargeType,
-      shippingExplanation: shippingCalc.explanation || "",
+      shippingChargeType: verifiedShipGlobalRateINR !== null && !shippingConfigOverride ? "SHIPGLOBAL_LIVE" : shippingCalc.chargeType,
+      shippingExplanation:
+        verifiedShipGlobalRateINR !== null && !shippingConfigOverride
+          ? `ShipGlobal (${requestedShipGlobalService})`
+          : (shippingCalc.explanation || ""),
       taxINR,
       grandTotalINR,
       subtotal: subtotalPayment,
@@ -717,6 +738,14 @@ async function createOrRetrieveCheckoutSession(payload) {
         ...(amountChanged ? { paypalOrderId: null, razorpayOrderId: null } : {})
       };
 
+      const updatedShipGlobalService =
+        payload.selectedShipGlobalService || payload.shippingMethod?.shipglobalService || existing.shipglobal?.selectedService || null;
+      const updatedShipGlobal = {
+        ...(existing.shipglobal || {}),
+        selectedService: updatedShipGlobalService,
+        shippingCost: pricing.shippingINR > 0 ? pricing.shipping : (existing.shipglobal?.shippingCost ?? null)
+      };
+
       const updatePatch = {
         customer: updatedCustomer,
         shippingAddress: updatedShipping,
@@ -724,6 +753,7 @@ async function createOrRetrieveCheckoutSession(payload) {
         deliveryInstructions: payload.deliveryInstructions !== undefined ? payload.deliveryInstructions : existing.deliveryInstructions,
         items,
         pricing,
+        shipglobal: updatedShipGlobal,
         payment: updatedPayment,
         updatedAt: now
       };
