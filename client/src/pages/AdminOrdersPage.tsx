@@ -582,11 +582,11 @@ export const AdminOrdersPage: React.FC = () => {
       subtitle="Institutional order fulfillment, payment gateways, and logistics tracking"
       breadcrumbs={[{ label: "Dashboard", href: "/admin" }, { label: "Orders" }]}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={loadOrders}
-            className="px-3 py-1.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3.5 py-2 min-h-[40px] sm:min-h-0 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
             <span>Refresh</span>
@@ -598,17 +598,17 @@ export const AdminOrdersPage: React.FC = () => {
         {/* Toast Feedback */}
         {toastMessage && (
           <div
-            className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between shadow-md animate-in fade-in ${
+            className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 shadow-xs animate-in fade-in ${
               toastMessage.type === "success"
-                ? "bg-[#0D4C3C] text-white border border-[#FFD400]"
-                : "bg-red-900/40 text-red-100 border border-red-500"
+                ? "bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40"
+                : "bg-red-50 text-[#B91C1C] border border-red-200"
             }`}
           >
             <div className="flex items-center gap-2">
-              {toastMessage.type === "success" ? <CheckCircle2 size={16} className="text-[#FFD400]" /> : <AlertCircle size={16} className="text-red-400" />}
+              {toastMessage.type === "success" ? <CheckCircle2 size={16} className="text-[#7AA05A] shrink-0" /> : <AlertCircle size={16} className="text-[#C62828] shrink-0" />}
               <span>{toastMessage.text}</span>
             </div>
-            <button onClick={() => setToastMessage(null)} className="text-white/60 hover:text-white font-bold cursor-pointer">
+            <button onClick={() => setToastMessage(null)} className="text-current opacity-60 hover:opacity-100 font-bold cursor-pointer p-1">
               ✕
             </button>
           </div>
@@ -616,52 +616,52 @@ export const AdminOrdersPage: React.FC = () => {
 
         {/* Top Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+          <div className="bg-white text-neutral-900 p-4 rounded-xl border border-neutral-200 shadow-xs flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Total Orders</div>
-              <div className="text-xl font-extrabold mt-1">{totalOrders}</div>
-              <div className="text-3xs text-white/60 mt-0.5">MongoDB & Store synchronised</div>
+              <div className="text-3xs uppercase tracking-wider text-neutral-500 font-mono font-bold">Total Orders</div>
+              <div className="text-xl font-extrabold mt-1 text-neutral-900">{totalOrders}</div>
+              <div className="text-3xs text-neutral-500 mt-0.5">MongoDB &amp; Store synchronised</div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-[#FFD400]">
+            <div className="w-10 h-10 rounded-xl bg-[#F2F7EE] border border-[#7AA05A]/40 flex items-center justify-center text-[#2D5A4A]">
               <ShoppingCart size={20} />
             </div>
           </div>
 
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+          <div className="bg-white text-neutral-900 p-4 rounded-xl border border-neutral-200 shadow-xs flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Paid Orders Revenue</div>
-              <div className="text-xl font-extrabold mt-1">${revenueStats.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              <div className="text-3xs text-white/60 mt-0.5">{revenueStats.paidCount} confirmed transactions</div>
+              <div className="text-3xs uppercase tracking-wider text-neutral-500 font-mono font-bold">Paid Orders Revenue</div>
+              <div className="text-xl font-extrabold mt-1 text-neutral-900">${revenueStats.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+              <div className="text-3xs text-neutral-500 mt-0.5">{revenueStats.paidCount} confirmed transactions</div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-emerald-400">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
               <CreditCard size={20} />
             </div>
           </div>
 
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+          <div className="bg-white text-neutral-900 p-4 rounded-xl border border-neutral-200 shadow-xs flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Pending Fulfillment</div>
-              <div className="text-xl font-extrabold mt-1">{revenueStats.pendingCount}</div>
-              <div className="text-3xs text-white/60 mt-0.5">Awaiting dispatch or verification</div>
+              <div className="text-3xs uppercase tracking-wider text-neutral-500 font-mono font-bold">Pending Fulfillment</div>
+              <div className="text-xl font-extrabold mt-1 text-neutral-900">{revenueStats.pendingCount}</div>
+              <div className="text-3xs text-neutral-500 mt-0.5">Awaiting dispatch or verification</div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-amber-400">
+            <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
               <Clock size={20} />
             </div>
           </div>
 
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
-            <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">
+          <div className="bg-white text-neutral-900 p-4 rounded-xl border border-neutral-200 shadow-xs flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-3xs uppercase tracking-wider text-neutral-500 font-mono font-bold">
                 ShipGlobal ({shipglobalStatus?.environment || "sandbox"})
               </div>
-              <div className="text-sm font-extrabold mt-1 flex items-center gap-1.5">
+              <div className="text-sm font-extrabold mt-1 flex items-center gap-1.5 text-neutral-900">
                 <span
                   className={`w-2 h-2 rounded-full ${
                     shipglobalStatus?.lastAuthOk === true
-                      ? "bg-emerald-400"
+                      ? "bg-emerald-500"
                       : shipglobalStatus?.lastAuthOk === false
-                        ? "bg-red-400"
-                        : "bg-amber-400"
+                        ? "bg-red-500"
+                        : "bg-amber-500"
                   }`}
                 />
                 <span>
@@ -674,7 +674,7 @@ export const AdminOrdersPage: React.FC = () => {
                     : "UNCONFIGURED"}
                 </span>
               </div>
-              <div className="text-3xs text-white/60 mt-0.5 truncate max-w-[160px]" title={shipglobalStatus?.lastError || ""}>
+              <div className="text-3xs text-neutral-500 mt-0.5 truncate max-w-[160px]" title={shipglobalStatus?.lastError || ""}>
                 {shipglobalStatus?.lastError
                   ? `${shipglobalStatus.lastErrorCode || "Error"}`
                   : (shipglobalStatus?.usernameMasked || "Ready for Sandbox check")}
@@ -684,7 +684,7 @@ export const AdminOrdersPage: React.FC = () => {
               type="button"
               onClick={handleShipGlobalTestConnection}
               disabled={actionLoading}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#FFD400] text-3xs font-bold transition-colors cursor-pointer"
+              className="px-3 py-2 min-h-[38px] sm:min-h-0 rounded-lg bg-[#F2F7EE] hover:bg-[#E4EFE0] text-[#2D5A4A] border border-[#7AA05A]/40 text-3xs font-bold transition-colors cursor-pointer shrink-0"
               title="Verify ShipGlobal Sandbox Credentials"
             >
               Test Auth
@@ -693,8 +693,8 @@ export const AdminOrdersPage: React.FC = () => {
         </div>
 
         {/* Filter & Search Bar */}
-        <div className="bg-[#0D4C3C] p-4 rounded-xl border border-white/20 shadow-md space-y-3">
-          <div className="flex flex-col sm:flex-row gap-3">
+        <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-xs space-y-3">
+          <div className="flex flex-col lg:flex-row gap-3">
             <div className="relative flex-1">
               <Search size={15} className="absolute left-3.5 top-3 text-neutral-400" />
               <input
@@ -702,7 +702,7 @@ export const AdminOrdersPage: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search orders by Order #, Customer Name, Email, Phone, or City..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black placeholder:text-neutral-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black border border-neutral-300 placeholder:text-neutral-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7AA05A]"
               />
             </div>
 
@@ -713,7 +713,7 @@ export const AdminOrdersPage: React.FC = () => {
                   setStatusFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-3 py-2 bg-white text-black text-xs font-bold rounded-lg focus:outline-none cursor-pointer"
+                className="flex-1 sm:flex-initial px-3 py-2 bg-white text-black border border-neutral-300 text-xs font-bold rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7AA05A] cursor-pointer"
               >
                 <option value="ALL">All Order Statuses</option>
                 <option value="PLACED">Placed</option>
@@ -730,7 +730,7 @@ export const AdminOrdersPage: React.FC = () => {
                   setPaymentFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-3 py-2 bg-white text-black text-xs font-bold rounded-lg focus:outline-none cursor-pointer"
+                className="flex-1 sm:flex-initial px-3 py-2 bg-white text-black border border-neutral-300 text-xs font-bold rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7AA05A] cursor-pointer"
               >
                 <option value="ALL">All Payment Statuses</option>
                 <option value="PAID">Paid</option>
@@ -745,119 +745,191 @@ export const AdminOrdersPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Orders Table */}
-        <div className="bg-[#0D4C3C] text-white rounded-2xl border border-white/20 shadow-xl overflow-hidden">
+        {/* Orders Table / Mobile Cards */}
+        <div className="bg-white text-neutral-900 rounded-2xl border border-neutral-200 shadow-xs overflow-hidden">
           {isLoading ? (
-            <div className="py-24 flex flex-col items-center justify-center text-white/60">
-              <Loader2 size={28} className="animate-spin text-[#FFD400] mb-2" />
+            <div className="py-24 flex flex-col items-center justify-center text-neutral-500">
+              <Loader2 size={28} className="animate-spin text-[#7AA05A] mb-2" />
               <p className="text-xs font-semibold">Loading orders from MongoDB...</p>
             </div>
           ) : orders.length === 0 ? (
-            <div className="py-20 text-center text-white/70 space-y-2">
-              <ShoppingCart size={36} className="mx-auto text-white/30" />
-              <p className="text-sm font-bold text-white">No Orders Found</p>
-              <p className="text-xs text-white/60">No orders match the current filter criteria.</p>
+            <div className="py-20 text-center text-neutral-500 space-y-2">
+              <ShoppingCart size={36} className="mx-auto text-neutral-300" />
+              <p className="text-sm font-bold text-neutral-900">No Orders Found</p>
+              <p className="text-xs text-neutral-500">No orders match the current filter criteria.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-white">
-                <thead>
-                  <tr className="bg-black/25 border-b border-white/15 text-white/70 uppercase tracking-wider text-[11px] font-bold font-mono">
-                    <th className="py-3 px-4">Order #</th>
-                    <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">Order Date</th>
-                    <th className="py-3 px-4">Total Amount</th>
-                    <th className="py-3 px-4">Payment Method</th>
-                    <th className="py-3 px-4">Payment Status</th>
-                    <th className="py-3 px-4">Order Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/10 text-white/90">
-                  {orders.map((order) => {
-                    const isPaid = order.payment?.status === "PAID";
-                    const isFailed = order.payment?.status === "FAILED" || order.payment?.status === "CANCELLED";
-                    const curr = order.pricing?.displayCurrency || order.pricing?.currency || "USD";
-                    const grandTotal = Number(order.pricing?.grandTotal || order.pricing?.grandTotalINR || 0).toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2
-                    });
+            <>
+              {/* Mobile & Tablet Order Cards (< lg avoids 8-col horizontal scroll on iPad 768px) */}
+              <div className="lg:hidden divide-y divide-neutral-200">
+                {orders.map((order) => {
+                  const isPaid = order.payment?.status === "PAID";
+                  const isFailed = order.payment?.status === "FAILED" || order.payment?.status === "CANCELLED";
+                  const curr = order.pricing?.displayCurrency || order.pricing?.currency || "USD";
+                  const grandTotal = Number(order.pricing?.grandTotal || order.pricing?.grandTotalINR || 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                  });
 
-                    return (
-                      <tr key={order.orderNumber} className="hover:bg-white/5 transition-colors">
-                        <td className="py-3.5 px-4 font-mono font-bold text-white flex items-center gap-1.5">
-                          <span>#{order.orderNumber}</span>
-                        </td>
+                  return (
+                    <div key={order.orderNumber} className="p-4 space-y-3 bg-white">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold text-neutral-900 text-sm">
+                            #{order.orderNumber}
+                          </div>
+                          <div className="font-bold text-neutral-900 text-xs mt-0.5 truncate">
+                            {order.customer?.fullName || "Guest Customer"}
+                          </div>
+                          {order.customer?.email && (
+                            <div className="text-[11px] text-neutral-500 truncate">{order.customer.email}</div>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono font-extrabold text-sm text-neutral-900">
+                            {curr} {grandTotal}
+                          </div>
+                          <div className="text-[10px] text-neutral-500 mt-0.5">
+                            {order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "N/A"}
+                          </div>
+                        </div>
+                      </div>
 
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-white">{order.customer?.fullName || "Guest Customer"}</div>
-                          <div className="text-[11px] text-white/60">{order.customer?.email}</div>
-                          {order.customer?.phone && <div className="text-[10px] text-white/50">{order.customer.phone}</div>}
-                        </td>
-
-                        <td className="py-3.5 px-4 text-white/70 whitespace-nowrap">
-                          {order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "N/A"}
-                        </td>
-
-                        <td className="py-3.5 px-4 font-mono font-extrabold text-white">
-                          {curr} {grandTotal}
-                        </td>
-
-                        <td className="py-3.5 px-4 text-white/80">
-                          <span className="font-medium text-xs">{order.payment?.method || order.payment?.provider || "PayPal"}</span>
-                        </td>
-
-                        <td className="py-3.5 px-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-extrabold uppercase tracking-wider ${
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
                               isPaid
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : isFailed
-                                ? "bg-red-500/20 text-red-300 border border-red-500/40"
-                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                                ? "bg-red-50 text-red-700 border border-red-200"
+                                : "bg-amber-50 text-amber-700 border border-amber-200"
                             }`}
                           >
-                            <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-400" : isFailed ? "bg-red-400" : "bg-amber-400"}`} />
                             {order.payment?.status || "PENDING"}
                           </span>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-3xs font-bold font-mono bg-white/10 text-white border border-white/20 uppercase">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-neutral-100 text-neutral-800 border border-neutral-200 uppercase">
                             {order.orderStatus || order.status || "PLACED"}
                           </span>
-                        </td>
+                          <span className="text-[11px] text-neutral-500">
+                            · {order.payment?.method || order.payment?.provider || "PayPal"}
+                          </span>
+                        </div>
 
-                        <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openOrderDetails(order)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FFD400] hover:bg-[#ffdc2e] text-black font-extrabold rounded-lg text-xs transition-colors cursor-pointer shadow-sm"
-                          >
-                            <Eye size={13} />
-                            <span>View & Manage</span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        <button
+                          type="button"
+                          onClick={() => openOrderDetails(order)}
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[40px] bg-[#7AA05A] hover:bg-[#668B49] text-white font-bold rounded-lg text-xs transition-colors cursor-pointer"
+                        >
+                          <Eye size={13} />
+                          <span>View &amp; Manage</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-left text-xs text-neutral-900">
+                  <thead>
+                    <tr className="bg-neutral-100 border-b border-neutral-200 text-neutral-600 uppercase tracking-wider text-[11px] font-bold font-mono">
+                      <th className="py-3 px-4">Order #</th>
+                      <th className="py-3 px-4">Customer</th>
+                      <th className="py-3 px-4">Order Date</th>
+                      <th className="py-3 px-4">Total Amount</th>
+                      <th className="py-3 px-4">Payment Method</th>
+                      <th className="py-3 px-4">Payment Status</th>
+                      <th className="py-3 px-4">Order Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200 text-neutral-800">
+                    {orders.map((order) => {
+                      const isPaid = order.payment?.status === "PAID";
+                      const isFailed = order.payment?.status === "FAILED" || order.payment?.status === "CANCELLED";
+                      const curr = order.pricing?.displayCurrency || order.pricing?.currency || "USD";
+                      const grandTotal = Number(order.pricing?.grandTotal || order.pricing?.grandTotalINR || 0).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2
+                      });
+
+                      return (
+                        <tr key={order.orderNumber} className="hover:bg-neutral-50 transition-colors">
+                          <td className="py-3.5 px-4 font-mono font-bold text-neutral-900">
+                            <span>#{order.orderNumber}</span>
+                          </td>
+
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-neutral-900">{order.customer?.fullName || "Guest Customer"}</div>
+                            <div className="text-[11px] text-neutral-500">{order.customer?.email}</div>
+                            {order.customer?.phone && <div className="text-[10px] text-neutral-500">{order.customer.phone}</div>}
+                          </td>
+
+                          <td className="py-3.5 px-4 text-neutral-600 whitespace-nowrap">
+                            {order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "N/A"}
+                          </td>
+
+                          <td className="py-3.5 px-4 font-mono font-extrabold text-neutral-900">
+                            {curr} {grandTotal}
+                          </td>
+
+                          <td className="py-3.5 px-4 text-neutral-700">
+                            <span className="font-medium text-xs">{order.payment?.method || order.payment?.provider || "PayPal"}</span>
+                          </td>
+
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-extrabold uppercase tracking-wider ${
+                                isPaid
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : isFailed
+                                  ? "bg-red-50 text-red-700 border border-red-200"
+                                  : "bg-amber-50 text-amber-700 border border-amber-200"
+                              }`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-500" : isFailed ? "bg-red-500" : "bg-amber-500"}`} />
+                              {order.payment?.status || "PENDING"}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-3xs font-bold font-mono bg-neutral-100 text-neutral-800 border border-neutral-200 uppercase">
+                              {order.orderStatus || order.status || "PLACED"}
+                            </span>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openOrderDetails(order)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#7AA05A] hover:bg-[#668B49] text-white font-bold rounded-lg text-xs transition-colors cursor-pointer shadow-xs"
+                            >
+                              <Eye size={13} />
+                              <span>View &amp; Manage</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {/* Pagination Footer */}
           {totalPages > 1 && (
-            <div className="p-3.5 bg-black/25 border-t border-white/15 flex items-center justify-between text-xs text-white/70">
+            <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
               <div>
-                Page <span className="font-bold text-white">{currentPage}</span> of <span className="font-bold text-white">{totalPages}</span> ({totalOrders} orders)
+                Page <span className="font-bold text-neutral-900">{currentPage}</span> of <span className="font-bold text-neutral-900">{totalPages}</span> ({totalOrders} orders)
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={currentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
                 >
                   <ChevronLeft size={14} />
                 </button>
@@ -865,7 +937,7 @@ export const AdminOrdersPage: React.FC = () => {
                   type="button"
                   disabled={currentPage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
                 >
                   <ChevronRight size={14} />
                 </button>
@@ -878,18 +950,23 @@ export const AdminOrdersPage: React.FC = () => {
             COMPREHENSIVE ORDER DETAIL DRAWER / MODAL
            ======================================================== */}
         {isDetailOpen && selectedOrder && (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-xs animate-in fade-in duration-200">
-            <div className="bg-white text-neutral-900 rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-neutral-300 overflow-hidden relative">
+          <div
+            className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/75 backdrop-blur-xs animate-in fade-in duration-200"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Order #${selectedOrder.orderNumber}`}
+          >
+            <div className="bg-white text-neutral-900 rounded-t-2xl sm:rounded-2xl max-w-4xl w-full max-h-[94dvh] flex flex-col shadow-2xl border border-neutral-300 overflow-hidden relative admin-safe-bottom">
               {/* Header */}
-              <div className="bg-[#2D5A4A] text-white p-5 flex items-center justify-between border-b border-[#1E3F33]">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-[#FFD400]">
+              <div className="bg-[#2D5A4A] text-white p-4 sm:p-5 flex items-center justify-between gap-2 border-b border-[#1E3F33] shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-[#F2F7EE] shrink-0">
                     <ShoppingCart size={20} />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base font-extrabold">Order #{selectedOrder.orderNumber}</h2>
-                      <span className="text-3xs font-mono font-bold bg-[#FFD400] text-black px-2 py-0.5 rounded">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm sm:text-base font-extrabold truncate">Order #{selectedOrder.orderNumber}</h2>
+                      <span className="text-3xs font-mono font-bold bg-[#7AA05A] text-white px-2 py-0.5 rounded">
                         {selectedOrder.orderStatus || "PLACED"}
                       </span>
                     </div>

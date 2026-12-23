@@ -389,12 +389,12 @@ export const AdminPayPalHealthPage: React.FC = () => {
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-neutral-200 space-x-6 text-xs font-bold">
+        <div className="flex items-center border-b border-neutral-200 gap-4 sm:gap-6 overflow-x-auto text-xs font-bold">
           <button
             onClick={() => setActiveTab("overview")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
+            className={`pb-3 whitespace-nowrap shrink-0 transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === "overview"
-                ? "border-neutral-900 text-neutral-900"
+                ? "border-[#7AA05A] text-[#2D5A4A]"
                 : "border-transparent text-neutral-500 hover:text-neutral-700"
             }`}
           >
@@ -404,9 +404,9 @@ export const AdminPayPalHealthPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab("countries")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
+            className={`pb-3 whitespace-nowrap shrink-0 transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === "countries"
-                ? "border-neutral-900 text-neutral-900"
+                ? "border-[#7AA05A] text-[#2D5A4A]"
                 : "border-transparent text-neutral-500 hover:text-neutral-700"
             }`}
           >
@@ -416,9 +416,9 @@ export const AdminPayPalHealthPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab("lifecycle")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
+            className={`pb-3 whitespace-nowrap shrink-0 transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === "lifecycle"
-                ? "border-neutral-900 text-neutral-900"
+                ? "border-[#7AA05A] text-[#2D5A4A]"
                 : "border-transparent text-neutral-500 hover:text-neutral-700"
             }`}
           >
@@ -428,14 +428,14 @@ export const AdminPayPalHealthPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab("live")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
+            className={`pb-3 whitespace-nowrap shrink-0 transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
               activeTab === "live"
-                ? "border-neutral-900 text-neutral-900"
+                ? "border-[#7AA05A] text-[#2D5A4A]"
                 : "border-transparent text-neutral-500 hover:text-neutral-700"
             }`}
           >
             <ShieldCheck size={14} />
-            LIVE Production & Webhook Audit
+            LIVE Production &amp; Webhook Audit
           </button>
         </div>
 
@@ -526,7 +526,28 @@ export const AdminPayPalHealthPage: React.FC = () => {
               </span>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Country Cards */}
+            <div className="md:hidden divide-y divide-neutral-200">
+              {(report?.multiCountry?.results || []).map((r, i) => (
+                <div key={i} className="p-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-neutral-900">{r.countryName} ({r.countryCode})</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      r.status === "PASS" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
+                      r.status === "RESTRICTED" ? "bg-blue-50 text-blue-700 border-blue-200" :
+                      r.status === "FAILED" ? "bg-rose-50 text-rose-700 border-rose-200" :
+                      "bg-neutral-100 text-neutral-600 border-neutral-200"
+                    }`}>{r.status}</span>
+                  </div>
+                  <div className="text-[11px] text-neutral-600">
+                    Currency: <strong className="text-neutral-900">{r.currency}</strong> · {r.countryCode === "IN" ? "Razorpay Only" : "PayPal Allowed"}
+                  </div>
+                  <div className="text-[11px] text-neutral-500 truncate">{r.paymentMethods}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-bold">
@@ -777,7 +798,36 @@ export const AdminPayPalHealthPage: React.FC = () => {
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Webhook Events Cards */}
+              <div className="md:hidden divide-y divide-neutral-200">
+                {(report?.webhookAudit?.recentEvents && report.webhookAudit.recentEvents.length > 0) ? (
+                  report.webhookAudit.recentEvents.map((ev, idx) => (
+                    <div key={idx} className="p-4 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-mono text-[11px] font-bold text-neutral-900 break-all">{ev.eventType}</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          ev.environment === "LIVE" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                        }`}>
+                          {ev.environment || "LIVE"}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[11px] text-neutral-600 truncate">
+                        ID: {ev.eventId} · Order: {ev.orderNumber || "N/A"}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-neutral-500">
+                        <span className="text-emerald-700 font-semibold">{ev.signatureStatus || "VERIFIED"}</span>
+                        <span className="font-mono">{new Date(ev.processedAt).toLocaleString()}</span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-6 px-4 text-center text-neutral-400 text-xs italic">
+                    No webhook events recorded yet in this cycle. Verified events appear automatically upon receipt.
+                  </div>
+                )}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-neutral-50 border-b border-neutral-200 text-neutral-500 uppercase text-[10px] tracking-wider font-semibold">

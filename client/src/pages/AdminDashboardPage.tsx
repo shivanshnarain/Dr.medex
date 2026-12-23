@@ -180,19 +180,19 @@ export const AdminDashboardPage: React.FC = () => {
       title="Catalogue & Operations Overview"
       subtitle="Single source of truth medical equipment inventory and category control"
       actions={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={fetchDashboardData}
             disabled={isLoading}
-            className="flex items-center gap-2 px-4 py-2 border border-neutral-300 rounded-lg text-xs font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 transition-colors cursor-pointer"
+            className="flex items-center gap-2 px-3.5 sm:px-4 py-2 min-h-[40px] sm:min-h-0 border border-neutral-300 rounded-lg text-xs font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 transition-colors cursor-pointer"
           >
             <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
             <span>Refresh</span>
           </button>
           <Link
             to="/admin/products/new"
-            className="flex items-center gap-2 px-5 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer"
+            className="flex items-center gap-2 px-4 sm:px-5 py-2 min-h-[40px] sm:min-h-0 bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer"
           >
             <Plus size={14} className="stroke-[2.5]" />
             <span>Add New Product</span>
@@ -518,17 +518,17 @@ export const AdminDashboardPage: React.FC = () => {
         </section>
 
         {/* System Architecture Callout */}
-        <div className="p-7 bg-neutral-50 rounded-2xl border border-neutral-300 text-neutral-900 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="p-5 sm:p-7 bg-neutral-50 rounded-2xl border border-neutral-200 text-neutral-900 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2.5">
-              <span className="px-2.5 py-0.5 rounded text-[10px] font-black bg-[#FFD400] text-black uppercase tracking-wider font-mono">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="px-2.5 py-0.5 rounded text-[10px] font-black bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40 uppercase tracking-wider font-mono">
                 CATALOGUE CONTROL ACTIVE
               </span>
               <span className="text-xs font-semibold text-emerald-700">
                 Direct Full-Page Editing Architecture
               </span>
             </div>
-            <h3 className="text-lg font-bold text-neutral-900 tracking-tight">
+            <h3 className="text-base sm:text-lg font-bold text-neutral-900 tracking-tight">
               Single-Source Medical Inventory & Category Visibility Engine
             </h3>
             <p className="text-xs text-neutral-600 leading-relaxed">
@@ -536,16 +536,16 @@ export const AdminDashboardPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="shrink-0 flex items-center gap-3">
+          <div className="shrink-0 flex flex-wrap items-center gap-2.5 sm:gap-3">
             <Link
               to="/admin/categories"
-              className="px-5 py-2.5 border border-neutral-300 hover:border-black text-neutral-800 rounded-lg text-xs font-bold transition-colors cursor-pointer bg-white"
+              className="px-4 sm:px-5 py-2.5 min-h-[42px] sm:min-h-0 border border-neutral-300 hover:border-neutral-400 text-neutral-800 rounded-lg text-xs font-bold transition-colors cursor-pointer bg-white inline-flex items-center"
             >
               Manage Categories
             </Link>
             <Link
               to="/admin/products"
-              className="px-5 py-2.5 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-2 shadow-xs cursor-pointer"
+              className="px-4 sm:px-5 py-2.5 min-h-[42px] sm:min-h-0 bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-2 shadow-xs cursor-pointer"
             >
               <span>All 193 Products</span>
               <ArrowRight size={14} />
@@ -592,7 +592,7 @@ export const AdminDashboardPage: React.FC = () => {
                       <div
                         className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                           isCatActive
-                            ? "bg-neutral-100 text-neutral-900 group-hover:bg-[#FFD400] group-hover:text-black border border-neutral-200"
+                            ? "bg-[#F2F7EE] text-[#2D5A4A] group-hover:bg-[#7AA05A] group-hover:text-white border border-[#7AA05A]/40"
                             : "bg-neutral-200 text-neutral-500"
                         }`}
                       >
@@ -686,7 +686,68 @@ export const AdminDashboardPage: React.FC = () => {
             </Link>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Cards View */}
+          <div className="md:hidden divide-y divide-neutral-200">
+            {recentProducts.slice(0, 8).map((p) => (
+              <div key={p.id} className="p-4 space-y-3 bg-white">
+                <div className="flex items-start gap-3">
+                  <div className="w-12 h-12 rounded-lg bg-neutral-100 overflow-hidden shrink-0 border border-neutral-200 flex items-center justify-center">
+                    {p.images?.[0] || p.primaryImage ? (
+                      <img
+                        src={p.images?.[0] || p.primaryImage}
+                        alt={p.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Package size={18} className="text-neutral-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      to={`/admin/products/${p.id}/edit`}
+                      className="font-bold text-neutral-900 hover:underline text-xs leading-snug line-clamp-2 block"
+                    >
+                      {p.title}
+                    </Link>
+                    <div className="text-[11px] font-mono text-neutral-500 mt-1 truncate">
+                      SKU: <span className="font-semibold text-neutral-800">{p.sku}</span>
+                      {p.modelNumber ? ` · ${p.modelNumber}` : ""}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-800 text-[10px] font-mono border border-neutral-300 max-w-[160px] truncate">
+                      {p.category}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
+                        p.status === "ACTIVE"
+                          ? "bg-emerald-50 text-emerald-800 border border-emerald-300"
+                          : "bg-neutral-100 text-neutral-600 border border-neutral-300"
+                      }`}
+                    >
+                      {p.status || "ACTIVE"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 ml-auto">
+                    <span className="font-mono font-bold text-xs text-neutral-900">
+                      ${(p.basePrice || 0).toLocaleString()}
+                    </span>
+                    <Link
+                      to={`/admin/products/${p.id}/edit`}
+                      className="px-3.5 py-2 min-h-[38px] bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                    >
+                      <Edit2 size={12} />
+                      <span>Edit</span>
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse text-neutral-900">
               <thead>
                 <tr className="bg-neutral-100 border-b border-neutral-200 text-neutral-600 font-bold uppercase text-[10px] tracking-wider font-mono">

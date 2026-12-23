@@ -458,8 +458,26 @@ export const AdminNotificationsPage: React.FC = () => {
               <p className="text-3xs text-neutral-400 mt-1">Use the composer above to send your first alert.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <>
+              <div className="md:hidden divide-y divide-neutral-200">
+                {history.map((item) => (
+                  <div key={item.notificationId} className="py-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-xs text-[#171717]">{item.title}</div>
+                      <span className="px-2 py-0.5 rounded text-3xs font-bold uppercase bg-neutral-100 text-neutral-700 shrink-0">
+                        {item.category}
+                      </span>
+                    </div>
+                    <p className="text-2xs text-neutral-600 line-clamp-2">{item.message}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-3xs text-neutral-500">
+                      <span className="font-semibold text-neutral-800">{item.stats.sent} / {item.stats.targeted} sent</span>
+                      <span>{new Date(item.createdAt).toLocaleString()}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-neutral-200 text-3xs font-extrabold text-neutral-400 uppercase tracking-wider">
                     <th className="pb-3 pr-4">Title & Message</th>
@@ -513,6 +531,7 @@ export const AdminNotificationsPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       </div>

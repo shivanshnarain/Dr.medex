@@ -552,34 +552,40 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label={product ? "Edit Medical Equipment" : "New Catalogue Product"}
+    >
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-5xl w-full max-h-[94dvh] flex flex-col shadow-2xl overflow-hidden border border-neutral-200 animate-in fade-in zoom-in-95 duration-200 admin-safe-bottom">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-950 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-xl bg-red-600 flex items-center justify-center text-white font-bold shadow-md">
+        <div className="px-4 sm:px-6 py-4 border-b border-neutral-200 bg-white text-neutral-900 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-[#7AA05A] flex items-center justify-center text-white font-bold shadow-xs shrink-0">
               DR.
             </span>
-            <div>
-              <h2 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
-                <span>{product ? "Edit Medical Equipment" : "New Catalogue Product"}</span>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-lg font-black tracking-tight flex flex-wrap items-center gap-2 text-neutral-900">
+                <span className="truncate">{product ? "Edit Medical Equipment" : "New Catalogue Product"}</span>
                 {product && (
-                  <span className="text-3xs font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40">
                     SKU: {product.sku}
                   </span>
                 )}
               </h2>
-              <p className="text-2xs text-slate-400">
+              <p className="text-[11px] text-neutral-500">
                 Single Source of Truth Catalogue Database
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
+              aria-label="Close modal"
+              className="text-neutral-500 hover:text-black p-2 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 flex items-center justify-center rounded-lg hover:bg-neutral-100 transition-colors cursor-pointer"
             >
               <X size={20} />
             </button>
@@ -587,7 +593,7 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 bg-slate-50 px-6 gap-2 overflow-x-auto py-2 shrink-0">
+        <div className="flex border-b border-neutral-200 bg-neutral-50 px-4 sm:px-6 gap-2 overflow-x-auto py-2 shrink-0">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -596,17 +602,17 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                className={`flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                   isActive
                     ? tab.highlight
-                      ? "bg-gradient-to-r from-red-600 to-amber-600 text-white shadow-xs"
-                      : "bg-slate-900 text-white shadow-xs"
+                      ? "bg-[#2D5A4A] text-white shadow-xs"
+                      : "bg-[#7AA05A] text-white shadow-xs"
                     : tab.highlight
-                    ? "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                    ? "bg-[#F2F7EE] text-[#2D5A4A] hover:bg-[#E4EFE0] border border-[#7AA05A]/40"
+                    : "text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/60"
                 }`}
               >
-                <Icon size={14} className={isActive ? "text-white" : tab.highlight ? "text-red-600" : "text-slate-500"} />
+                <Icon size={14} className={isActive ? "text-white" : tab.highlight ? "text-[#2D5A4A]" : "text-neutral-500"} />
                 <span>{tab.label}</span>
               </button>
             );
@@ -1219,8 +1225,8 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
               </div>
 
               {/* Table */}
-              <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-                <table className="w-full text-left text-xs border-collapse">
+              <div className="border border-neutral-200 rounded-2xl overflow-x-auto shadow-xs">
+                <table className="w-full min-w-[520px] text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold uppercase text-3xs">
                       <th className="p-3 w-12 text-center">Order</th>
@@ -1695,16 +1701,16 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
           )}
 
           {/* Form Footer Action Bar */}
-          <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 bg-white sticky bottom-0">
-            <div className="text-3xs text-slate-500">
+          <div className="pt-4 sm:pt-6 border-t border-neutral-200 flex flex-col sm:flex-row items-center justify-between gap-3 bg-white sticky bottom-0">
+            <div className="text-[11px] text-neutral-500">
               {product ? `Editing Product ID: ${product.id}` : "Creating New Product Record"}
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 sm:flex-initial px-5 py-2.5 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors"
+                className="flex-1 sm:flex-initial px-5 py-2.5 min-h-[42px] sm:min-h-0 border border-neutral-300 text-neutral-700 rounded-xl text-xs font-bold hover:bg-neutral-50 transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -1712,7 +1718,7 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving}
-                className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-md shadow-red-900/20 disabled:opacity-50 transition-all"
+                className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-6 py-2.5 min-h-[42px] sm:min-h-0 bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-xl text-xs font-bold shadow-xs disabled:opacity-50 transition-all cursor-pointer"
               >
                 {isSaving ? (
                   <>

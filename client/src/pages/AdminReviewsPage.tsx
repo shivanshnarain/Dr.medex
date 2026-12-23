@@ -204,7 +204,7 @@ export const AdminReviewsPage: React.FC = () => {
 
           {isLoading ? (
             <div className="p-12 text-center text-neutral-500 flex flex-col items-center justify-center gap-2">
-              <Loader2 size={24} className="animate-spin text-[#FFD400]" />
+              <Loader2 size={24} className="animate-spin text-[#7AA05A]" />
               <span className="text-xs">Loading reviews...</span>
             </div>
           ) : reviews.length === 0 ? (
@@ -289,14 +289,14 @@ export const AdminReviewsPage: React.FC = () => {
                       </div>
 
                       {/* Right Side: Rating & Moderate Actions */}
-                      <div className="flex items-center gap-3">
-                        <div className="flex text-[#FFD400]">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex text-amber-500">
                           {[...Array(5)].map((_, i) => (
                             <Star
                               key={i}
                               size={14}
                               fill={i < rev.rating ? "currentColor" : "none"}
-                              className={i < rev.rating ? "text-[#FFD400]" : "text-neutral-300"}
+                              className={i < rev.rating ? "text-amber-500" : "text-neutral-300"}
                             />
                           ))}
                         </div>

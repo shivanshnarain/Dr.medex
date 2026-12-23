@@ -272,7 +272,7 @@ export const AdminStorageManagementPage: React.FC = () => {
         {/* SECTION 1: LIVE STORAGE INVENTORY TABLE                      */}
         {/* ============================================================ */}
         <div className="bg-white rounded-2xl border border-neutral-200 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50/70 flex items-center justify-between">
+          <div className="px-4 sm:px-6 py-4 border-b border-neutral-200 bg-neutral-50/70 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <Server size={18} className="text-[#2D5A4A]" />
               <h3 className="font-bold text-sm text-neutral-900 uppercase tracking-wider font-mono">
@@ -284,7 +284,50 @@ export const AdminStorageManagementPage: React.FC = () => {
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-neutral-200">
+            {isLoading ? (
+              <div className="py-12 text-center text-neutral-500 inline-flex w-full items-center justify-center gap-2 font-mono text-xs">
+                <RefreshCw size={16} className="animate-spin text-[#7AA05A]" />
+                <span>Querying storage providers...</span>
+              </div>
+            ) : inventory.length === 0 ? (
+              <div className="py-8 text-center text-neutral-500 font-mono text-xs">
+                No storage providers currently reported.
+              </div>
+            ) : (
+              inventory.map((item, idx) => (
+                <div key={idx} className="p-4 space-y-2.5 bg-white text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-neutral-900">{item.dataType}</div>
+                      <div className="text-[11px] text-neutral-600 mt-0.5">{item.provider} · {item.storageType}</div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-mono shrink-0 ${
+                        item.connectionStatus === "Connected"
+                          ? "bg-emerald-50 text-[#2D5A4A] border border-emerald-200"
+                          : item.connectionStatus === "Simulated / Sandbox"
+                          ? "bg-amber-50 text-amber-800 border border-amber-200"
+                          : "bg-red-50 text-[#C62828] border border-red-200"
+                      }`}
+                    >
+                      {item.connectionStatus}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                    <span className="text-neutral-700 font-bold">
+                      Records: {typeof item.documentCount === "number" ? item.documentCount.toLocaleString() : item.documentCount}
+                    </span>
+                    <span className="text-neutral-600">Usage: {item.storageUsed}</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-neutral-500 truncate">{item.health}</div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-neutral-50 border-b border-neutral-200 text-[11px] font-bold uppercase tracking-wider text-neutral-600 font-mono">
@@ -410,12 +453,12 @@ export const AdminStorageManagementPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleScanOrphanedAssets}
                 disabled={isScanningOrphans}
-                className="flex items-center gap-2 px-4 py-2 bg-[#2D5A4A] hover:bg-[#1F4034] text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                className="flex items-center gap-2 px-4 py-2.5 min-h-[42px] sm:min-h-0 bg-[#2D5A4A] hover:bg-[#1F4034] text-white rounded-xl text-xs font-bold transition-colors shadow-xs cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw size={14} className={isScanningOrphans ? "animate-spin" : ""} />
                 <span>{isScanningOrphans ? "Scanning Cloudinary..." : "Scan Orphaned Media"}</span>
@@ -554,7 +597,7 @@ export const AdminStorageManagementPage: React.FC = () => {
           ) : (
             <div className="border border-neutral-200 rounded-xl divide-y divide-neutral-200 overflow-hidden">
               {pendingOps.map((op) => (
-                <div key={op.opId} className="p-4 flex items-center justify-between hover:bg-neutral-50 text-xs">
+                <div key={op.opId} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50 text-xs">
                   <div>
                     <div className="font-mono font-bold text-neutral-900">
                       [{op.type}] Target ID: {op.targetId}

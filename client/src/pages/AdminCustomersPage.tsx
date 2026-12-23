@@ -239,14 +239,14 @@ export const AdminCustomersPage: React.FC = () => {
       title="Customer Management & Login Activity"
       subtitle="Audited login events, device telemetry, and customer accounts with permanent retention."
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
               loadCustomers(custPage, activeCustSearch);
               loadActivities(actPage, activeActSearch);
             }}
             disabled={isLoadingCustomers || isLoadingActivities}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/20 text-xs font-bold text-white bg-[#0D4C3C] hover:bg-[#0D4C3C]/80 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] sm:min-h-0 rounded-lg border border-neutral-300 text-xs font-bold text-neutral-800 bg-white hover:bg-neutral-100 transition-colors cursor-pointer"
           >
             <RefreshCw size={13} className={isLoadingCustomers || isLoadingActivities ? "animate-spin" : ""} />
             <span>Refresh</span>
@@ -254,7 +254,7 @@ export const AdminCustomersPage: React.FC = () => {
           <button
             onClick={handleRun30DayCleanup}
             disabled={isCleaning}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C62828] hover:bg-[#B71C1C] text-white text-xs font-bold transition-colors shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] sm:min-h-0 rounded-lg bg-[#C62828] hover:bg-[#B71C1C] text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
             title="Clean up login activity older than 30 days"
           >
             <Trash2 size={13} className={isCleaning ? "animate-spin" : ""} />
@@ -270,45 +270,51 @@ export const AdminCustomersPage: React.FC = () => {
       <div className="space-y-6">
         {/* Metric Badges */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-[#0D4C3C] p-5 rounded-2xl border border-white/20 shadow-lg text-white">
-            <div className="flex items-center justify-between text-white/70 mb-1">
+          <div className="bg-white p-5 rounded-2xl border border-neutral-200 shadow-xs text-neutral-900">
+            <div className="flex items-center justify-between text-neutral-500 mb-1">
               <span className="text-xs font-bold font-mono uppercase tracking-wider">Permanent Accounts</span>
-              <Users size={16} className="text-[#FFD400]" />
+              <div className="w-8 h-8 rounded-lg bg-[#F2F7EE] border border-[#7AA05A]/40 flex items-center justify-center text-[#2D5A4A]">
+                <Users size={16} />
+              </div>
             </div>
-            <div className="text-3xl font-black font-mono text-white mt-2">{totalCustomers}</div>
-            <div className="text-[11px] text-white/70 mt-1">Stored permanently in database</div>
+            <div className="text-2xl sm:text-3xl font-black font-mono text-neutral-900 mt-2">{totalCustomers}</div>
+            <div className="text-[11px] text-neutral-500 mt-1">Stored permanently in database</div>
           </div>
 
-          <div className="bg-[#0D4C3C] p-5 rounded-2xl border border-white/20 shadow-lg text-white">
-            <div className="flex items-center justify-between text-white/70 mb-1">
+          <div className="bg-white p-5 rounded-2xl border border-neutral-200 shadow-xs text-neutral-900">
+            <div className="flex items-center justify-between text-neutral-500 mb-1">
               <span className="text-xs font-bold font-mono uppercase tracking-wider">Recent Login Events</span>
-              <Activity size={16} className="text-emerald-300" />
+              <div className="w-8 h-8 rounded-lg bg-[#F2F7EE] border border-[#7AA05A]/40 flex items-center justify-center text-[#2D5A4A]">
+                <Activity size={16} />
+              </div>
             </div>
-            <div className="text-3xl font-black font-mono text-white mt-2">{totalActivities}</div>
-            <div className="text-[11px] text-white/70 mt-1">Logged within last 30 days</div>
+            <div className="text-2xl sm:text-3xl font-black font-mono text-neutral-900 mt-2">{totalActivities}</div>
+            <div className="text-[11px] text-neutral-500 mt-1">Logged within last 30 days</div>
           </div>
 
-          <div className="bg-[#0D4C3C] p-5 rounded-2xl border border-white/20 shadow-lg text-white">
-            <div className="flex items-center justify-between text-white/70 mb-1">
+          <div className="bg-white p-5 rounded-2xl border border-neutral-200 shadow-xs text-neutral-900">
+            <div className="flex items-center justify-between text-neutral-500 mb-1">
               <span className="text-xs font-bold font-mono uppercase tracking-wider">Retention Policy</span>
-              <ShieldCheck size={16} className="text-[#FFD400]" />
+              <div className="w-8 h-8 rounded-lg bg-[#F2F7EE] border border-[#7AA05A]/40 flex items-center justify-center text-[#2D5A4A]">
+                <ShieldCheck size={16} />
+              </div>
             </div>
-            <div className="text-sm font-bold text-white mt-2">30-Day Activity Window</div>
-            <div className="text-[11px] text-white/70 mt-1">
+            <div className="text-sm font-bold text-neutral-900 mt-2">30-Day Activity Window</div>
+            <div className="text-[11px] text-neutral-500 mt-1">
               Activity auto-purged; Customer profiles never deleted
             </div>
           </div>
         </div>
 
         {/* Tab Selector */}
-        <div className="flex items-center gap-2 border-b border-white/15 pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-neutral-200 pb-3">
           <button
             type="button"
             onClick={() => setActiveTab("activity")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-4 py-2 min-h-[40px] sm:min-h-0 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-2 cursor-pointer ${
               activeTab === "activity"
-                ? "bg-[#FFD400] text-black shadow-sm"
-                : "bg-[#0D4C3C] text-white/80 hover:text-white hover:bg-white/10 border border-white/20"
+                ? "bg-[#7AA05A] text-white shadow-xs"
+                : "bg-white text-neutral-700 hover:text-black border border-neutral-200"
             }`}
           >
             <Activity size={14} />
@@ -317,10 +323,10 @@ export const AdminCustomersPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab("directory")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-4 py-2 min-h-[40px] sm:min-h-0 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-2 cursor-pointer ${
               activeTab === "directory"
-                ? "bg-[#FFD400] text-black shadow-sm"
-                : "bg-[#0D4C3C] text-white/80 hover:text-white hover:bg-white/10 border border-white/20"
+                ? "bg-[#7AA05A] text-white shadow-xs"
+                : "bg-white text-neutral-700 hover:text-black border border-neutral-200"
             }`}
           >
             <Users size={14} />
@@ -331,19 +337,19 @@ export const AdminCustomersPage: React.FC = () => {
         {/* Status Notification */}
         {statusNotification && (
           <div
-            className={`p-3.5 rounded-xl text-xs flex items-center justify-between shadow-md ${
+            className={`p-3.5 rounded-xl text-xs flex items-center justify-between gap-2 shadow-xs ${
               statusNotification.type === "success"
-                ? "bg-[#0D4C3C] text-white border border-[#FFD400]"
-                : "bg-[#C62828]/25 text-white border border-[#C62828]"
+                ? "bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40"
+                : "bg-red-50 text-[#B91C1C] border border-red-200"
             }`}
           >
             <div className="flex items-center gap-2">
-              <CheckCircle2 size={16} className="text-[#FFD400] shrink-0" />
+              <CheckCircle2 size={16} className={statusNotification.type === "success" ? "text-[#7AA05A] shrink-0" : "text-[#C62828] shrink-0"} />
               <span>{statusNotification.text}</span>
             </div>
             <button
               onClick={() => setStatusNotification(null)}
-              className="text-white/70 hover:text-white text-xs font-bold cursor-pointer"
+              className="text-current opacity-60 hover:opacity-100 text-xs font-bold cursor-pointer p-1"
             >
               ✕
             </button>
@@ -351,8 +357,8 @@ export const AdminCustomersPage: React.FC = () => {
         )}
 
         {errorMessage && (
-          <div className="p-3.5 bg-[#C62828]/25 border border-[#C62828] rounded-xl text-xs text-white flex items-center gap-2">
-            <AlertCircle size={15} className="shrink-0 text-red-300" />
+          <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-[#B91C1C] flex items-center gap-2">
+            <AlertCircle size={15} className="shrink-0 text-[#C62828]" />
             <span>{errorMessage}</span>
           </div>
         )}
@@ -361,7 +367,7 @@ export const AdminCustomersPage: React.FC = () => {
         {activeTab === "activity" && (
           <div className="space-y-4">
             {/* Search Bar */}
-            <div className="bg-[#0D4C3C] p-4 rounded-xl border border-white/20 shadow-md">
+            <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-xs">
               <form onSubmit={handleActSearchSubmit} className="flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">
                   <Search size={15} className="absolute left-3.5 top-3 text-neutral-400" />
@@ -370,13 +376,13 @@ export const AdminCustomersPage: React.FC = () => {
                     value={actSearch}
                     onChange={(e) => setActSearch(e.target.value)}
                     placeholder="Search activity by customer name, email, IP, or device..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black placeholder:text-neutral-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black border border-neutral-300 placeholder:text-neutral-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7AA05A]"
                   />
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                    className="px-4 py-2 min-h-[40px] sm:min-h-0 bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
                   >
                     Search Activity
                   </button>
@@ -388,7 +394,7 @@ export const AdminCustomersPage: React.FC = () => {
                         setActiveActSearch("");
                         setActPage(1);
                       }}
-                      className="px-3 py-2 border border-white/20 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                      className="px-3 py-2 min-h-[40px] sm:min-h-0 border border-neutral-300 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                     >
                       Clear
                     </button>
@@ -398,167 +404,197 @@ export const AdminCustomersPage: React.FC = () => {
             </div>
 
             {/* Login Activity Table */}
-            <div className="bg-[#0D4C3C] text-white rounded-2xl border border-white/20 shadow-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-white/15 bg-black/20 flex items-center justify-between">
+            <div className="bg-white text-neutral-900 rounded-2xl border border-neutral-200 shadow-xs overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-neutral-200 bg-neutral-50 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Clock size={15} className="text-[#FFD400]" />
-                  <span className="font-bold text-xs text-white">
+                  <Clock size={15} className="text-[#7AA05A]" />
+                  <span className="font-bold text-xs text-neutral-900">
                     Recently Logged In (Latest Activity First)
                   </span>
                 </div>
-                <span className="text-[11px] text-white/60 font-medium">
+                <span className="text-[11px] text-neutral-500 font-medium">
                   Retained for latest 30 days
                 </span>
               </div>
 
               {isLoadingActivities ? (
-                <div className="py-20 flex flex-col items-center justify-center text-white/60">
-                  <Loader2 size={24} className="animate-spin text-[#FFD400] mb-2" />
+                <div className="py-20 flex flex-col items-center justify-center text-neutral-500">
+                  <Loader2 size={24} className="animate-spin text-[#7AA05A] mb-2" />
                   <p className="text-xs font-semibold">Loading login activity...</p>
                 </div>
               ) : activities.length === 0 ? (
-                <div className="py-16 text-center text-white/70">
-                  <Activity size={32} className="mx-auto text-white/30 mb-2" />
-                  <p className="text-sm font-bold text-white">No Login Activity Found</p>
-                  <p className="text-xs text-white/60 mt-1">
+                <div className="py-16 text-center text-neutral-500">
+                  <Activity size={32} className="mx-auto text-neutral-300 mb-2" />
+                  <p className="text-sm font-bold text-neutral-900">No Login Activity Found</p>
+                  <p className="text-xs text-neutral-500 mt-1">
                     {activeActSearch ? `No events matched "${activeActSearch}".` : "No login events recorded within the 30-day window."}
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-white">
-                    <thead>
-                      <tr className="bg-black/20 border-b border-white/15 text-white/70 uppercase tracking-wider text-[11px] font-bold font-mono">
-                        <th
-                          className="py-3 px-4 cursor-pointer hover:text-white select-none transition-colors"
-                          onClick={() => {
-                            if (actSortBy === "customerId") {
-                              setActSortOrder((o) => (o === "asc" ? "desc" : "asc"));
-                            } else {
-                              setActSortBy("customerId");
-                              setActSortOrder("asc");
-                            }
-                          }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span>Customer</span>
-                            {actSortBy === "customerId" ? (
-                              actSortOrder === "asc" ? <ArrowUp size={12} className="text-[#FFD400]" /> : <ArrowDown size={12} className="text-[#FFD400]" />
-                            ) : (
-                              <ArrowUpDown size={11} className="text-white/40" />
+                <>
+                  {/* Mobile & Tablet Cards */}
+                  <div className="lg:hidden divide-y divide-neutral-200">
+                    {activities.map((act) => (
+                      <div key={act.id} className="p-4 space-y-2.5 bg-white">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-neutral-900 text-sm truncate">{act.fullName}</div>
+                            <div className="text-[11px] text-neutral-600 font-mono truncate">{act.email}</div>
+                            {act.phone && (
+                              <div className="text-[11px] text-neutral-500 font-mono">{act.phone}</div>
                             )}
                           </div>
-                        </th>
-                        <th className="py-3 px-4">Email</th>
-                        <th className="py-3 px-4">Phone</th>
-                        <th
-                          className="py-3 px-4 cursor-pointer hover:text-white select-none transition-colors"
-                          onClick={() => {
-                            if (actSortBy === "date") {
-                              setActSortOrder((o) => (o === "asc" ? "desc" : "asc"));
-                            } else {
-                              setActSortBy("date");
-                              setActSortOrder("desc");
-                            }
-                          }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span>Timestamp</span>
-                            {actSortBy === "date" ? (
-                              actSortOrder === "asc" ? <ArrowUp size={12} className="text-[#FFD400]" /> : <ArrowDown size={12} className="text-[#FFD400]" />
-                            ) : (
-                              <ArrowUpDown size={11} className="text-white/40" />
-                            )}
-                          </div>
-                        </th>
-                        <th className="py-3 px-4">Auth Method</th>
-                        <th className="py-3 px-4">Device & IP</th>
-                        <th className="py-3 px-4">Outcome</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/10 text-white/90">
-                      {activities.map((act) => (
-                        <tr key={act.id} className="hover:bg-white/5 transition-colors">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-white text-xs">
-                              {act.fullName}
-                            </div>
-                            <div className="text-[10px] text-white/50 font-mono mt-0.5">
-                              ID: {act.customerId.substring(0, 16)}...
-                            </div>
-                          </td>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                            {act.outcome || "SUCCESS"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-600 pt-1">
+                          <span className="font-semibold text-neutral-800">{formatRelativeTime(act.timestamp)}</span>
+                          <span>{act.authMethod === "recovery_reset" ? "Password Recovery" : act.authMethod === "google" ? "Google OAuth" : "Email / Password"}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-500 font-mono">
+                          <span>{act.device || "Desktop"}</span>
+                          <span>{act.ip || "127.0.0.1"}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
 
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5 text-white/80 font-mono text-[11px]">
-                              <Mail size={12} className="text-white/40 shrink-0" />
-                              <span>{act.email}</span>
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-left text-xs text-neutral-900">
+                      <thead>
+                        <tr className="bg-neutral-100 border-b border-neutral-200 text-neutral-600 uppercase tracking-wider text-[11px] font-bold font-mono">
+                          <th
+                            className="py-3 px-4 cursor-pointer hover:text-black select-none transition-colors"
+                            onClick={() => {
+                              if (actSortBy === "customerId") {
+                                setActSortOrder((o) => (o === "asc" ? "desc" : "asc"));
+                              } else {
+                                setActSortBy("customerId");
+                                setActSortOrder("asc");
+                              }
+                            }}
+                          >
+                            <div className="flex items-center gap-1">
+                              <span>Customer</span>
+                              {actSortBy === "customerId" ? (
+                                actSortOrder === "asc" ? <ArrowUp size={12} className="text-[#2D5A4A]" /> : <ArrowDown size={12} className="text-[#2D5A4A]" />
+                              ) : (
+                                <ArrowUpDown size={11} className="text-neutral-400" />
+                              )}
                             </div>
-                          </td>
-
-                          <td className="py-3 px-4 text-white/80 text-xs">
-                            {act.phone ? (
-                              <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/80">
-                                <Phone size={11} className="text-white/40 shrink-0" />
-                                <span>{act.phone}</span>
-                              </div>
-                            ) : (
-                              <span className="text-white/30">—</span>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4 text-white/90">
-                            <div className="font-semibold text-xs text-white">
-                              {formatRelativeTime(act.timestamp)}
+                          </th>
+                          <th className="py-3 px-4">Email</th>
+                          <th className="py-3 px-4">Phone</th>
+                          <th
+                            className="py-3 px-4 cursor-pointer hover:text-black select-none transition-colors"
+                            onClick={() => {
+                              if (actSortBy === "date") {
+                                setActSortOrder((o) => (o === "asc" ? "desc" : "asc"));
+                              } else {
+                                setActSortBy("date");
+                                setActSortOrder("desc");
+                              }
+                            }}
+                          >
+                            <div className="flex items-center gap-1">
+                              <span>Timestamp</span>
+                              {actSortBy === "date" ? (
+                                actSortOrder === "asc" ? <ArrowUp size={12} className="text-[#2D5A4A]" /> : <ArrowDown size={12} className="text-[#2D5A4A]" />
+                              ) : (
+                                <ArrowUpDown size={11} className="text-neutral-400" />
+                              )}
                             </div>
-                            <div className="text-[10px] text-white/60 flex items-center gap-1 mt-0.5">
-                              <Calendar size={11} />
-                              <span>{formatTimestamp(act.timestamp)}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-white/10 text-white/90 border border-white/15">
-                              <KeyRound size={10} className="text-white/60" />
-                              <span>{act.authMethod === "recovery_reset" ? "Password Recovery" : act.authMethod === "google" ? "Google OAuth" : "Email / Password"}</span>
-                            </span>
-                          </td>
-
-                          <td className="py-3 px-4 text-white/90">
-                            <div className="flex items-center gap-1.5 font-medium text-xs">
-                              <Laptop size={12} className="text-white/50 shrink-0" />
-                              <span>{act.device || "Desktop"}</span>
-                            </div>
-                            <div className="flex items-center gap-1 text-[10px] text-white/50 font-mono mt-0.5">
-                              <Globe size={10} />
-                              <span>{act.ip || "127.0.0.1"}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              <span>{act.outcome || "SUCCESS"}</span>
-                            </span>
-                          </td>
+                          </th>
+                          <th className="py-3 px-4">Auth Method</th>
+                          <th className="py-3 px-4">Device &amp; IP</th>
+                          <th className="py-3 px-4">Outcome</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200 text-neutral-800">
+                        {activities.map((act) => (
+                          <tr key={act.id} className="hover:bg-neutral-50 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-neutral-900 text-xs">
+                                {act.fullName}
+                              </div>
+                              <div className="text-[10px] text-neutral-500 font-mono mt-0.5">
+                                ID: {act.customerId.substring(0, 16)}...
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-1.5 text-neutral-700 font-mono text-[11px]">
+                                <Mail size={12} className="text-neutral-400 shrink-0" />
+                                <span>{act.email}</span>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 text-neutral-700 text-xs">
+                              {act.phone ? (
+                                <div className="flex items-center gap-1.5 font-mono text-[11px] text-neutral-700">
+                                  <Phone size={11} className="text-neutral-400 shrink-0" />
+                                  <span>{act.phone}</span>
+                                </div>
+                              ) : (
+                                <span className="text-neutral-400">—</span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4 text-neutral-800">
+                              <div className="font-semibold text-xs text-neutral-900">
+                                {formatRelativeTime(act.timestamp)}
+                              </div>
+                              <div className="text-[10px] text-neutral-500 flex items-center gap-1 mt-0.5">
+                                <Calendar size={11} />
+                                <span>{formatTimestamp(act.timestamp)}</span>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-neutral-100 text-neutral-800 border border-neutral-200">
+                                <KeyRound size={10} className="text-neutral-500" />
+                                <span>{act.authMethod === "recovery_reset" ? "Password Recovery" : act.authMethod === "google" ? "Google OAuth" : "Email / Password"}</span>
+                              </span>
+                            </td>
+
+                            <td className="py-3 px-4 text-neutral-800">
+                              <div className="flex items-center gap-1.5 font-medium text-xs">
+                                <Laptop size={12} className="text-neutral-500 shrink-0" />
+                                <span>{act.device || "Desktop"}</span>
+                              </div>
+                              <div className="flex items-center gap-1 text-[10px] text-neutral-500 font-mono mt-0.5">
+                                <Globe size={10} />
+                                <span>{act.ip || "127.0.0.1"}</span>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                <span>{act.outcome || "SUCCESS"}</span>
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
 
               {/* Activity Pagination Footer */}
               {actTotalPages > 1 && (
-                <div className="p-3.5 bg-black/20 border-t border-white/15 flex items-center justify-between text-xs text-white/70">
+                <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
                   <div>
-                    Page <span className="font-bold text-white">{actPage}</span> of <span className="font-bold text-white">{actTotalPages}</span> ({totalActivities} events)
+                    Page <span className="font-bold text-neutral-900">{actPage}</span> of <span className="font-bold text-neutral-900">{actTotalPages}</span> ({totalActivities} events)
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={actPage <= 1}
                       onClick={() => setActPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
                     >
                       <ChevronLeft size={14} />
                     </button>
@@ -566,7 +602,7 @@ export const AdminCustomersPage: React.FC = () => {
                       type="button"
                       disabled={actPage >= actTotalPages}
                       onClick={() => setActPage((p) => Math.min(actTotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -581,7 +617,7 @@ export const AdminCustomersPage: React.FC = () => {
         {activeTab === "directory" && (
           <div className="space-y-4">
             {/* Search Bar */}
-            <div className="bg-[#0D4C3C] p-4 rounded-xl border border-white/20 shadow-md">
+            <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-xs">
               <form onSubmit={handleCustSearchSubmit} className="flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">
                   <Search size={15} className="absolute left-3.5 top-3 text-neutral-400" />
@@ -590,13 +626,13 @@ export const AdminCustomersPage: React.FC = () => {
                     value={custSearch}
                     onChange={(e) => setCustSearch(e.target.value)}
                     placeholder="Search by name, email, institution, or phone..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black placeholder:text-neutral-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black border border-neutral-300 placeholder:text-neutral-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7AA05A]"
                   />
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                    className="px-4 py-2 min-h-[40px] sm:min-h-0 bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
                   >
                     Search Accounts
                   </button>
@@ -608,7 +644,7 @@ export const AdminCustomersPage: React.FC = () => {
                         setActiveCustSearch("");
                         setCustPage(1);
                       }}
-                      className="px-3 py-2 border border-white/20 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                      className="px-3 py-2 min-h-[40px] sm:min-h-0 border border-neutral-300 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                     >
                       Clear
                     </button>
@@ -617,104 +653,134 @@ export const AdminCustomersPage: React.FC = () => {
               </form>
             </div>
 
-            {/* Customer Directory Table */}
-            <div className="bg-[#0D4C3C] text-white rounded-2xl border border-white/20 shadow-xl overflow-hidden">
+            {/* Customer Directory Table / Mobile Cards */}
+            <div className="bg-white text-neutral-900 rounded-2xl border border-neutral-200 shadow-xs overflow-hidden">
               {isLoadingCustomers ? (
-                <div className="py-20 flex flex-col items-center justify-center text-white/60">
-                  <Loader2 size={24} className="animate-spin text-[#FFD400] mb-2" />
+                <div className="py-20 flex flex-col items-center justify-center text-neutral-500">
+                  <Loader2 size={24} className="animate-spin text-[#7AA05A] mb-2" />
                   <p className="text-xs font-semibold">Loading customer accounts...</p>
                 </div>
               ) : customers.length === 0 ? (
-                <div className="py-16 text-center text-white/70">
-                  <Users size={32} className="mx-auto text-white/30 mb-2" />
-                  <p className="text-sm font-bold text-white">No Customers Found</p>
-                  <p className="text-xs text-white/60 mt-1">
+                <div className="py-16 text-center text-neutral-500">
+                  <Users size={32} className="mx-auto text-neutral-300 mb-2" />
+                  <p className="text-sm font-bold text-neutral-900">No Customers Found</p>
+                  <p className="text-xs text-neutral-500 mt-1">
                     {activeCustSearch ? `No results matched "${activeCustSearch}".` : "No registered customer accounts yet."}
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-white">
-                    <thead>
-                      <tr className="bg-black/20 border-b border-white/15 text-white/70 uppercase tracking-wider text-[11px] font-bold font-mono">
-                        <th className="py-3 px-4">Customer / Organization</th>
-                        <th className="py-3 px-4">Contact</th>
-                        <th className="py-3 px-4">Account Status</th>
-                        <th className="py-3 px-4">Registered</th>
-                        <th className="py-3 px-4">Last Sign In</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/10 text-white/90">
-                      {customers.map((customer) => (
-                        <tr key={customer.id} className="hover:bg-white/5 transition-colors">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-white text-xs">
-                              {customer.fullName}
+                <>
+                  {/* Mobile & Tablet Cards */}
+                  <div className="lg:hidden divide-y divide-neutral-200">
+                    {customers.map((customer) => (
+                      <div key={customer.id} className="p-4 space-y-2.5 bg-white">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-neutral-900 text-sm truncate">{customer.fullName}</div>
+                            <div className="text-[11px] text-neutral-500 flex items-center gap-1 mt-0.5 truncate">
+                              <Building size={11} className="text-neutral-400 shrink-0" />
+                              <span className="truncate">{customer.institution || "Healthcare Professional"}</span>
                             </div>
-                            <div className="text-[11px] text-white/70 flex items-center gap-1.5 mt-0.5">
-                              <Building size={12} className="text-white/40 shrink-0" />
-                              <span>{customer.institution || "Healthcare Professional"}</span>
-                            </div>
-                          </td>
+                          </div>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                            Permanent
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-neutral-700 truncate">{customer.email}</div>
+                        {customer.phone && (
+                          <div className="text-[11px] font-mono text-neutral-500">{customer.phone}</div>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500 pt-1 border-t border-neutral-100">
+                          <span>Joined: {formatDate(customer.createdAt)}</span>
+                          <span>Last login: {formatRelativeTime(customer.lastSignInAt)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
 
-                          <td className="py-3 px-4 space-y-1">
-                            <div className="flex items-center gap-1.5 text-white/80 font-mono text-[11px]">
-                              <Mail size={12} className="text-white/40 shrink-0" />
-                              <span>{customer.email}</span>
-                            </div>
-                            {customer.phone && (
-                              <div className="flex items-center gap-1.5 text-white/70 font-mono text-[11px]">
-                                <Phone size={12} className="text-white/40 shrink-0" />
-                                <span>{customer.phone}</span>
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              <span>Permanent Account</span>
-                            </div>
-                            {customer.emailConfirmed && (
-                              <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-white/70 font-medium">
-                                <ShieldCheck size={11} className="text-emerald-300" />
-                                <span>Email Verified</span>
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4 text-white/70">
-                            <div className="flex items-center gap-1 text-[11px]">
-                              <Calendar size={12} className="text-white/40 shrink-0" />
-                              <span>{formatDate(customer.createdAt)}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4 text-white/70">
-                            <div className="flex items-center gap-1 text-[11px]">
-                              <Clock size={12} className="text-white/40 shrink-0" />
-                              <span>{formatRelativeTime(customer.lastSignInAt)}</span>
-                            </div>
-                          </td>
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-left text-xs text-neutral-900">
+                      <thead>
+                        <tr className="bg-neutral-100 border-b border-neutral-200 text-neutral-600 uppercase tracking-wider text-[11px] font-bold font-mono">
+                          <th className="py-3 px-4">Customer / Organization</th>
+                          <th className="py-3 px-4">Contact</th>
+                          <th className="py-3 px-4">Account Status</th>
+                          <th className="py-3 px-4">Registered</th>
+                          <th className="py-3 px-4">Last Sign In</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200 text-neutral-800">
+                        {customers.map((customer) => (
+                          <tr key={customer.id} className="hover:bg-neutral-50 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-neutral-900 text-xs">
+                                {customer.fullName}
+                              </div>
+                              <div className="text-[11px] text-neutral-500 flex items-center gap-1.5 mt-0.5">
+                                <Building size={12} className="text-neutral-400 shrink-0" />
+                                <span>{customer.institution || "Healthcare Professional"}</span>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 space-y-1">
+                              <div className="flex items-center gap-1.5 text-neutral-700 font-mono text-[11px]">
+                                <Mail size={12} className="text-neutral-400 shrink-0" />
+                                <span>{customer.email}</span>
+                              </div>
+                              {customer.phone && (
+                                <div className="flex items-center gap-1.5 text-neutral-600 font-mono text-[11px]">
+                                  <Phone size={12} className="text-neutral-400 shrink-0" />
+                                  <span>{customer.phone}</span>
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                <span>Permanent Account</span>
+                              </div>
+                              {customer.emailConfirmed && (
+                                <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-neutral-600 font-medium">
+                                  <ShieldCheck size={11} className="text-emerald-600" />
+                                  <span>Email Verified</span>
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4 text-neutral-600">
+                              <div className="flex items-center gap-1 text-[11px]">
+                                <Calendar size={12} className="text-neutral-400 shrink-0" />
+                                <span>{formatDate(customer.createdAt)}</span>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 text-neutral-600">
+                              <div className="flex items-center gap-1 text-[11px]">
+                                <Clock size={12} className="text-neutral-400 shrink-0" />
+                                <span>{formatRelativeTime(customer.lastSignInAt)}</span>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
 
               {/* Directory Pagination Footer */}
               {custTotalPages > 1 && (
-                <div className="p-3.5 bg-black/20 border-t border-white/15 flex items-center justify-between text-xs text-white/70">
+                <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
                   <div>
-                    Page <span className="font-bold text-white">{custPage}</span> of <span className="font-bold text-white">{custTotalPages}</span> ({totalCustomers} accounts)
+                    Page <span className="font-bold text-neutral-900">{custPage}</span> of <span className="font-bold text-neutral-900">{custTotalPages}</span> ({totalCustomers} accounts)
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={custPage <= 1}
                       onClick={() => setCustPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
                     >
                       <ChevronLeft size={14} />
                     </button>
@@ -722,7 +788,7 @@ export const AdminCustomersPage: React.FC = () => {
                       type="button"
                       disabled={custPage >= custTotalPages}
                       onClick={() => setCustPage((p) => Math.min(custTotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      className="px-2.5 py-1.5 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
                     >
                       <ChevronRight size={14} />
                     </button>

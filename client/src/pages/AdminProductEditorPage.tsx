@@ -442,11 +442,11 @@ export const AdminProductEditorPage: React.FC = () => {
   const [activeStep, setActiveStep] = useState<number>(1);
   const [selectedCard, setSelectedCard] = useState<string>("step-1");
 
-  // Minimal White & Black Palette with Preserved Yellow & Controlled Accents
+  // Minimal White & Black Palette with DR.MEDEX Moss-Green Accents
   const getCardStyle = (cardId: string) => {
     const isSelected = selectedCard === cardId;
     return isSelected
-      ? "bg-white border-[#FFD400] ring-1 ring-[#FFD400]/50 shadow-xs text-neutral-900"
+      ? "bg-white border-[#7AA05A] ring-1 ring-[#7AA05A]/40 shadow-xs text-neutral-900"
       : "bg-white border-neutral-200 shadow-xs text-neutral-900";
   };
 
@@ -3337,14 +3337,13 @@ export const AdminProductEditorPage: React.FC = () => {
                 <div
                   className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
                     step.isDone
-                      ? "bg-[#FFD400] text-black border-0 shadow-xs ring-0"
+                      ? "bg-[#7AA05A] text-white border-0 shadow-xs ring-0"
                       : isActive
-                      ? "border border-neutral-900 bg-[#C62828] text-white ring-2 ring-neutral-400"
+                      ? "border border-[#2D5A4A] bg-[#2D5A4A] text-white ring-2 ring-[#7AA05A]/40"
                       : "border border-neutral-300 text-neutral-600 bg-neutral-100"
                   }`}
-                  style={step.isDone ? { backgroundColor: "#FFD400", border: "none", outline: "none" } : undefined}
                 >
-                  {step.isDone ? <Check size={14} strokeWidth={3} className="text-black" /> : step.id}
+                  {step.isDone ? <Check size={14} strokeWidth={3} className="text-white" /> : step.id}
                 </div>
 
                 <div className="flex flex-col">
@@ -3416,8 +3415,8 @@ export const AdminProductEditorPage: React.FC = () => {
           className={`rounded-2xl p-6 transition-all duration-200 border ${getCardStyle("step-1")}`}
         >
           {/* Step 1 Header */}
-          <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between gap-2 mb-5 shadow-xs">
-            <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+          <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-5 shadow-2xs">
+            <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
               STEP 1 — PRODUCT IMAGES
             </span>
             <div className="flex items-center gap-2">
@@ -3476,14 +3475,14 @@ export const AdminProductEditorPage: React.FC = () => {
               onClick={() => fileInputRef.current?.click()}
               className={`h-44 sm:h-48 lg:w-72 shrink-0 border-2 border-dashed rounded-xl p-4 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
                 isDragging
-                  ? "border-[#FFD400] bg-[#FEF08A]/40"
+                  ? "border-[#7AA05A] bg-[#F2F7EE]"
                   : imageSlots.length >= 5
                   ? "border-neutral-300 bg-neutral-100 opacity-60 cursor-not-allowed"
-                  : "border-[#FFD400] hover:border-yellow-500 bg-[#FFFBEB] hover:bg-[#FEF9C3]"
+                  : "border-[#7AA05A]/60 hover:border-[#7AA05A] bg-[#F2F7EE]/60 hover:bg-[#F2F7EE]"
               }`}
             >
-              <div className="w-10 h-10 rounded-full bg-white border border-[#FFD400] mx-auto flex items-center justify-center text-black mb-2 shadow-xs">
-                <Upload size={20} className="text-black" />
+              <div className="w-10 h-10 rounded-full bg-white border border-[#7AA05A] mx-auto flex items-center justify-center text-[#2D5A4A] mb-2 shadow-xs">
+                <Upload size={20} className="text-[#2D5A4A]" />
               </div>
               <h4 className="text-xs sm:text-sm font-bold text-black">Upload Product Images</h4>
               <p className="text-[11px] text-neutral-800 mt-0.5">Upload multiple product images at once</p>
@@ -3650,7 +3649,7 @@ export const AdminProductEditorPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="h-44 sm:h-48 w-36 sm:w-40 rounded-xl border-2 border-dashed border-[#FFD400] hover:border-yellow-500 bg-[#FFFBEB] hover:bg-[#FEF9C3] flex flex-col items-center justify-center text-black transition-all cursor-pointer shrink-0"
+                  className="h-44 sm:h-48 w-36 sm:w-40 rounded-xl border-2 border-dashed border-[#7AA05A]/60 hover:border-[#7AA05A] bg-[#F2F7EE]/60 hover:bg-[#F2F7EE] flex flex-col items-center justify-center text-[#2D5A4A] transition-all cursor-pointer shrink-0"
                 >
                   <Plus size={22} className="mb-1 text-black" />
                   <span className="text-xs font-bold text-black">Add More</span>
@@ -3711,8 +3710,8 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 2 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs relative">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs relative">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 2 — PRODUCT CLASSIFICATION
                 </span>
 
@@ -3724,9 +3723,9 @@ export const AdminProductEditorPage: React.FC = () => {
                       e.stopPropagation();
                       setIsAddMenuOpen((prev) => !prev);
                     }}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/90 hover:bg-white border border-neutral-900/20 text-black text-xs font-bold transition-all shadow-xs cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-neutral-50 border border-[#7AA05A]/40 text-[#2D5A4A] text-xs font-bold transition-all shadow-2xs cursor-pointer"
                   >
-                    <Plus size={13} className="stroke-[2.5] text-black" />
+                    <Plus size={13} className="stroke-[2.5] text-[#2D5A4A]" />
                     <span>Add</span>
                   </button>
 
@@ -3748,7 +3747,7 @@ export const AdminProductEditorPage: React.FC = () => {
                         }}
                         className="w-full text-left px-3.5 py-2.5 text-xs font-semibold hover:bg-neutral-100 transition-colors flex items-center gap-2.5 cursor-pointer"
                       >
-                        <span className="w-4 h-4 rounded-full bg-[#FFD400] text-black flex items-center justify-center font-black text-[10px] shrink-0">+</span>
+                        <span className="w-4 h-4 rounded-full bg-[#7AA05A] text-white flex items-center justify-center font-black text-[10px] shrink-0">+</span>
                         <span>Add Primary Category</span>
                       </button>
                       <button
@@ -3763,7 +3762,7 @@ export const AdminProductEditorPage: React.FC = () => {
                         }}
                         className="w-full text-left px-3.5 py-2.5 text-xs font-semibold hover:bg-neutral-100 transition-colors flex items-center gap-2.5 cursor-pointer border-t border-neutral-200"
                       >
-                        <span className="w-4 h-4 rounded-full bg-[#FFD400] text-black flex items-center justify-center font-black text-[10px] shrink-0">+</span>
+                        <span className="w-4 h-4 rounded-full bg-[#7AA05A] text-white flex items-center justify-center font-black text-[10px] shrink-0">+</span>
                         <span>Add Subcategory</span>
                       </button>
                       <button
@@ -3782,7 +3781,7 @@ export const AdminProductEditorPage: React.FC = () => {
                         }}
                         className="w-full text-left px-3.5 py-2.5 text-xs font-semibold hover:bg-neutral-100 transition-colors flex items-center gap-2.5 cursor-pointer border-t border-neutral-200"
                       >
-                        <span className="w-4 h-4 rounded-full bg-[#FFD400] text-black flex items-center justify-center font-black text-[10px] shrink-0">+</span>
+                        <span className="w-4 h-4 rounded-full bg-[#7AA05A] text-white flex items-center justify-center font-black text-[10px] shrink-0">+</span>
                         <span>Add Verified Equipment Type</span>
                       </button>
                     </div>
@@ -3809,7 +3808,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       }
                       setHasUnsavedChanges(true);
                     }}
-                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none cursor-pointer"
+                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none cursor-pointer"
                   >
                     {(!category || !allCategories.some((c) => c.slug === category || c.id === category)) && (
                       <option value="">— Unassigned (Select Category) —</option>
@@ -3843,7 +3842,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       }
                       setHasUnsavedChanges(true);
                     }}
-                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none disabled:opacity-50 disabled:bg-neutral-200 cursor-pointer"
+                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none disabled:opacity-50 disabled:bg-neutral-200 cursor-pointer"
                   >
                     <option value="">— Select Subcategory —</option>
                     {availableSubcategories.map((s: any) => (
@@ -3868,7 +3867,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       markFieldEdited("equipmentType");
                       setHasUnsavedChanges(true);
                     }}
-                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none disabled:opacity-50 disabled:bg-neutral-200 cursor-pointer"
+                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none disabled:opacity-50 disabled:bg-neutral-200 cursor-pointer"
                   >
                     <option value="">— Select Equipment Type —</option>
                     {availableEquipmentTypes.map((eq: any) => (
@@ -3896,8 +3895,8 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 3 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 3 — PRODUCT IDENTITY
                 </span>
 
@@ -3905,10 +3904,10 @@ export const AdminProductEditorPage: React.FC = () => {
                   type="button"
                   onClick={handleRegenerateName}
                   disabled={isGeneratingIdentity}
-                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white/90 hover:bg-white text-black rounded-lg text-xs font-bold transition-colors border border-neutral-900/20 cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-neutral-50 text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors border border-[#7AA05A]/40 cursor-pointer disabled:opacity-50"
                 >
-                  {isGeneratingIdentity ? <RefreshCw size={11} className="animate-spin text-black" /> : <Sparkles size={11} className="text-black" />}
-                  <span className="text-black">Regenerate Name</span>
+                  {isGeneratingIdentity ? <RefreshCw size={11} className="animate-spin text-[#2D5A4A]" /> : <Sparkles size={11} className="text-[#7AA05A]" />}
+                  <span className="text-[#2D5A4A]">Regenerate Name</span>
                 </button>
               </div>
 
@@ -3927,7 +3926,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. DR.MEDEX Ceiling-Mounted Double Dome LED OT Light – DL80"
-                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
 
@@ -3945,7 +3944,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. DL-80 or Std Unit"
-                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-medium focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
 
@@ -3986,7 +3985,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     className={`w-full h-11 px-3.5 py-2.5 bg-white text-neutral-900 border rounded-xl text-xs font-mono font-bold focus:bg-[#FEFCE8] focus:outline-none ${
-                      skuError ? "border-[#C62828] ring-1 ring-[#C62828]" : "border-neutral-300 focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400]"
+                      skuError ? "border-[#C62828] ring-1 ring-[#C62828]" : "border-neutral-300 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A]"
                     }`}
                   />
                   {skuError && <p className="text-[10px] text-white font-bold bg-[#C62828] px-2 py-0.5 rounded mt-1">{skuError}</p>}
@@ -4006,18 +4005,18 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 4 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 4 — PRODUCT DESCRIPTION
                 </span>
                 <button
                   type="button"
                   onClick={handleRegenerateDescription}
                   disabled={isRegeneratingDescription}
-                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white/90 hover:bg-white text-black rounded-lg text-xs font-bold transition-colors border border-neutral-900/20 cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-neutral-50 text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors border border-[#7AA05A]/40 cursor-pointer disabled:opacity-50"
                 >
-                  {isRegeneratingDescription ? <RefreshCw size={11} className="animate-spin text-black" /> : <Sparkles size={11} className="text-black" />}
-                  <span className="text-black">Regenerate Description</span>
+                  {isRegeneratingDescription ? <RefreshCw size={11} className="animate-spin text-[#2D5A4A]" /> : <Sparkles size={11} className="text-[#7AA05A]" />}
+                  <span className="text-[#2D5A4A]">Regenerate Description</span>
                 </button>
               </div>
 
@@ -4035,7 +4034,7 @@ export const AdminProductEditorPage: React.FC = () => {
                     setHasUnsavedChanges(true);
                   }}
                   placeholder="Enter product description explaining purpose, design, intended surgical workflow, and clinical advantages..."
-                  className="w-full min-h-[220px] resize-y px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none leading-relaxed"
+                  className="w-full min-h-[220px] resize-y px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none leading-relaxed"
                 />
                 <div className="flex items-center justify-between text-[11px] text-neutral-600 font-mono">
                   <span>Main description only. Specs and package lists are managed in their own cards.</span>
@@ -4056,17 +4055,17 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 5 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 5 — TECHNICAL SPECIFICATIONS
                 </span>
-                <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-black/10 border border-black/20 text-black">
+                <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-white border border-[#7AA05A]/30 text-[#2D5A4A]">
                   4 Core Fields
                 </span>
               </div>
 
               <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 text-neutral-800 flex items-center gap-2 mt-4 text-xs">
-                <ShieldCheck size={14} className="shrink-0 text-[#EAB308]" />
+                <ShieldCheck size={14} className="shrink-0 text-[#7AA05A]" />
                 <span>
                   Unverified parameters remain blank or &quot;Needs verification&quot;.
                 </span>
@@ -4087,7 +4086,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. 220–240 V AC, 50/60 Hz, 80 VA (or leave blank)"
-                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
 
@@ -4105,7 +4104,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. ISO 13485:2016 Certified Facility (or leave blank)"
-                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
 
@@ -4123,7 +4122,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. CE Marking (EU MDR 2017/745) / CDSCO (or leave blank)"
-                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
 
@@ -4141,7 +4140,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. 2-Year Comprehensive Clinical Warranty"
-                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full px-3.5 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
               </div>
@@ -4159,18 +4158,18 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 6 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 6 — CLINICAL INDICATIONS & SPECIALTY PROCEDURES
                 </span>
                 <button
                   type="button"
                   onClick={handleRegenerateIndications}
                   disabled={isRegeneratingIndications}
-                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white/90 hover:bg-white text-black rounded-lg text-xs font-bold transition-colors border border-neutral-900/20 cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-neutral-50 text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors border border-[#7AA05A]/40 cursor-pointer disabled:opacity-50"
                 >
-                  {isRegeneratingIndications ? <RefreshCw size={11} className="animate-spin text-black" /> : <Sparkles size={11} className="text-black" />}
-                  <span className="text-black">Regenerate</span>
+                  {isRegeneratingIndications ? <RefreshCw size={11} className="animate-spin text-[#2D5A4A]" /> : <Sparkles size={11} className="text-[#7AA05A]" />}
+                  <span className="text-[#2D5A4A]">Regenerate</span>
                 </button>
               </div>
 
@@ -4195,7 +4194,7 @@ export const AdminProductEditorPage: React.FC = () => {
                     }
                   }}
                   placeholder="Add clinical indication..."
-                  className="flex-1 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                  className="flex-1 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -4207,7 +4206,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }
                   }}
-                  className="px-4 py-2.5 bg-white hover:bg-yellow-50 text-black rounded-xl text-xs font-bold border border-neutral-300 hover:border-[#FFD400] cursor-pointer transition-colors"
+                  className="px-4 py-2.5 bg-white hover:bg-[#F2F7EE] text-black rounded-xl text-xs font-bold border border-neutral-300 hover:border-[#7AA05A] cursor-pointer transition-colors"
                 >
                   Add
                 </button>
@@ -4251,18 +4250,18 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 7 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 7 — KEY FACTORS & ENGINEERING HIGHLIGHTS
                 </span>
                 <button
                   type="button"
                   onClick={handleRegenerateHighlights}
                   disabled={isRegeneratingHighlights}
-                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white/90 hover:bg-white text-black rounded-lg text-xs font-bold transition-colors border border-neutral-900/20 cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-neutral-50 text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors border border-[#7AA05A]/40 cursor-pointer disabled:opacity-50"
                 >
-                  {isRegeneratingHighlights ? <RefreshCw size={11} className="animate-spin text-black" /> : <Sparkles size={11} className="text-black" />}
-                  <span className="text-black">Regenerate</span>
+                  {isRegeneratingHighlights ? <RefreshCw size={11} className="animate-spin text-[#2D5A4A]" /> : <Sparkles size={11} className="text-[#7AA05A]" />}
+                  <span className="text-[#2D5A4A]">Regenerate</span>
                 </button>
               </div>
 
@@ -4287,7 +4286,7 @@ export const AdminProductEditorPage: React.FC = () => {
                     }
                   }}
                   placeholder="Add engineering highlight..."
-                  className="flex-1 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                  className="flex-1 px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -4299,7 +4298,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }
                   }}
-                  className="px-4 py-2.5 bg-white hover:bg-yellow-50 text-black rounded-xl text-xs font-bold border border-neutral-300 hover:border-[#FFD400] cursor-pointer transition-colors"
+                  className="px-4 py-2.5 bg-white hover:bg-[#F2F7EE] text-black rounded-xl text-xs font-bold border border-neutral-300 hover:border-[#7AA05A] cursor-pointer transition-colors"
                 >
                   Add
                 </button>
@@ -4343,18 +4342,18 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 8 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 8 — STANDARD INCLUDED PACKAGE CONTENTS
                 </span>
                 <button
                   type="button"
                   onClick={handleRegeneratePackage}
                   disabled={isRegeneratingPackage}
-                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white/90 hover:bg-white text-black rounded-lg text-xs font-bold transition-colors border border-neutral-900/20 cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-neutral-50 text-[#2D5A4A] rounded-lg text-xs font-bold transition-colors border border-[#7AA05A]/40 cursor-pointer disabled:opacity-50"
                 >
-                  {isRegeneratingPackage ? <RefreshCw size={11} className="animate-spin text-black" /> : <Sparkles size={11} className="text-black" />}
-                  <span className="text-black">Regenerate</span>
+                  {isRegeneratingPackage ? <RefreshCw size={11} className="animate-spin text-[#2D5A4A]" /> : <Sparkles size={11} className="text-[#7AA05A]" />}
+                  <span className="text-[#2D5A4A]">Regenerate</span>
                 </button>
               </div>
 
@@ -4362,18 +4361,18 @@ export const AdminProductEditorPage: React.FC = () => {
                 Verified components, cables, modules, and standard hardware included in shipment.
               </p>
 
-              <div className="grid grid-cols-12 gap-2 mt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 mt-3">
                 <input
                   type="text"
                   value={newPackageItemName}
                   onChange={(e) => setNewPackageItemName(e.target.value)}
                   placeholder="Component name..."
-                  className="col-span-7 px-3 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                  className="sm:col-span-7 px-3 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                 />
                 <select
                   value={newPackageItemType}
                   onChange={(e) => setNewPackageItemType(e.target.value as any)}
-                  className="col-span-3 px-2 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none cursor-pointer"
+                  className="sm:col-span-3 px-2 py-2 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none cursor-pointer"
                 >
                   <option value="standard">Standard</option>
                   <option value="optional">Optional</option>
@@ -4382,7 +4381,7 @@ export const AdminProductEditorPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={addPackageItem}
-                  className="col-span-2 bg-white hover:bg-yellow-50 text-black rounded-xl text-xs font-bold flex items-center justify-center border border-neutral-300 hover:border-[#FFD400] cursor-pointer transition-colors"
+                  className="sm:col-span-2 py-2 min-h-[40px] sm:min-h-0 bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-xl text-xs font-bold flex items-center justify-center cursor-pointer transition-colors"
                 >
                   Add
                 </button>
@@ -4457,17 +4456,17 @@ export const AdminProductEditorPage: React.FC = () => {
           >
             <div>
               {/* Step 9 Header */}
-              <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+              <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+                <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                   STEP 9 — PRICING
                 </span>
-                <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-black/10 border border-black/20 text-black">
+                <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-white border border-[#7AA05A]/30 text-[#2D5A4A]">
                   Base: ₹ INR
                 </span>
               </div>
 
               <div className="space-y-4 mt-4">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-neutral-900 mb-1">
                       Original MRP (₹ INR) <span className="text-[#C62828] font-bold">*</span>
@@ -4483,7 +4482,7 @@ export const AdminProductEditorPage: React.FC = () => {
                         setHasUnsavedChanges(true);
                       }}
                       placeholder="e.g. 175000"
-                      className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-mono font-bold focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                      className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-mono font-bold focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                     />
                   </div>
 
@@ -4502,7 +4501,7 @@ export const AdminProductEditorPage: React.FC = () => {
                         setHasUnsavedChanges(true);
                       }}
                       placeholder="e.g. 150000"
-                      className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-mono font-bold focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                      className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-mono font-bold focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -4532,7 +4531,7 @@ export const AdminProductEditorPage: React.FC = () => {
                 <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-neutral-900 flex items-center gap-1.5">
-                      <Globe size={13} className="text-[#EAB308]" />
+                      <Globe size={13} className="text-[#7AA05A]" />
                       <span>International Pricing</span>
                     </span>
                     <span className="text-[10px] text-neutral-500 font-mono">
@@ -4540,7 +4539,7 @@ export const AdminProductEditorPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                     <div className="p-2 bg-white rounded-lg border border-neutral-200">
                       <span className="text-[10px] text-neutral-500 block font-mono font-bold">USD</span>
                       <span className="text-xs font-bold text-neutral-900">
@@ -4569,7 +4568,7 @@ export const AdminProductEditorPage: React.FC = () => {
                 </div>
 
                 {/* Stock Quantity & Status Toggle (Strictly only these 2 fields) */}
-                <div className="grid grid-cols-2 gap-3 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   <div>
                     <label className="block text-xs font-bold text-neutral-900 mb-1">
                       1. Stock Quantity
@@ -4590,7 +4589,7 @@ export const AdminProductEditorPage: React.FC = () => {
                         markFieldEdited("stockStatus");
                         setHasUnsavedChanges(true);
                       }}
-                      className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-mono font-bold focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                      className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-mono font-bold focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -4641,11 +4640,11 @@ export const AdminProductEditorPage: React.FC = () => {
             className={`col-span-1 lg:col-span-2 rounded-2xl p-6 space-y-4 transition-all duration-200 border ${getCardStyle("settings")}`}
           >
             {/* Settings Header */}
-            <div className="bg-[#FFD400] border border-neutral-900/10 rounded-xl px-4 py-2.5 text-black flex items-center justify-between mb-4 shadow-xs">
-              <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-black">
+            <div className="bg-[#F2F7EE] border border-[#7AA05A]/40 rounded-xl px-4 py-2.5 text-[#2D5A4A] flex flex-wrap items-center justify-between gap-2 mb-4 shadow-2xs">
+              <span className="text-xs sm:text-sm font-bold tracking-wider uppercase text-[#2D5A4A]">
                 SETTINGS & METADATA
               </span>
-              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-black/10 border border-black/20 text-black">
+              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-white border border-[#7AA05A]/30 text-[#2D5A4A]">
                 Storefront Visibility
               </span>
             </div>
@@ -4662,7 +4661,7 @@ export const AdminProductEditorPage: React.FC = () => {
                     markFieldEdited("status");
                     setHasUnsavedChanges(true);
                   }}
-                  className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-bold focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none cursor-pointer"
+                  className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs font-bold focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none cursor-pointer"
                 >
                   <option value="DRAFT">Draft (Internal Only, Hidden from Public)</option>
                   <option value="ACTIVE">Active (Live in Storefront)</option>
@@ -4729,7 +4728,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="e.g. DR.MEDEX LED OT Light | Surgical Ceiling Luminaire"
-                    className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
 
@@ -4746,7 +4745,7 @@ export const AdminProductEditorPage: React.FC = () => {
                       setHasUnsavedChanges(true);
                     }}
                     placeholder="High-intent search description for Google index..."
-                    className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#FEFCE8] focus:border-[#FFD400] focus:ring-1 focus:ring-[#FFD400] focus:outline-none"
+                    className="w-full px-3.5 py-2.5 bg-white text-neutral-900 border border-neutral-300 rounded-xl text-xs focus:bg-[#F2F7EE]/30 focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:outline-none"
                   />
                 </div>
               </div>
@@ -4799,12 +4798,12 @@ export const AdminProductEditorPage: React.FC = () => {
           aria-modal="true"
           aria-label={enlargedImage.title || "Enlarged product image preview"}
           onClick={() => setEnlargedImage(null)}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-6"
         >
           {/* Modal Container */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl max-h-[90vh] w-full bg-white border border-neutral-300 rounded-2xl overflow-hidden shadow-2xl flex flex-col"
+            className="relative max-w-4xl max-h-[92dvh] w-full bg-white border border-neutral-300 rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl flex flex-col admin-safe-bottom"
           >
             {/* Top Modal Header */}
             <div className="px-5 py-3.5 bg-neutral-50 border-b border-neutral-200 flex items-center justify-between text-neutral-900">
@@ -4868,11 +4867,11 @@ export const AdminProductEditorPage: React.FC = () => {
           onClick={() => {
             if (!isSubmittingAdd) setAddModalType(null);
           }}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-md w-full bg-white border border-neutral-300 rounded-2xl p-6 shadow-2xl space-y-4 text-neutral-900"
+            className="relative max-w-md w-full max-h-[92dvh] overflow-y-auto bg-white border border-neutral-300 rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 text-neutral-900 admin-safe-bottom"
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
