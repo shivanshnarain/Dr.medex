@@ -150,42 +150,49 @@ export const Footer: React.FC = () => {
     setOpenSection((prev) => (prev === sectionId ? null : sectionId));
   }, []);
 
-  const loadDynamicCategories = useCallback(async () => {
-    try {
-      const res = await fetch("/api/categories?includeEmpty=true");
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.success && Array.isArray(data.categories)) {
-          const activeSorted = [...data.categories]
-            .filter((c: Category) => c && c.status !== "INACTIVE" && c.active !== false)
-            .sort((a: Category, b: Category) => (a.displayOrder ?? a.order ?? 999) - (b.displayOrder ?? b.order ?? 999));
+  useEffect(() => {
+    let isCancelled = false;
 
-          const deduped: Category[] = [];
-          const seen = new Set<string>();
-          for (const cat of activeSorted) {
-            const key = String(cat.slug || cat.id || cat.name || "").trim().toLowerCase();
-            if (!key || seen.has(key)) continue;
-            seen.add(key);
-            deduped.push(cat);
+    const loadCategories = async () => {
+      try {
+        const res = await fetch("/api/categories?includeEmpty=true");
+        if (res.ok && !isCancelled) {
+          const data = await res.json();
+          if (data?.success && Array.isArray(data.categories) && !isCancelled) {
+            const activeSorted = [...data.categories]
+              .filter((c: Category) => c && c.status !== "INACTIVE" && c.active !== false)
+              .sort((a: Category, b: Category) => (a.displayOrder ?? a.order ?? 999) - (b.displayOrder ?? b.order ?? 999));
+
+            const deduped: Category[] = [];
+            const seen = new Set<string>();
+            for (const cat of activeSorted) {
+              const key = String(cat.slug || cat.id || cat.name || "").trim().toLowerCase();
+              if (!key || seen.has(key)) continue;
+              seen.add(key);
+              deduped.push(cat);
+            }
+            setFooterCategories(deduped);
           }
-          setFooterCategories(deduped);
+        }
+      } catch {
+        // Preserve loaded categories safely
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingCategories(false);
         }
       }
-    } catch {
-      // Preserve loaded categories safely
-    } finally {
-      setIsLoadingCategories(false);
-    }
-  }, []);
+    };
 
-  useEffect(() => {
-    loadDynamicCategories();
+    void loadCategories();
     const handleCatSync = () => {
-      loadDynamicCategories();
+      void loadCategories();
     };
     window.addEventListener("drmedex_catalogue_updated", handleCatSync);
-    return () => window.removeEventListener("drmedex_catalogue_updated", handleCatSync);
-  }, [loadDynamicCategories]);
+    return () => {
+      isCancelled = true;
+      window.removeEventListener("drmedex_catalogue_updated", handleCatSync);
+    };
+  }, []);
 
   const formattedAddress = [
     settings.addressLine,
