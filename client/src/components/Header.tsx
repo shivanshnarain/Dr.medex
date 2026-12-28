@@ -15,8 +15,7 @@ import {
   ChevronRight,
   Package,
   LogOut,
-  ShieldCheck,
-  MoreVertical
+  ShieldCheck
 } from "lucide-react";
 import { useCurrency } from "../context/CurrencyContext";
 import { useCart } from "../context/CartContext";
@@ -60,10 +59,6 @@ export const Header: React.FC = () => {
   const [authModalTab, setAuthModalTab] = useState<"signin" | "signup">("signin");
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
-
-  // Mobile Three-dot / Overflow Menu State
-  const [isOverflowMenuOpen, setIsOverflowMenuOpen] = useState(false);
-  const overflowMenuRef = useRef<HTMLDivElement>(null);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState("");
@@ -313,9 +308,6 @@ export const Header: React.FC = () => {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
         setIsUserMenuOpen(false);
       }
-      if (overflowMenuRef.current && !overflowMenuRef.current.contains(e.target as Node)) {
-        setIsOverflowMenuOpen(false);
-      }
     }
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -323,7 +315,6 @@ export const Header: React.FC = () => {
         setIsMobileSearchOpen(false);
         setIsCountryModalOpen(false);
         setIsUserMenuOpen(false);
-        setIsOverflowMenuOpen(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
@@ -625,8 +616,7 @@ export const Header: React.FC = () => {
     !isMobileMenuOpen &&
     !showSearchDropdown &&
     !isCountryModalOpen &&
-    !isUserMenuOpen &&
-    !isOverflowMenuOpen;
+    !isUserMenuOpen;
 
   return (
     <header
@@ -1070,155 +1060,6 @@ export const Header: React.FC = () => {
                 </span>
               )}
             </button>
-
-            {/* Three-Dot / Overflow Menu Button (Header Quick Access - Desktop only) */}
-            <div className="relative hidden sm:block" ref={overflowMenuRef}>
-              <button
-                type="button"
-                onClick={() => setIsOverflowMenuOpen(!isOverflowMenuOpen)}
-                className={`p-2 rounded-full transition-all cursor-pointer ${
-                  isOverflowMenuOpen
-                    ? "bg-neutral-100 text-[#2D5A4A]"
-                    : "hover:bg-neutral-100 text-neutral-700 hover:text-black"
-                }`}
-                title="Quick navigation & preferences"
-                aria-label="More navigation actions"
-                aria-expanded={isOverflowMenuOpen}
-              >
-                <MoreVertical size={19} />
-              </button>
-
-              {/* Overflow Menu Dropdown */}
-              {isOverflowMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-2 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-neutral-200 py-2.5 z-50 animate-in fade-in slide-in-from-top-1 duration-150 text-neutral-900"
-                  role="menu"
-                  aria-label="Header Menu"
-                >
-                  {/* 1. Login / Account */}
-                  <div className="px-3 pb-2.5 border-b border-neutral-100">
-                    <div className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider mb-1.5 px-1 flex items-center justify-between">
-                      <span>1. Account</span>
-                      {user && (
-                        <span className="text-3xs text-[#7AA05A] font-extrabold uppercase">Verified</span>
-                      )}
-                    </div>
-                    {user ? (
-                      <div className="space-y-1">
-                        <div className="px-2.5 py-1.5 bg-neutral-50 rounded-xl border border-neutral-100">
-                          <p className="text-xs font-bold text-neutral-900 truncate">
-                            {user.fullName || "Customer"}
-                          </p>
-                          <p className="text-[10px] text-neutral-500 truncate">{user.email}</p>
-                        </div>
-                        <Link
-                          to="/account"
-                          onClick={() => setIsOverflowMenuOpen(false)}
-                          className="flex items-center gap-2 px-2.5 py-1.5 text-xs text-neutral-700 hover:text-[#2D5A4A] hover:bg-neutral-50 rounded-lg font-semibold transition-colors"
-                        >
-                          <User size={14} className="text-[#2D5A4A]" />
-                          <span>Account Dashboard</span>
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setIsOverflowMenuOpen(false);
-                            await logout();
-                          }}
-                          className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg font-semibold transition-colors cursor-pointer"
-                        >
-                          <LogOut size={14} />
-                          <span>Sign Out</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsOverflowMenuOpen(false);
-                          setAuthModalTab("signin");
-                          setIsAuthModalOpen(true);
-                        }}
-                        className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-white bg-[#7AA05A] hover:bg-[#688a4c] rounded-xl transition-colors cursor-pointer shadow-xs"
-                      >
-                        <User size={14} className="text-white" />
-                        <span>Login / Account</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* 2. Currency Selector */}
-                  <div className="px-3 py-2.5 border-b border-neutral-100">
-                    <div className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider mb-1.5 px-1">
-                      2. Currency Selector
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsOverflowMenuOpen(false);
-                        setIsCountryModalOpen(true);
-                      }}
-                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl bg-neutral-50 hover:bg-[#7AA05A]/10 text-xs font-semibold text-neutral-800 transition-colors border border-neutral-200/80 cursor-pointer group"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Globe size={15} className="text-[#2D5A4A] shrink-0" />
-                        <span className="truncate">{currentCountry.name}</span>
-                      </span>
-                      <span className="font-mono font-bold text-[#2D5A4A] shrink-0 ml-1">
-                        {currentCountry.flag} {currentCurrency}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* 3. Wishlist / Favourites */}
-                  <div className="px-3 pt-2.5 pb-2 border-b border-neutral-100">
-                    <div className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider mb-1.5 px-1">
-                      3. Wishlist / Favourites
-                    </div>
-                    <Link
-                      to="/wishlist"
-                      onClick={() => setIsOverflowMenuOpen(false)}
-                      className="flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-neutral-50 text-xs font-semibold text-neutral-800 transition-colors"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Heart size={15} className="text-[#7AA05A]" />
-                        <span>Saved Equipment</span>
-                      </span>
-                      {wishlistCount > 0 ? (
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#7AA05A] text-white">
-                          {wishlistCount}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-neutral-400">0 items</span>
-                      )}
-                    </Link>
-                  </div>
-
-                  {/* 4. Dynamic Equipment Categories */}
-                  <div className="px-3 pt-2 pb-1">
-                    <div className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider mb-1.5 px-1">
-                      4. Equipment Categories
-                    </div>
-                    <div className="space-y-0.5">
-                      {navCategories.map((item) => {
-                        const active = isNavActive(item);
-                        return (
-                          <Link
-                            key={item.id}
-                            to={active ? "/" : item.to}
-                            onClick={() => setIsOverflowMenuOpen(false)}
-                            className="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[#7AA05A]/10 hover:text-[#2D5A4A] text-xs font-semibold text-neutral-800 transition-colors"
-                          >
-                            <span>{item.label}</span>
-                            <ChevronRight size={13} className="text-neutral-400" />
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         </div>
 
@@ -1614,6 +1455,23 @@ export const Header: React.FC = () => {
                     <span>MY DETAILS</span>
                   </span>
                 </Link>
+
+                {!user && !isAdminAuthenticated && (
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileMenuOpen(false);
+                        setAuthModalTab("signin");
+                        setIsAuthModalOpen(true);
+                      }}
+                      className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold text-white bg-[#7AA05A] hover:bg-[#688a4c] rounded-xl transition-colors cursor-pointer shadow-xs"
+                    >
+                      <User size={14} className="text-white" />
+                      <span>Login / Account</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

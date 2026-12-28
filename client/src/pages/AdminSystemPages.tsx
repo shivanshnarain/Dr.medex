@@ -132,7 +132,7 @@ export const AdminProductConfigPage: React.FC = () => {
               <span className="text-[11px] font-mono font-bold uppercase text-neutral-500">
                 Image Ratio Validation
               </span>
-              <span className="px-2 py-0.5 rounded bg-[#FFD400] text-black text-[10px] font-mono font-black">
+              <span className="px-2 py-0.5 rounded bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40 text-[10px] font-mono font-black">
                 ENFORCED
               </span>
             </div>
@@ -283,7 +283,7 @@ export const AdminProductConfigPage: React.FC = () => {
                 <div key={key} className="p-5 space-y-2.5">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2.5">
-                      <span className="px-2 py-0.5 rounded bg-[#FFD400] text-black font-mono text-[10px] font-black">
+                      <span className="px-2 py-0.5 rounded bg-[#7AA05A] text-white font-mono text-[10px] font-black">
                         {cat.code || key.slice(0, 3).toUpperCase()}
                       </span>
                       <span className="text-sm font-bold text-neutral-900">{cat.name || key}</span>
@@ -547,7 +547,7 @@ export const AdminMediaLibraryPage: React.FC = () => {
               className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs focus:outline-none focus:border-black"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {(["all", "cloudinary", "local"] as const).map((mode) => (
               <button
                 key={mode}
@@ -556,9 +556,9 @@ export const AdminMediaLibraryPage: React.FC = () => {
                   setProviderFilter(mode);
                   setPage(1);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize border cursor-pointer transition-colors ${
+                className={`px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg text-xs font-bold capitalize border cursor-pointer transition-colors ${
                   providerFilter === mode
-                    ? "bg-[#FFD400] text-black border-[#FFD400]"
+                    ? "bg-[#7AA05A] text-white border-[#7AA05A]"
                     : "bg-neutral-100 text-neutral-700 border-neutral-300 hover:bg-neutral-200"
                 }`}
               >
@@ -602,7 +602,7 @@ export const AdminMediaLibraryPage: React.FC = () => {
                     {asset.provider}
                   </span>
                   {asset.isPrimary && (
-                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#FFD400] text-black text-[9px] font-mono font-black">
+                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-[#7AA05A] text-white text-[9px] font-mono font-black">
                       1°
                     </span>
                   )}
@@ -917,7 +917,7 @@ export const AdminWebsiteContentPage: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-neutral-700 mb-1">State / Region</label>
                 <input
@@ -1607,7 +1607,7 @@ export const AdminSettingsPage: React.FC = () => {
                   shippingEnabled: true
                 });
               }}
-              className="grid grid-cols-2 sm:grid-cols-6 gap-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200 items-end"
+              className="grid grid-cols-1 sm:grid-cols-6 gap-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200 items-end"
             >
               <div>
                 <label className="block text-[10px] font-bold text-neutral-600 mb-1">ISO Code *</label>

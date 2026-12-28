@@ -1801,6 +1801,272 @@ export const AdminProductsPage: React.FC = () => {
     });
   };
 
+  // Mobile-friendly card renderer (preserves all statuses, review popover, retries, downloads & actions)
+  const renderProductMobileCards = (productList: Product[]) => {
+    if (productList.length === 0) {
+      return (
+        <div className="p-8 text-center text-neutral-500 text-xs">
+          <Package size={26} className="text-neutral-300 mx-auto mb-2" />
+          No medical units found matching these filters.
+        </div>
+      );
+    }
+
+    return productList.map((p) => {
+      const img = (p.images && extractImageUrl(p.images[0])) || extractImageUrl(p.primaryImage) || resolveProductImageUrls(p)[0] || "";
+      const isSelected = selectedIds.includes(p.id);
+      const isActive = (p.status || "ACTIVE") === "ACTIVE";
+
+      return (
+        <div
+          key={p.id}
+          className={`p-3.5 space-y-3 border-b border-neutral-200 transition-colors ${
+            isSelected ? "bg-[#F2F7EE]" : "bg-white"
+          }`}
+        >
+          {/* Top row: Checkbox, Thumbnail, Name, SKU */}
+          <div className="flex items-start gap-2.5">
+            <input
+              type="checkbox"
+              checked={isSelected}
+              onChange={() => handleSelectOne(p.id)}
+              aria-label={`Select ${p.title || p.productName}`}
+              className="mt-1 w-4 h-4 rounded text-[#2D5A4A] focus:ring-[#7AA05A] accent-[#7AA05A] cursor-pointer shrink-0"
+            />
+            <div className="w-12 h-12 rounded-lg bg-neutral-100 border border-neutral-300 shrink-0 overflow-hidden flex items-center justify-center p-0.5">
+              {img ? (
+                <img
+                  src={getAdminListThumbnailUrl(img)}
+                  alt={p.title || p.productName}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-contain"
+                  onError={(e) => {
+                    const el = e.target as HTMLImageElement;
+                    if (el.src !== img) {
+                      el.src = img;
+                    } else {
+                      el.style.display = "none";
+                    }
+                  }}
+                />
+              ) : (
+                <Package size={18} className="text-neutral-400" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <Link
+                to={`/admin/products/${p.id}/edit`}
+                state={{ product: p }}
+                className="font-bold text-neutral-900 text-xs leading-snug line-clamp-2 block"
+              >
+                {p.title || p.productName}
+              </Link>
+              <div className="text-[11px] text-neutral-500 font-mono mt-0.5 truncate">
+                SKU: <span className="font-semibold text-neutral-900">{p.sku || (p as any).SKU || "—"}</span>
+                {" · "}
+                {p.modelNumber && p.modelNumber !== "—" ? p.modelNumber : "Standard"}
+              </div>
+            </div>
+          </div>
+
+          {/* Middle row: Price + Status + Review Popover */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+            <div className="font-mono font-bold text-neutral-900 text-xs">
+              ₹
+              {Number(p.basePrice || 0).toLocaleString("en-IN", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 relative">
+              <button
+                type="button"
+                disabled={statusUpdatingId === p.id}
+                onClick={() => handleToggleProductStatus(p)}
+                className={`inline-flex items-center justify-center font-bold text-[10px] tracking-wider rounded-full px-3 py-1.5 min-h-[34px] transition-all cursor-pointer ${
+                  statusUpdatingId === p.id
+                    ? "bg-neutral-200 text-neutral-400 cursor-not-allowed"
+                    : isActive
+                    ? "bg-[#15803D] hover:bg-[#166534] text-white"
+                    : "bg-neutral-200 hover:bg-neutral-300 text-neutral-700"
+                }`}
+              >
+                {statusUpdatingId === p.id ? "SAVING..." : isActive ? "ACTIVE" : "INACTIVE"}
+              </button>
+
+              <div className="relative inline-block text-left">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveReviewPopoverId(activeReviewPopoverId === p.id ? null : p.id)
+                  }
+                  disabled={reviewUpdatingId === p.id}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
+                    p.reviewStatus === "CORRECT"
+                      ? "bg-white text-[#15803D] border-[#15803D]"
+                      : p.reviewStatus === "NEEDS_EDITING"
+                      ? "bg-[#FEE2E2] text-[#B91C1C] border-[#FCA5A5]"
+                      : "bg-white text-black border-[#D4D4D4]"
+                  }`}
+                >
+                  {p.reviewStatus === "CORRECT" ? (
+                    <Check size={11} className="stroke-[2.5] text-[#15803D]" />
+                  ) : p.reviewStatus === "NEEDS_EDITING" ? (
+                    <X size={11} className="stroke-[2.5] text-[#B91C1C]" />
+                  ) : (
+                    <Clock size={11} className="text-black" />
+                  )}
+                  <span>
+                    {reviewUpdatingId === p.id
+                      ? "Updating..."
+                      : p.reviewStatus === "CORRECT"
+                      ? "Correct"
+                      : p.reviewStatus === "NEEDS_EDITING"
+                      ? "Needs Editing"
+                      : "Not Yet Reviewed"}
+                  </span>
+                  <ChevronDown size={10} />
+                </button>
+
+                {activeReviewPopoverId === p.id && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setActiveReviewPopoverId(null)}
+                    />
+                    <div className="absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-2xl border border-gray-200 py-1.5 px-1.5 z-50 text-[#171717]">
+                      <div className="px-2.5 py-1 text-[10px] font-bold font-mono uppercase text-gray-500 border-b border-gray-100 mb-1.5">
+                        Review Status
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSetReviewStatus(p, "CORRECT")}
+                        className="w-full px-2.5 py-2 mb-1 text-left text-xs font-semibold rounded-lg flex items-center justify-between bg-white hover:bg-emerald-50 text-[#15803D] border border-[#15803D]/40 cursor-pointer"
+                      >
+                        <span>Correct</span>
+                        {p.reviewStatus === "CORRECT" && <Check size={12} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetReviewStatus(p, "NEEDS_EDITING")}
+                        className="w-full px-2.5 py-2 mb-1 text-left text-xs font-semibold rounded-lg flex items-center justify-between bg-[#FEE2E2]/70 hover:bg-[#FEE2E2] text-[#B91C1C] border border-[#FCA5A5]/60 cursor-pointer"
+                      >
+                        <span>Needs Editing</span>
+                        {p.reviewStatus === "NEEDS_EDITING" && <Check size={12} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetReviewStatus(p, "PENDING")}
+                        className="w-full px-2.5 py-2 text-left text-xs font-semibold rounded-lg flex items-center justify-between bg-white hover:bg-gray-50 text-black border border-gray-200 cursor-pointer"
+                      >
+                        <span>Not Yet Reviewed</span>
+                        {(!p.reviewStatus || p.reviewStatus === "PENDING") && <Check size={12} />}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Retry Pills / Review Note */}
+          {(p.reviewStatus === "NEEDS_EDITING" && p.reviewNote) ||
+          p.cloudinarySyncStatus === "UPLOAD_FAILED" ||
+          p.cloudinarySyncStatus === "UPLOAD_INCOMPLETE" ||
+          p.cloudinarySyncStatus === "REMOVAL_FAILED" ||
+          p.cloudinarySyncStatus === "REMOVAL_INCOMPLETE" ||
+          p.mongoSyncStatus === "SYNC_FAILED" ? (
+            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+              {(p.cloudinarySyncStatus === "UPLOAD_FAILED" ||
+                p.cloudinarySyncStatus === "UPLOAD_INCOMPLETE" ||
+                p.cloudinarySyncStatus === "REMOVAL_FAILED" ||
+                p.cloudinarySyncStatus === "REMOVAL_INCOMPLETE") && (
+                <button
+                  type="button"
+                  onClick={() => handleRetryCloudinarySync(p)}
+                  disabled={syncingCloudinaryId === p.id}
+                  className="inline-flex items-center gap-1 text-[10px] text-[#B91C1C] font-mono bg-[#FEE2E2] px-2 py-1 rounded border border-[#FCA5A5] cursor-pointer"
+                >
+                  <RefreshCw size={10} className={syncingCloudinaryId === p.id ? "animate-spin" : ""} />
+                  <span>Retry Cloud Sync</span>
+                </button>
+              )}
+              {p.reviewStatus === "NEEDS_EDITING" && p.reviewNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReviewModalProduct(p);
+                    setReviewNoteInput(p.reviewNote || "");
+                  }}
+                  className="text-[10px] text-[#B91C1C] font-mono bg-[#FEE2E2] px-2 py-0.5 rounded border border-[#FCA5A5] truncate max-w-full cursor-pointer"
+                >
+                  Note: "{p.reviewNote}"
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          {/* Bottom row: Actions */}
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 pl-6">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleDownloadPhotos(p)}
+                disabled={downloadingId !== null}
+                aria-label={`Download Product Photos for ${p.title || p.productName}`}
+                className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] bg-neutral-100 border border-neutral-300 text-neutral-700 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {downloadingId === p.id ? (
+                  <>
+                    <RefreshCw size={13} className="animate-spin text-black" />
+                    {downloadProgress && downloadProgress.total > 0 && (
+                      <span className="text-[10px] font-mono font-bold">
+                        {downloadProgress.current}/{downloadProgress.total}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <Download size={14} />
+                )}
+              </button>
+              <Link
+                to={`/product/${p.slug}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[38px] bg-white border border-neutral-300 text-neutral-700 rounded-lg text-xs font-semibold"
+              >
+                <ExternalLink size={13} />
+                <span>View</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeletingProduct(p);
+                  setIsDeleteModalOpen(true);
+                }}
+                aria-label={`Delete ${p.title || p.productName}`}
+                className="inline-flex items-center justify-center p-2 min-w-[38px] min-h-[38px] bg-red-50 border border-red-200 text-[#C62828] rounded-lg cursor-pointer"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+
+            <Link
+              to={`/admin/products/${p.id}/edit`}
+              state={{ product: p }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] bg-[#7AA05A] hover:bg-[#668B49] text-white rounded-lg text-xs font-bold transition-all shadow-2xs"
+            >
+              <Edit2 size={12} />
+              <span>Edit</span>
+            </Link>
+          </div>
+        </div>
+      );
+    });
+  };
+
   // Reusable dynamic section renderer for OT & Surgical Lights, Physiotherapy, and all categories
   const renderDynamicSection = (
     sub: any,
@@ -1839,8 +2105,8 @@ export const AdminProductsPage: React.FC = () => {
       >
         {/* Section Header */}
         <div className="bg-neutral-50 px-4 sm:px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-lg bg-[#FFD400] text-black font-black font-mono text-base flex items-center justify-center shadow-xs shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#7AA05A] text-white font-black font-mono text-base flex items-center justify-center shadow-xs shrink-0">
               {badgeLabel}
             </span>
             <div>
@@ -1914,12 +2180,17 @@ export const AdminProductsPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Section Mobile / Tablet Cards */}
+        <div className="lg:hidden">
+          {renderProductMobileCards(paginatedSection)}
+        </div>
+
         {/* Section Table */}
-        <div className="overflow-x-auto">
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left text-xs text-neutral-900">
             <thead className="bg-neutral-100 border-b border-neutral-200 text-[10px] font-bold font-mono uppercase text-neutral-600 tracking-wider">
               <tr>
-                <th className="py-2.5 px-3 w-10 text-center">
+                <th className="py-2.5 px-2.5 w-9 text-center">
                   <input
                     type="checkbox"
                     checked={isAllSectionSelected}
@@ -1927,11 +2198,11 @@ export const AdminProductsPage: React.FC = () => {
                     className="w-3.5 h-3.5 rounded text-black focus:ring-black accent-black cursor-pointer"
                   />
                 </th>
-                <th className="py-2.5 px-4 min-w-[280px]">Product Details</th>
-                <th className="py-2.5 px-4 text-right min-w-[110px] whitespace-nowrap">Price (INR)</th>
-                <th className="py-2.5 px-4 text-center min-w-[110px] whitespace-nowrap">Status</th>
-                <th className="py-2.5 px-4 text-center min-w-[140px] whitespace-nowrap">Review Status</th>
-                <th className="py-2.5 px-4 text-right min-w-[130px] whitespace-nowrap">Actions</th>
+                <th className="py-2.5 px-3 min-w-[200px]">Product Details</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Price (INR)</th>
+                <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Status</th>
+                <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Review Status</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200">
@@ -2092,16 +2363,16 @@ export const AdminProductsPage: React.FC = () => {
 
       {/* 1. Category Navigation Pills with Bright RED Accent & Horizontal Scrolling Controls */}
       <div className="bg-white text-neutral-900 rounded-xl border border-neutral-300 p-3 sm:p-4 mb-4 shadow-xs">
-        <div className="flex items-center justify-between gap-3 mb-2.5">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="text-[10px] font-bold font-mono uppercase text-neutral-500">Category Filter:</span>
-            <span className="text-xs font-bold text-neutral-900 font-mono">
+            <span className="text-xs font-bold text-neutral-900 font-mono truncate">
               {selectedCategory === "all" ? "All Categories" : currentCategoryObj?.name || selectedCategory}
             </span>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="text-[11px] text-neutral-500 font-mono">
-              <span className="font-bold text-neutral-900">{categoryProductCount}</span> products in category
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="text-[11px] text-neutral-500 font-mono whitespace-nowrap">
+              <span className="font-bold text-neutral-900">{categoryProductCount}</span> in category
             </div>
             {/* Scroll Navigation Chevrons for Desktop and Mobile */}
             <div className="hidden sm:flex items-center gap-1">
@@ -2153,17 +2424,17 @@ export const AdminProductsPage: React.FC = () => {
               setSearchParams({});
               setCurrentPage(1);
             }}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
+            className={`px-3.5 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
               selectedCategory === "all"
-                ? "bg-[#FFD400] text-black border-[#FFD400] shadow-xs font-black"
+                ? "bg-[#7AA05A] text-white border-[#7AA05A] shadow-xs font-bold"
                 : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200 hover:text-black border-neutral-300"
             }`}
           >
-            {selectedCategory === "all" && <span className="w-2 h-2 rounded-full bg-black inline-block shadow-xs" />}
+            {selectedCategory === "all" && <span className="w-2 h-2 rounded-full bg-white inline-block shadow-xs" />}
             <span>All Categories</span>
             <span
               className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                selectedCategory === "all" ? "bg-black/15 text-black font-bold" : "bg-neutral-200 text-neutral-700"
+                selectedCategory === "all" ? "bg-white/20 text-white font-bold" : "bg-neutral-200 text-neutral-700"
               }`}
             >
               {products.length}
@@ -2184,17 +2455,17 @@ export const AdminProductsPage: React.FC = () => {
                   setSearchParams({ category: cat.slug });
                   setCurrentPage(1);
                 }}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
+                className={`px-3.5 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
                   isSelected
-                    ? "bg-[#FFD400] text-black border-[#FFD400] shadow-xs font-black"
+                    ? "bg-[#7AA05A] text-white border-[#7AA05A] shadow-xs font-bold"
                     : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200 hover:text-black border-neutral-300"
                 }`}
               >
-                {isSelected && <span className="w-2 h-2 rounded-full bg-black inline-block shadow-xs" />}
+                {isSelected && <span className="w-2 h-2 rounded-full bg-white inline-block shadow-xs" />}
                 <span>{cat.name}</span>
                 <span
                   className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                    isSelected ? "bg-black/15 text-black font-bold" : "bg-neutral-200 text-neutral-700"
+                    isSelected ? "bg-white/20 text-white font-bold" : "bg-neutral-200 text-neutral-700"
                   }`}
                 >
                   {count}
@@ -2331,7 +2602,7 @@ export const AdminProductsPage: React.FC = () => {
                 setCurrentPage(1);
               }}
               placeholder="Search by Product Name, Title, SKU, or Model..."
-              className="w-full pl-9 pr-8 py-1.5 bg-white text-black border border-neutral-300 rounded-lg text-xs placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#FFD400] transition-colors"
+              className="w-full pl-9 pr-8 py-2 sm:py-1.5 bg-white text-black border border-neutral-300 rounded-lg text-xs placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#7AA05A] transition-colors"
             />
             {searchQuery && (
               <button
@@ -2354,7 +2625,7 @@ export const AdminProductsPage: React.FC = () => {
                   setSelectedStatus(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-2.5 py-1 bg-white border border-neutral-300 rounded-lg text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#FFD400] cursor-pointer"
+                className="px-2.5 py-1.5 sm:py-1 bg-white border border-neutral-300 rounded-lg text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#7AA05A] cursor-pointer"
               >
                 <option value="all">All Statuses</option>
                 <option value="ACTIVE">Active</option>
@@ -2370,7 +2641,7 @@ export const AdminProductsPage: React.FC = () => {
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="px-2.5 py-1 bg-white border border-neutral-300 rounded-lg text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#FFD400] cursor-pointer"
+                className="px-2.5 py-1.5 sm:py-1 bg-white border border-neutral-300 rounded-lg text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#7AA05A] cursor-pointer"
               >
                 <option value="newest">Recently Updated</option>
                 <option value="price_asc">Price: Low to High</option>
@@ -2387,11 +2658,11 @@ export const AdminProductsPage: React.FC = () => {
 
         {/* Bulk Action Strip */}
         {selectedIds.length > 0 && (
-          <div className="p-2.5 bg-neutral-100 rounded-lg border border-neutral-300 flex items-center justify-between text-xs font-semibold text-neutral-900">
+          <div className="p-2.5 bg-[#F2F7EE] rounded-lg border border-[#7AA05A]/40 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-neutral-900">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-black font-mono">{selectedIds.length}</span> selected
+              <span className="font-bold text-[#2D5A4A] font-mono">{selectedIds.length}</span> selected
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={isBulkProcessing}
@@ -2460,11 +2731,16 @@ export const AdminProductsPage: React.FC = () => {
         /* Standard 6-Column Table for All Categories or Categories without subcategories */
         <div className="space-y-6">
           <div className="bg-white text-neutral-900 rounded-xl border border-neutral-300 overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
+            {/* Mobile / Tablet Cards */}
+            <div className="lg:hidden">
+              {renderProductMobileCards(paginatedProducts)}
+            </div>
+
+            <div className="hidden lg:block overflow-x-auto">
               <table className="w-full text-left text-xs text-neutral-900">
                 <thead className="bg-neutral-100 border-b border-neutral-200 text-[10px] font-bold font-mono uppercase text-neutral-600 tracking-wider">
                   <tr>
-                    <th className="py-2.5 px-3 w-10 text-center">
+                    <th className="py-2.5 px-2.5 w-9 text-center">
                       <input
                         type="checkbox"
                         checked={selectedIds.length === paginatedProducts.length && paginatedProducts.length > 0}
@@ -2472,11 +2748,11 @@ export const AdminProductsPage: React.FC = () => {
                         className="w-3.5 h-3.5 rounded text-black focus:ring-black accent-black cursor-pointer"
                       />
                     </th>
-                    <th className="py-2.5 px-4 min-w-[280px]">Product Details</th>
-                    <th className="py-2.5 px-4 text-right min-w-[110px] whitespace-nowrap">Price (INR)</th>
-                    <th className="py-2.5 px-4 text-center min-w-[110px] whitespace-nowrap">Status</th>
-                    <th className="py-2.5 px-4 text-center min-w-[140px] whitespace-nowrap">Review Status</th>
-                    <th className="py-2.5 px-4 text-right min-w-[130px] whitespace-nowrap">Actions</th>
+                    <th className="py-2.5 px-3 min-w-[200px]">Product Details</th>
+                    <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Price (INR)</th>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Review Status</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200">
@@ -2569,7 +2845,7 @@ export const AdminProductsPage: React.FC = () => {
                 value={reviewNoteInput}
                 onChange={(e) => setReviewNoteInput(e.target.value)}
                 placeholder="e.g. Incorrect product image, technical specifications need verification, price requires review..."
-                className="w-full p-2.5 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium resize-none placeholder:text-neutral-400"
+                className="w-full p-2.5 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium resize-none placeholder:text-neutral-400"
               />
 
               {/* Quick suggestions */}
@@ -2646,8 +2922,8 @@ export const AdminProductsPage: React.FC = () => {
           <div className="bg-white text-neutral-900 rounded-2xl max-w-2xl w-full p-6 border border-neutral-300 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#FFD400]/20 border border-[#FFD400]/40 flex items-center justify-center">
-                  <Cloud size={18} className="text-black" />
+                <div className="w-8 h-8 rounded-lg bg-[#F2F7EE] border border-[#7AA05A]/40 flex items-center justify-center shrink-0">
+                  <Cloud size={18} className="text-[#2D5A4A]" />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
@@ -2826,7 +3102,7 @@ export const AdminProductsPage: React.FC = () => {
                   value={sectionFormName}
                   onChange={(e) => setSectionFormName(e.target.value)}
                   placeholder="e.g. Ceiling Mounted Lights, Portable Units, Section D..."
-                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium"
+                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium"
                 />
               </div>
 
@@ -2839,7 +3115,7 @@ export const AdminProductsPage: React.FC = () => {
                   value={sectionFormDesc}
                   onChange={(e) => setSectionFormDesc(e.target.value)}
                   placeholder="Brief summary of products in this section..."
-                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium resize-none"
+                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium resize-none"
                 />
               </div>
 
@@ -2853,7 +3129,7 @@ export const AdminProductsPage: React.FC = () => {
                   value={sectionFormOrder}
                   onChange={(e) => setSectionFormOrder(e.target.value)}
                   placeholder="e.g. 1, 2, 3..."
-                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium"
+                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium"
                 />
               </div>
 
@@ -2923,7 +3199,7 @@ export const AdminProductsPage: React.FC = () => {
                   required
                   value={sectionFormName}
                   onChange={(e) => setSectionFormName(e.target.value)}
-                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium"
+                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium"
                 />
               </div>
 
@@ -2936,7 +3212,7 @@ export const AdminProductsPage: React.FC = () => {
                   value={sectionFormDesc}
                   onChange={(e) => setSectionFormDesc(e.target.value)}
                   placeholder="Brief summary of products in this section..."
-                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium resize-none"
+                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium resize-none"
                 />
               </div>
 
@@ -2950,7 +3226,7 @@ export const AdminProductsPage: React.FC = () => {
                   value={sectionFormOrder}
                   onChange={(e) => setSectionFormOrder(e.target.value)}
                   placeholder="e.g. 1, 2, 3..."
-                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400] font-medium"
+                  className="w-full px-3 py-2 bg-white text-black border border-neutral-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#7AA05A] font-medium"
                 />
               </div>
 
