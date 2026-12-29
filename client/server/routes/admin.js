@@ -24,6 +24,7 @@ const emailService = require("../services/emailService");
 const paypalTestRunner = require("../services/paypalTestRunner");
 const razorpayService = require("../services/razorpayService");
 const siteSettingsService = require("../services/siteSettingsService");
+const authMigrationService = require("../services/authMigrationService");
 
 /**
  * Authentication Middleware
@@ -3579,6 +3580,129 @@ router.put("/markets", requireAdmin, async (req, res) => {
   } catch (err) {
     const isValidation = String(err.message || "").includes("Invalid") || String(err.message || "").includes("required");
     res.status(isValidation ? 400 : 500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================================
+// AUTHENTICATION & SERVICE MIGRATION CENTER (Authenticated Admin Only)
+// ============================================================================
+router.get("/auth-migration/status", requireAdmin, async (req, res) => {
+  try {
+    const forceProbe = req.query.refresh === "1" || req.query.refresh === "true";
+    const status = await authMigrationService.runReadinessChecks({ forceProbe });
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/auth-migration/migrate", requireAdmin, async (req, res) => {
+  try {
+    const { dryRun = true, testOnlyEmail = "", provisionInFirebase = true } = req.body || {};
+    const adminActor = req.admin?.email || "Admin";
+    const result = await authMigrationService.migrateCustomers({
+      dryRun: Boolean(dryRun),
+      testOnlyEmail: String(testOnlyEmail || ""),
+      provisionInFirebase: Boolean(provisionInFirebase),
+      adminActor
+    });
+
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "RUN_AUTH_MIGRATION", null, {
+        dryRun: Boolean(dryRun),
+        processedCount: result.processedCount,
+        migratedCount: result.migratedCount,
+        failedCount: result.failedCount
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/auth-migration/test-emails", requireAdmin, async (req, res) => {
+  try {
+    const { testEmail } = req.body || {};
+    const result = await authMigrationService.runEmailActionTests(testEmail);
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "TEST_FIREBASE_AUTH_EMAILS", null, {
+        success: result.success
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/auth-migration/mode", requireAdmin, async (req, res) => {
+  try {
+    const { mode, rollbackReason = "" } = req.body || {};
+    const validModes = new Set(["auto", "force_firebase", "rollback_supabase"]);
+    if (!validModes.has(mode)) {
+      return res.status(400).json({ success: false, message: "Invalid migration mode." });
+    }
+
+    const adminActor = req.admin?.email || "Admin";
+    const readiness = await authMigrationService.runReadinessChecks({ forceProbe: true });
+
+    if (mode === "force_firebase" && readiness.hasCriticalBlocker) {
+      return res.status(400).json({
+        success: false,
+        code: "MIGRATION_BLOCKER_PRESENT",
+        blockers: readiness.blockers,
+        message: "Cannot activate Firebase cutover while critical readiness checks are failing. Resolve blockers first."
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updates = { mode };
+    if (mode === "rollback_supabase") {
+      updates.rollbackReason = String(rollbackReason || "Manual administrator emergency rollback").slice(0, 300);
+      updates.rollbackActivatedAt = nowIso;
+      updates.rollbackActivatedBy = adminActor;
+    } else if (mode === "force_firebase") {
+      updates.cutoverActivatedAt = nowIso;
+      updates.cutoverActivatedBy = adminActor;
+    }
+
+    await authMigrationService.saveConfig(updates, adminActor);
+    const updatedStatus = await authMigrationService.runReadinessChecks({ forceProbe: false });
+
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "UPDATE_AUTH_MIGRATION_MODE", null, { mode });
+    }
+    res.json(updatedStatus);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/auth-migration/maintenance-banner", requireAdmin, async (req, res) => {
+  try {
+    const banner = req.body || {};
+    const adminActor = req.admin?.email || "Admin";
+    await authMigrationService.saveConfig(
+      {
+        maintenanceBanner: {
+          enabled: banner.enabled !== undefined ? Boolean(banner.enabled) : undefined,
+          autoShowOnCutover: banner.autoShowOnCutover !== undefined ? Boolean(banner.autoShowOnCutover) : undefined,
+          healthyTitle: typeof banner.healthyTitle === "string" ? banner.healthyTitle.trim().slice(0, 120) : undefined,
+          healthyMessage: typeof banner.healthyMessage === "string" ? banner.healthyMessage.trim().slice(0, 500) : undefined,
+          supportEmail: typeof banner.supportEmail === "string" ? banner.supportEmail.trim().slice(0, 120) : undefined,
+          supportUrl: typeof banner.supportUrl === "string" ? banner.supportUrl.trim().slice(0, 200) : undefined
+        }
+      },
+      adminActor
+    );
+    const updatedStatus = await authMigrationService.runReadinessChecks({ forceProbe: false });
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "UPDATE_AUTH_MAINTENANCE_BANNER", null, { enabled: banner.enabled });
+    }
+    res.json(updatedStatus);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 

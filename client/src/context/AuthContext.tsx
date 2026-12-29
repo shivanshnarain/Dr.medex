@@ -1,5 +1,19 @@
-import React, { createContext, useContext, useState, useEffect, useTransition } from "react";
+import React, { createContext, useContext, useState, useEffect } from "react";
 import { supabase, SupabaseSession, SupabaseUser } from "../lib/supabase";
+import {
+  auth as firebaseAuth,
+  FirebaseUser,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  firebaseSignOut,
+  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
+  confirmPasswordReset as firebaseConfirmPasswordReset,
+  sendEmailVerification as firebaseSendEmailVerification,
+  firebaseUpdatePassword,
+  firebaseUpdateProfile,
+  onAuthStateChanged,
+  mapFirebaseAuthError
+} from "../lib/firebase";
 import { ShippingAddress } from "../types";
 import { formatCustomerDisplayName } from "../utils/customerName";
 import {
@@ -7,6 +21,17 @@ import {
   verifyAdminPasswordClientSide,
   createClientAdminSession
 } from "../lib/adminAuthHelper";
+
+export interface AuthMaintenanceBannerInfo {
+  active: boolean;
+  severity: "info" | "success" | "warning" | "error";
+  title: string;
+  message: string;
+  cutoverDate: string;
+  provider: "supabase" | "firebase";
+  supportEmail?: string;
+  supportUrl?: string;
+}
 
 export interface UserProfile {
   id: string;
@@ -33,6 +58,11 @@ interface SignUpInput {
 interface AuthContextType {
   user: UserProfile | null;
   supabaseUser: SupabaseUser | null;
+  firebaseUser: FirebaseUser | null;
+  authProvider: "supabase" | "firebase";
+  migrationState: string;
+  maintenanceBanner: AuthMaintenanceBannerInfo | null;
+  emailVerified: boolean;
   session: SupabaseSession | null;
   isAuthenticated: boolean;
   isAdmin: boolean;
@@ -41,7 +71,8 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<{ success: boolean; isAdmin?: boolean; redirectTo?: string; token?: string; user?: any; error?: string }>;
   logout: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string; errorCode?: string; message?: string; provider?: string; delivered?: boolean; providerAccepted?: boolean }>;
-  updatePassword: (newPassword: string, recoveryToken?: string) => Promise<{ success: boolean; error?: string }>;
+  updatePassword: (newPassword: string, recoveryToken?: string, oobCode?: string) => Promise<{ success: boolean; error?: string }>;
+  resendVerificationEmail: () => Promise<{ success: boolean; error?: string; message?: string }>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<void>;
   updateEmail: (newEmail: string) => Promise<{ success: boolean; error?: string; pendingVerification?: boolean; newEmail?: string }>;
   addAddress: (address: ShippingAddress) => void;
@@ -85,6 +116,10 @@ function mapSupabaseUserToProfile(sbUser: SupabaseUser, prevProfile?: UserProfil
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<SupabaseSession | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authProvider, setAuthProvider] = useState<"supabase" | "firebase">("supabase");
+  const [migrationState, setMigrationState] = useState<string>("PRE_CUTOVER_PREPARATION");
+  const [maintenanceBanner, setMaintenanceBanner] = useState<AuthMaintenanceBannerInfo | null>(null);
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
       const saved = localStorage.getItem("drmedex_customer_profile");
@@ -94,6 +129,74 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
   const [isAuthLoading, setIsAuthLoading] = useState(true);
+
+  // Query server-side authoritative cutover configuration (Asia/Kolkata server timestamp; never browser clock)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/provider-config")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        if (data.activeProvider === "firebase" || data.activeProvider === "supabase") {
+          setAuthProvider(data.activeProvider);
+        }
+        if (data.migrationState) {
+          setMigrationState(data.migrationState);
+        }
+        if (data.maintenanceBanner) {
+          setMaintenanceBanner(data.maintenanceBanner);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep Firebase Auth state listener synchronized (zero interference with pre-cutover Supabase sessions)
+  useEffect(() => {
+    if (!firebaseAuth) return;
+    const unsub = onAuthStateChanged(firebaseAuth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (fbUser && authProvider === "firebase") {
+        try {
+          const idToken = await fbUser.getIdToken();
+          const syncRes = await fetch("/api/auth/firebase-sync", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${idToken}`
+            },
+            body: JSON.stringify({ recordLogin: false })
+          }).catch(() => null);
+          const syncData = syncRes && syncRes.ok ? await syncRes.json().catch(() => null) : null;
+          const p = syncData?.profile;
+          const email = fbUser.email || p?.email || "";
+          const profile: UserProfile = {
+            id: syncData?.customerId || p?.customerId || `fb_${fbUser.uid}`,
+            fullName: formatCustomerDisplayName(p?.fullName || fbUser.displayName, email),
+            email,
+            phone: p?.phone || "",
+            institutionName: "",
+            avatarId: p?.avatarId || "avatar-01",
+            role: "buyer",
+            country: "United States",
+            countryCode: p?.preferredCountryCode || "US",
+            addresses: [],
+            createdAt: fbUser.metadata?.creationTime || new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          setUser((prev) => ({
+            ...profile,
+            institutionName: prev?.institutionName || "",
+            country: prev?.country || "United States",
+            addresses: prev?.addresses || []
+          }));
+        } catch {}
+      }
+    });
+    return () => unsub();
+  }, [authProvider]);
 
   // Initialize and synchronize with Supabase Auth
   useEffect(() => {
@@ -250,6 +353,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, error: "Password must be at least 6 characters." };
     }
 
+    // Firebase Authentication path when cutover is active
+    if (authProvider === "firebase") {
+      if (!firebaseAuth) {
+        return { success: false, error: "Firebase Authentication is not configured in client environment." };
+      }
+      try {
+        const cred = await createUserWithEmailAndPassword(firebaseAuth, cleanEmail, input.password);
+        if (cleanName) {
+          await firebaseUpdateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+        }
+        await firebaseSendEmailVerification(cred.user, {
+          url: `${window.location.origin}/account`
+        }).catch(() => {});
+
+        const idToken = await cred.user.getIdToken();
+        const syncRes = await fetch("/api/auth/firebase-sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            fullName: cleanName || cleanEmail.split("@")[0],
+            phone: cleanPhone,
+            recordLogin: true
+          })
+        });
+        const syncData = await syncRes.json().catch(() => ({}));
+        const canonicalId = syncData?.customerId || `fb_${cred.user.uid}`;
+
+        const newProfile: UserProfile = {
+          id: canonicalId,
+          fullName: cleanName || cleanEmail.split("@")[0],
+          email: cleanEmail,
+          phone: cleanPhone,
+          institutionName: "",
+          avatarId: syncData?.profile?.avatarId || "avatar-01",
+          role: "buyer",
+          country: "United States",
+          countryCode: syncData?.profile?.preferredCountryCode || "US",
+          addresses: [],
+          createdAt: new Date().toISOString()
+        };
+        setUser(newProfile);
+        return { success: true };
+      } catch (err: any) {
+        const mapped = mapFirebaseAuthError(err);
+        return { success: false, error: mapped.message };
+      }
+    }
+
     try {
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
@@ -352,6 +506,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const isAdminAccount = isAdminEmail(cleanEmail);
+
+    // Firebase Authentication for non-admin customers when cutover is active
+    if (!isAdminAccount && authProvider === "firebase") {
+      if (!firebaseAuth) {
+        return { success: false, error: "Firebase Authentication is unavailable in client environment." };
+      }
+      try {
+        const cred = await signInWithEmailAndPassword(firebaseAuth, cleanEmail, password);
+        const idToken = await cred.user.getIdToken();
+        const syncRes = await fetch("/api/auth/firebase-sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({ recordLogin: true })
+        });
+        const syncData = await syncRes.json().catch(() => ({}));
+        const p = syncData?.profile;
+        const customerProfile: UserProfile = {
+          id: syncData?.customerId || p?.customerId || `fb_${cred.user.uid}`,
+          fullName: formatCustomerDisplayName(p?.fullName || cred.user.displayName, cleanEmail),
+          email: cleanEmail,
+          phone: p?.phone || "",
+          institutionName: "",
+          avatarId: p?.avatarId || "avatar-01",
+          role: "buyer",
+          country: "United States",
+          countryCode: p?.preferredCountryCode || "US",
+          addresses: [],
+          createdAt: cred.user.metadata?.creationTime || new Date().toISOString()
+        };
+        setUser(customerProfile);
+        try {
+          localStorage.setItem("drmedex_customer_profile", JSON.stringify(customerProfile));
+          localStorage.setItem("drmedex_customer_user", JSON.stringify(customerProfile));
+          window.dispatchEvent(new CustomEvent("drmedex_customer_auth_sync", { detail: { user: customerProfile } }));
+        } catch {}
+
+        return {
+          success: true,
+          isAdmin: false,
+          redirectTo: "/account",
+          user: customerProfile
+        };
+      } catch (err: any) {
+        const mapped = mapFirebaseAuthError(err);
+        return { success: false, isAdmin: false, error: mapped.message };
+      }
+    }
 
     try {
       // 1. Authenticate against unified backend authentication gateway
@@ -580,7 +784,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await supabase.auth.signOut();
     } catch {}
+    try {
+      if (firebaseAuth) {
+        await firebaseSignOut(firebaseAuth);
+      }
+    } catch {}
     setSession(null);
+    setFirebaseUser(null);
     setUser(null);
     try {
       localStorage.removeItem("drmedex_customer_profile");
@@ -605,6 +815,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       : "https://drmedex.vercel.app";
     const redirectUrl = `${origin}/account/reset-password`;
 
+    if (authProvider === "firebase") {
+      if (!firebaseAuth) {
+        return {
+          success: false,
+          error: "Firebase Authentication is unavailable in client environment.",
+          errorCode: "SUPABASE_URL_MISSING"
+        };
+      }
+      try {
+        await firebaseSendPasswordResetEmail(firebaseAuth, cleanEmail, {
+          url: redirectUrl,
+          handleCodeInApp: false
+        });
+        return {
+          success: true,
+          provider: "firebase",
+          delivered: false,
+          providerAccepted: true,
+          message:
+            "If an account is associated with this email address, Firebase Authentication has accepted the password reset request. Please check your inbox and spam folder."
+        };
+      } catch (err: any) {
+        const mapped = mapFirebaseAuthError(err);
+        const mappedCode =
+          mapped.code === "auth/too-many-requests"
+            ? "RATE_LIMITED"
+            : mapped.code === "auth/configuration-not-found"
+            ? "EMAIL_NOT_CONFIGURED"
+            : mapped.code === "auth/network-request-failed"
+            ? "NETWORK_ERROR"
+            : mapped.code;
+        return {
+          success: false,
+          error: mapped.message,
+          errorCode: mappedCode
+        };
+      }
+    }
+
     const { data, error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
       redirectTo: redirectUrl
     });
@@ -627,12 +876,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Update Password (from reset-password screen)
-  const updatePassword = async (newPassword: string, recoveryToken?: string): Promise<{ success: boolean; error?: string }> => {
+  const updatePassword = async (newPassword: string, recoveryToken?: string, oobCode?: string): Promise<{ success: boolean; error?: string }> => {
     if (!newPassword || newPassword.length < 6) {
       return { success: false, error: "Password must be at least 6 characters long." };
     }
 
-    // 1. If recovery token is provided from URL query param, use secure token reset endpoint
+    // 1. Firebase Password Reset Action Code (oobCode)
+    if (oobCode) {
+      if (!firebaseAuth) {
+        return { success: false, error: "Firebase Authentication is unavailable." };
+      }
+      try {
+        await firebaseConfirmPasswordReset(firebaseAuth, oobCode, newPassword);
+        return { success: true };
+      } catch (err: any) {
+        const mapped = mapFirebaseAuthError(err);
+        return { success: false, error: mapped.message };
+      }
+    }
+
+    // 2. If recovery token is provided from URL query param, use secure token reset endpoint
     if (recoveryToken) {
       try {
         const res = await fetch("/api/auth/reset-password", {
@@ -650,7 +913,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 2. Otherwise update password through active Supabase recovery session
+    // 3. Active Firebase authenticated user updating password directly
+    if (authProvider === "firebase" && firebaseAuth?.currentUser) {
+      try {
+        await firebaseUpdatePassword(firebaseAuth.currentUser, newPassword);
+        await firebaseSignOut(firebaseAuth).catch(() => {});
+        setUser(null);
+        return { success: true };
+      } catch (err: any) {
+        const mapped = mapFirebaseAuthError(err);
+        return { success: false, error: mapped.message };
+      }
+    }
+
+    // 4. Otherwise update password through active Supabase recovery session
     const { error } = await supabase.auth.updateUser({
       password: newPassword
     });
@@ -814,11 +1090,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(newUser);
   };
 
+  const resendVerificationEmail = async (): Promise<{ success: boolean; error?: string; message?: string }> => {
+    if (authProvider === "firebase" && firebaseAuth?.currentUser) {
+      try {
+        await firebaseSendEmailVerification(firebaseAuth.currentUser, {
+          url: `${window.location.origin}/account`
+        });
+        return {
+          success: true,
+          message: "Verification email dispatched via Firebase Authentication. Please check your inbox and spam folder."
+        };
+      } catch (err: any) {
+        const mapped = mapFirebaseAuthError(err);
+        return { success: false, error: mapped.message };
+      }
+    }
+    return {
+      success: false,
+      error: "Email verification resend is handled by Firebase Authentication once active."
+    };
+  };
+
   return (
     <AuthContext.Provider
       value={{
         user,
         supabaseUser: session?.user || null,
+        firebaseUser,
+        authProvider,
+        migrationState,
+        maintenanceBanner,
+        emailVerified: Boolean(firebaseUser?.emailVerified),
         session,
         isAuthenticated: Boolean(user),
         isAdmin: Boolean(user && (user.role === "super_admin" || user.role === "admin")),
@@ -828,6 +1130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         requestPasswordReset,
         updatePassword,
+        resendVerificationEmail,
         updateProfile,
         updateEmail,
         addAddress,

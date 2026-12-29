@@ -31,6 +31,7 @@ import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import { useCurrency, formatCurrencyAmount } from "../context/CurrencyContext";
 import { Logo } from "../components/Logo";
+import { AuthMaintenanceBanner } from "../components/AuthMaintenanceBanner";
 import { WorldMapCountryModal } from "../components/WorldMapCountryModal";
 import { CUSTOMER_AVATARS, DEFAULT_AVATAR_ID, getAvatarById } from "../data/avatars";
 import { formatCustomerDisplayName } from "../utils/customerName";
@@ -573,6 +574,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
         </div>
 
         <div className="sm:mx-auto sm:w-full sm:max-w-md">
+          <AuthMaintenanceBanner />
           <div className="bg-white py-8 px-6 sm:px-8 shadow-sm rounded-2xl border border-[#E5E1DD]">
             {/* Tab Switcher */}
             <div className="grid grid-cols-2 p-1 bg-neutral-100 rounded-xl mb-6 text-xs font-bold">
@@ -924,6 +926,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   return (
     <div className="w-full bg-[#FAFAFA] min-h-screen py-10 sm:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <AuthMaintenanceBanner />
         {/* Account Top Summary */}
         <div id="account-profile-card" className="bg-white rounded-2xl border border-[#EAEAEA] p-4 sm:p-7 shadow-2xs mb-8 overflow-hidden">
           {/* Row 1: Edit Profile positioned at extreme TOP-RIGHT corner */}

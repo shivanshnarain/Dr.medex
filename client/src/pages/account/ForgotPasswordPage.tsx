@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Mail, AlertCircle, CheckCircle, Loader2, ArrowLeft, RefreshCw, ShieldCheck } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { Logo } from "../../components/Logo";
+import { AuthMaintenanceBanner } from "../../components/AuthMaintenanceBanner";
 
 function getErrorTitle(code?: string): string {
   switch (code) {
@@ -97,6 +98,7 @@ export const ForgotPasswordPage: React.FC = () => {
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <AuthMaintenanceBanner />
         <div className="bg-white py-8 px-6 shadow-sm rounded-2xl border border-[#E5E1DD] sm:px-10">
           {successMessage ? (
             <div className="space-y-4">

@@ -19,6 +19,7 @@ const emailService = require("../services/emailService");
 const razorpayService = require("../services/razorpayService");
 const paymentEligibilityService = require("../services/paymentEligibilityService");
 const siteSettingsService = require("../services/siteSettingsService");
+const authMigrationService = require("../services/authMigrationService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -2578,9 +2579,91 @@ router.post("/auth/login", async (req, res) => {
 });
 
 // Customer Password Recovery — Status Diagnostics
-router.get("/auth/recovery-diagnostics", (req, res) => {
+router.get("/auth/recovery-diagnostics", async (req, res) => {
   const diagnostics = passwordRecoveryService.getDiagnostics();
-  res.json({ success: true, diagnostics });
+  const readiness = await authMigrationService.runReadinessChecks().catch(() => null);
+  res.json({
+    success: true,
+    diagnostics: {
+      ...diagnostics,
+      activeProvider: readiness?.cutover?.activeProvider || "supabase",
+      cutoverAtIso: readiness?.cutover?.cutoverAtIso || "2027-11-20T00:00:00+05:30"
+    }
+  });
+});
+
+// Authoritative Server-Side Auth Provider & Maintenance Banner Configuration
+router.get("/auth/provider-config", async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, max-age=0");
+    const status = await authMigrationService.runReadinessChecks();
+    res.json({
+      success: true,
+      activeProvider: status.cutover.activeProvider,
+      migrationState: status.cutover.migrationState,
+      mode: status.cutover.mode,
+      timezone: status.cutover.timezone,
+      cutoverAtIso: status.cutover.cutoverAtIso,
+      serverNowIst: status.cutover.serverNowIst,
+      countdown: status.cutover.countdown,
+      maintenanceBanner: status.cutover.maintenanceBanner,
+      firebaseAuthEnabled: status.firebase.authEnabled
+    });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      activeProvider: "supabase",
+      message: "Unable to evaluate authentication provider config."
+    });
+  }
+});
+
+// Firebase Customer Identity Sync & Historical Order/Profile Preservation
+router.post("/auth/firebase-sync", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || "";
+    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+    const idToken = bearerToken || req.body?.idToken;
+    const { fullName, phone, recordLogin = true } = req.body || {};
+
+    if (!idToken) {
+      return res.status(401).json({ success: false, message: "Firebase authentication token is required." });
+    }
+
+    const synced = await authMigrationService.syncFirebaseCustomer({
+      idToken,
+      fullName,
+      phone
+    });
+
+    if (recordLogin) {
+      const ip = (req.ip || req.connection?.remoteAddress || "127.0.0.1").replace(/^.*:/, "") || "127.0.0.1";
+      const userAgent = req.headers["user-agent"] || "";
+      await supabaseService
+        .recordCustomerLogin({
+          customerId: synced.customerId,
+          email: synced.email,
+          fullName: synced.profile?.fullName || synced.email.split("@")[0],
+          phone: synced.profile?.phone || undefined,
+          authMethod: "firebase_email_password",
+          ip,
+          userAgent
+        })
+        .catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      customerId: synced.customerId,
+      firebaseUid: synced.firebaseUid,
+      email: synced.email,
+      emailVerified: synced.emailVerified,
+      profile: synced.profile
+    });
+  } catch (err) {
+    console.warn("[API] Firebase sync error:", err.message);
+    res.status(401).json({ success: false, message: err.message || "Invalid Firebase session." });
+  }
 });
 
 

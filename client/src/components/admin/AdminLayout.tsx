@@ -792,6 +792,23 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 <Activity size={16} className={isCurrentRoute("/admin/paypal-health") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
                 <span className={isCollapsed ? "sr-only" : ""}>PayPal Health</span>
               </Link>
+
+              {/* Authentication & Service Migration */}
+              <Link
+                to="/admin/migration"
+                title="Auth Migration"
+                onClick={() => setIsMobileSidebarOpen(false)}
+                className={`w-full flex items-center admin-touch-target ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                } rounded-lg text-xs font-semibold transition-colors ${
+                  isCurrentRoute("/admin/migration")
+                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
+                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                }`}
+              >
+                <ShieldCheck size={16} className={isCurrentRoute("/admin/migration") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <span className={isCollapsed ? "sr-only" : ""}>Auth Migration</span>
+              </Link>
             </nav>
           </div>
         </div>

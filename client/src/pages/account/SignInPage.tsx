@@ -4,6 +4,7 @@ import { Mail, Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, ArrowRight 
 import { useAuth } from "../../context/AuthContext";
 import { useAdminAuth } from "../../context/AdminAuthContext";
 import { Logo } from "../../components/Logo";
+import { AuthMaintenanceBanner } from "../../components/AuthMaintenanceBanner";
 
 export const SignInPage: React.FC = () => {
   const navigate = useNavigate();
@@ -102,6 +103,7 @@ export const SignInPage: React.FC = () => {
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <AuthMaintenanceBanner />
         <div className="bg-white py-8 px-6 shadow-sm rounded-2xl border border-[#E5E1DD] sm:px-10">
           <form className="space-y-4" onSubmit={handleSubmit}>
             {errorMessage && (

@@ -3,6 +3,12 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import { Lock, Eye, EyeOff, AlertCircle, CheckCircle, Loader2, ArrowRight, ArrowLeft, ShieldAlert } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
+import {
+  auth as firebaseAuth,
+  verifyPasswordResetCode,
+  applyActionCode,
+  mapFirebaseAuthError
+} from "../../lib/firebase";
 import { Logo } from "../../components/Logo";
 
 export const ResetPasswordPage: React.FC = () => {
@@ -18,6 +24,7 @@ export const ResetPasswordPage: React.FC = () => {
   const [isVerifyingToken, setIsVerifyingToken] = useState(true);
   const [isTokenInvalid, setIsTokenInvalid] = useState(false);
   const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
+  const [firebaseOobCode, setFirebaseOobCode] = useState<string | null>(null);
   const [targetEmail, setTargetEmail] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
@@ -79,6 +86,59 @@ export const ResetPasswordPage: React.FC = () => {
       }
 
       const queryParams = new URLSearchParams(location.search);
+
+      // 1b. Check for Firebase Auth Email Action Code (?mode=resetPassword|verifyEmail&oobCode=...)
+      const oobCode = queryParams.get("oobCode");
+      const actionMode = queryParams.get("mode");
+      if (oobCode) {
+        if (!firebaseAuth) {
+          if (isMounted) {
+            setIsTokenInvalid(true);
+            setErrorMessage("Firebase Authentication is not configured in the client environment.");
+            setIsVerifyingToken(false);
+          }
+          return;
+        }
+
+        if (actionMode === "verifyEmail") {
+          try {
+            await applyActionCode(firebaseAuth, oobCode);
+            if (isMounted) {
+              setSuccessMessage("Your email address has been verified via Firebase Authentication. You can now sign in.");
+              setIsTokenInvalid(false);
+              stripSensitiveParamsFromUrl();
+            }
+          } catch (err: any) {
+            if (isMounted) {
+              setIsTokenInvalid(true);
+              setErrorMessage(mapFirebaseAuthError(err).message);
+              stripSensitiveParamsFromUrl();
+            }
+          } finally {
+            if (isMounted) setIsVerifyingToken(false);
+          }
+          return;
+        }
+
+        try {
+          const resolvedEmail = await verifyPasswordResetCode(firebaseAuth, oobCode);
+          if (isMounted) {
+            setFirebaseOobCode(oobCode);
+            setTargetEmail(resolvedEmail || null);
+            setIsTokenInvalid(false);
+            stripSensitiveParamsFromUrl();
+          }
+        } catch (err: any) {
+          if (isMounted) {
+            setIsTokenInvalid(true);
+            setErrorMessage(mapFirebaseAuthError(err).message);
+            stripSensitiveParamsFromUrl();
+          }
+        } finally {
+          if (isMounted) setIsVerifyingToken(false);
+        }
+        return;
+      }
 
       // 2. Check for Supabase PKCE recovery code (?code=...)
       const authCode = queryParams.get("code");
@@ -186,7 +246,7 @@ export const ResetPasswordPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const res = await updatePassword(password, recoveryToken || undefined);
+      const res = await updatePassword(password, recoveryToken || undefined, firebaseOobCode || undefined);
       if (res.success) {
         setSuccessMessage("Your password has been successfully updated! You can now sign in with your new password.");
         setTimeout(() => {
