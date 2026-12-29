@@ -2294,13 +2294,14 @@ router.post("/auth/update-customer-email", async (req, res) => {
 // Customer Password Recovery — Request Recovery Link & Dispatch Email
 router.post("/auth/forgot-password", async (req, res) => {
   try {
-    const { email } = req.body;
-    const origin = req.headers.origin || req.headers.referer || "http://localhost:5173";
+    const { email, redirectTo } = req.body;
+    const origin = req.headers.origin || req.headers.referer || "https://drmedex.vercel.app";
     const clientIp = (req.ip || req.connection.remoteAddress || "127.0.0.1").replace(/^.*:/, "") || "127.0.0.1";
 
     const result = await passwordRecoveryService.requestRecovery({
       email,
       origin,
+      redirectTo,
       clientIp
     });
 
@@ -2312,7 +2313,12 @@ router.post("/auth/forgot-password", async (req, res) => {
         return res.status(429).json({ success: false, code: result.code, message: result.message });
       }
       if (result.code === "EMAIL_NOT_CONFIGURED" || result.code === "DELIVERY_FAILED") {
-        return res.status(503).json({ success: false, code: result.code, message: result.message });
+        return res.status(503).json({
+          success: false,
+          code: result.code,
+          diagnosticCode: result.diagnosticCode || result.code,
+          message: result.message
+        });
       }
       return res.status(400).json({ success: false, code: result.code || "REQUEST_FAILED", message: result.message });
     }
@@ -2321,6 +2327,7 @@ router.post("/auth/forgot-password", async (req, res) => {
       success: true,
       delivered: result.delivered,
       simulated: result.simulated,
+      provider: result.provider,
       message: result.message
     });
   } catch (err) {
@@ -2330,9 +2337,9 @@ router.post("/auth/forgot-password", async (req, res) => {
 });
 
 // Customer Password Recovery — Verify Token
-router.get("/auth/verify-reset-token", (req, res) => {
+router.get("/auth/verify-reset-token", async (req, res) => {
   const token = req.query.token;
-  const verification = passwordRecoveryService.verifyRecoveryToken(token);
+  const verification = await passwordRecoveryService.verifyRecoveryTokenAsync(token);
   if (!verification.valid) {
     return res.status(400).json({
       success: false,
@@ -2383,14 +2390,14 @@ router.post("/auth/reset-password", async (req, res) => {
 });
 
 // Customer Authentication — Verify Credentials (supports updated password verification)
-router.post("/auth/verify-credentials", (req, res) => {
+router.post("/auth/verify-credentials", async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) {
     return res.status(400).json({ success: false, message: "Email and password are required." });
   }
   const cleanEmail = String(email).trim().toLowerCase();
-  const isValid = passwordRecoveryService.verifyCredentials(cleanEmail, password);
-  if (!isValid) {
+  const check = await passwordRecoveryService.verifyCredentialsAsync(cleanEmail, password);
+  if (!check.valid) {
     return res.status(401).json({ success: false, message: "Invalid email or password." });
   }
   res.json({
@@ -2462,9 +2469,16 @@ router.post("/auth/login", async (req, res) => {
     }
 
     // 2. Normal Customer Authentication Check
-    // If the customer has an updated/reset password in recovery store
-    const isValidCustomer = passwordRecoveryService.verifyCredentials(cleanEmail, cleanPassword);
-    if (isValidCustomer) {
+    // If the customer has an updated/reset password in recovery store, strictly enforce it
+    const credCheck = await passwordRecoveryService.verifyCredentialsAsync(cleanEmail, cleanPassword);
+    if (credCheck.hasStored && !credCheck.valid) {
+      return res.status(401).json({
+        success: false,
+        isAdmin: false,
+        message: "Invalid email or password. Please try again."
+      });
+    }
+    if (credCheck.valid) {
       const baseCustomerId = `usr-${Buffer.from(cleanEmail).toString("hex").substring(0, 10)}`;
       const savedProfile = await orderService.getCustomerProfile(baseCustomerId, cleanEmail).catch(() => null);
       const emailPrefix = cleanEmail.split("@")[0] || "Customer";

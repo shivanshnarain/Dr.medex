@@ -778,70 +778,87 @@ Items: ${itemsCount} product(s)
       }
 
       let step = 0;
+      let startTlsPending = false;
+      let upgradedTls = Boolean(secure);
       let buffer = "";
 
-      socket.on("error", (err) => {
-        cleanup();
-        reject(err);
-      });
+      const attachListeners = (sock) => {
+        sock.on("error", (err) => {
+          cleanup();
+          reject(err);
+        });
 
-      socket.on("data", (chunk) => {
-        buffer += chunk.toString("utf8");
-        const lines = buffer.split("\r\n");
-        buffer = lines.pop(); // Keep unfinished line
+        sock.on("data", (chunk) => {
+          buffer += chunk.toString("utf8");
+          const lines = buffer.split("\r\n");
+          buffer = lines.pop();
 
-        for (const line of lines) {
-          if (!line.match(/^\d{3}/)) continue;
-          const code = parseInt(line.substring(0, 3), 10);
-          const isFinal = line.charAt(3) !== "-";
-          if (!isFinal) continue; // Multi-line response continuation
+          for (const line of lines) {
+            if (!line.match(/^\d{3}/)) continue;
+            const code = parseInt(line.substring(0, 3), 10);
+            const isFinal = line.charAt(3) !== "-";
+            if (!isFinal) continue;
 
-          if (code >= 400) {
-            cleanup();
-            return reject(new Error(`SMTP error (${code}): ${line}`));
+            if (code >= 400) {
+              cleanup();
+              return reject(new Error(`SMTP error (${code}): ${line}`));
+            }
+
+            if (step === 0 && code === 220) {
+              step = 1;
+              sock.write(`EHLO drmedex.com\r\n`);
+            } else if (step === 1 && code === 250) {
+              if (!upgradedTls && !startTlsPending && port !== 25) {
+                startTlsPending = true;
+                sock.write(`STARTTLS\r\n`);
+              } else {
+                step = 2;
+                sock.write(`AUTH LOGIN\r\n`);
+              }
+            } else if (startTlsPending && code === 220) {
+              startTlsPending = false;
+              upgradedTls = true;
+              sock.removeAllListeners("data");
+              sock.removeAllListeners("error");
+              const tlsSock = tls.connect({
+                socket: sock,
+                servername: host,
+                rejectUnauthorized: process.env.SMTP_TLS_INSECURE !== "true"
+              });
+              socket = tlsSock;
+              step = 1;
+              attachListeners(tlsSock);
+              tlsSock.write(`EHLO drmedex.com\r\n`);
+              return;
+            } else if (step === 2 && code === 334) {
+              step = 3;
+              sock.write(`${Buffer.from(user).toString("base64")}\r\n`);
+            } else if (step === 3 && code === 334) {
+              step = 4;
+              sock.write(`${Buffer.from(pass).toString("base64")}\r\n`);
+            } else if (step === 4 && code === 235) {
+              step = 5;
+              sock.write(`MAIL FROM:<${cleanFromEmail}>\r\n`);
+            } else if (step === 5 && code === 250) {
+              step = 6;
+              sock.write(`RCPT TO:<${to}>\r\n`);
+            } else if (step === 6 && code === 250) {
+              step = 7;
+              sock.write(`DATA\r\n`);
+            } else if (step === 7 && code === 354) {
+              step = 8;
+              sock.write(`${rawMessage}\r\n.\r\n`);
+            } else if (step === 8 && code === 250) {
+              step = 9;
+              sock.write(`QUIT\r\n`);
+              cleanup();
+              return resolve({ success: true, delivered: true, provider: "smtp" });
+            }
           }
+        });
+      };
 
-          if (step === 0 && code === 220) {
-            // Server greeting
-            step = 1;
-            socket.write(`EHLO drmedex.com\r\n`);
-          } else if (step === 1 && code === 250) {
-            // EHLO response
-            step = 2;
-            socket.write(`AUTH LOGIN\r\n`);
-          } else if (step === 2 && code === 334) {
-            // Username prompt
-            step = 3;
-            socket.write(`${Buffer.from(user).toString("base64")}\r\n`);
-          } else if (step === 3 && code === 334) {
-            // Password prompt
-            step = 4;
-            socket.write(`${Buffer.from(pass).toString("base64")}\r\n`);
-          } else if (step === 4 && code === 235) {
-            // Auth success
-            step = 5;
-            socket.write(`MAIL FROM:<${cleanFromEmail}>\r\n`);
-          } else if (step === 5 && code === 250) {
-            // Mail from ok
-            step = 6;
-            socket.write(`RCPT TO:<${to}>\r\n`);
-          } else if (step === 6 && code === 250) {
-            // Rcpt to ok
-            step = 7;
-            socket.write(`DATA\r\n`);
-          } else if (step === 7 && code === 354) {
-            // Start data
-            step = 8;
-            socket.write(`${rawMessage}\r\n.\r\n`);
-          } else if (step === 8 && code === 250) {
-            // Message accepted
-            step = 9;
-            socket.write(`QUIT\r\n`);
-            cleanup();
-            return resolve({ success: true, delivered: true, provider: "smtp" });
-          }
-        }
-      });
+      attachListeners(socket);
     });
   }
 

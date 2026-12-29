@@ -42,8 +42,37 @@ export interface AuthResponse<T = any> {
   error: { message: string; status?: number } | null;
 }
 
-const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || "https://drmedex.supabase.co").replace(/\/+$/, "");
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
+function cleanEnvStr(val: unknown, fallback = ""): string {
+  const raw = String(val ?? fallback).trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
+const SUPABASE_URL = cleanEnvStr(import.meta.env.VITE_SUPABASE_URL, "").replace(/\/+$/, "");
+const SUPABASE_ANON_KEY = cleanEnvStr(
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY,
+  ""
+);
+
+function isUsableLiveSupabaseConfig(): boolean {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
+  try {
+    const parsed = new URL(SUPABASE_URL);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    return parsed.hostname !== "drmedex.supabase.co" && parsed.hostname !== "placeholder.supabase.co";
+  } catch {
+    return false;
+  }
+}
+
+function getDefaultRecoveryRedirectUrl(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return `${window.location.origin}/account/reset-password`;
+  }
+  return "https://drmedex.vercel.app/account/reset-password";
+}
 
 const SESSION_STORAGE_KEY = "drmedex_supabase_session";
 
@@ -115,20 +144,153 @@ export const supabase = {
       refresh_token?: string;
     }): Promise<{ data: { session: SupabaseSession | null } | null; error: any }> {
       try {
+        let user: SupabaseUser = {
+          id: `usr-${access_token.substring(0, 8)}`,
+          email: "",
+          created_at: new Date().toISOString()
+        };
+
+        if (isUsableLiveSupabaseConfig()) {
+          const userRes = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+            method: "GET",
+            headers: {
+              apikey: SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${access_token}`
+            }
+          }).catch(() => null);
+
+          if (userRes && userRes.ok) {
+            const u = await userRes.json().catch(() => null);
+            if (u?.id) {
+              user = {
+                id: u.id,
+                email: u.email || "",
+                user_metadata: u.user_metadata || {},
+                created_at: u.created_at
+              };
+            }
+          } else if (userRes && (userRes.status === 401 || userRes.status === 403)) {
+            const errData = await userRes.json().catch(() => ({}));
+            return {
+              data: null,
+              error: {
+                message: errData.msg || errData.message || "Recovery session token is invalid or has expired.",
+                status: userRes.status
+              }
+            };
+          }
+        }
+
         const session: SupabaseSession = {
           access_token,
           refresh_token: refresh_token || "",
-          user: {
-            id: `usr-${access_token.substring(0, 8)}`,
-            email: "",
-            created_at: new Date().toISOString()
-          }
+          user
         };
         setStoredSession(session);
         notifyListeners("SIGNED_IN", session);
         return { data: { session }, error: null };
       } catch (err: any) {
         return { data: null, error: err };
+      }
+    },
+
+    /**
+     * Verify Supabase PKCE or token_hash recovery link
+     */
+    async verifyOtp({
+      token_hash,
+      type = "recovery"
+    }: {
+      token_hash: string;
+      type?: string;
+    }): Promise<AuthResponse<{ session: SupabaseSession; user: SupabaseUser }>> {
+      if (!isUsableLiveSupabaseConfig()) {
+        return {
+          data: null,
+          error: { message: "Supabase project URL is invalid or unreachable. Cannot verify recovery link." }
+        };
+      }
+      try {
+        const res = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_ANON_KEY
+          },
+          body: JSON.stringify({ token_hash, type })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.access_token) {
+          return {
+            data: null,
+            error: {
+              message: data.error_description || data.msg || data.message || "This recovery link is invalid or has expired.",
+              status: res.status
+            }
+          };
+        }
+        const user: SupabaseUser = data.user || { id: `usr-${data.access_token.substring(0, 8)}`, email: "" };
+        const session: SupabaseSession = {
+          access_token: data.access_token,
+          refresh_token: data.refresh_token || "",
+          expires_in: data.expires_in,
+          user
+        };
+        setStoredSession(session);
+        notifyListeners("PASSWORD_RECOVERY", session);
+        return { data: { session, user }, error: null };
+      } catch {
+        return {
+          data: null,
+          error: { message: "Unable to verify recovery link due to a network error connecting to Supabase." }
+        };
+      }
+    },
+
+    /**
+     * Exchange PKCE ?code= authorization code for recovery session
+     */
+    async exchangeCodeForSession(authCode: string): Promise<AuthResponse<{ session: SupabaseSession; user: SupabaseUser }>> {
+      if (!isUsableLiveSupabaseConfig()) {
+        return {
+          data: null,
+          error: { message: "Supabase project URL is invalid or unreachable. Cannot exchange recovery code." }
+        };
+      }
+      try {
+        const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=pkce`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_ANON_KEY
+          },
+          body: JSON.stringify({ auth_code: authCode })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.access_token) {
+          return {
+            data: null,
+            error: {
+              message: data.error_description || data.msg || data.message || "Invalid or expired recovery authorization code.",
+              status: res.status
+            }
+          };
+        }
+        const user: SupabaseUser = data.user || { id: `usr-${data.access_token.substring(0, 8)}`, email: "" };
+        const session: SupabaseSession = {
+          access_token: data.access_token,
+          refresh_token: data.refresh_token || "",
+          expires_in: data.expires_in,
+          user
+        };
+        setStoredSession(session);
+        notifyListeners("PASSWORD_RECOVERY", session);
+        return { data: { session, user }, error: null };
+      } catch {
+        return {
+          data: null,
+          error: { message: "Network error exchanging recovery code with Supabase Auth." }
+        };
       }
     },
 
@@ -228,7 +390,7 @@ export const supabase = {
       const cleanEmail = email.trim().toLowerCase();
 
       try {
-        if (!SUPABASE_URL.includes("drmedex.supabase.co")) {
+        if (isUsableLiveSupabaseConfig()) {
           const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
             method: "POST",
             headers: {
@@ -260,6 +422,15 @@ export const supabase = {
             setStoredSession(session);
             notifyListeners("SIGNED_IN", session);
             return { data: { user, session }, error: null };
+          }
+          if (res.status === 400 || res.status === 401) {
+            return {
+              data: null,
+              error: {
+                message: data.error_description || data.msg || "Invalid email or password. Please try again.",
+                status: res.status
+              }
+            };
           }
         }
 
@@ -321,34 +492,61 @@ export const supabase = {
     async resetPasswordForEmail(
       email: string,
       options: { redirectTo?: string } = {}
-    ): Promise<AuthResponse<{ message: string }>> {
+    ): Promise<AuthResponse<{ message: string; provider?: string; delivered?: boolean }>> {
       const cleanEmail = email.trim().toLowerCase();
+      const targetRedirect = options.redirectTo || getDefaultRecoveryRedirectUrl();
+      let directDiagnostic: string | null = null;
 
       try {
-        // 1. Direct Supabase Auth Password Recovery
-        try {
-          const res = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              apikey: SUPABASE_ANON_KEY
-            },
-            body: JSON.stringify({
-              email: cleanEmail,
-              redirect_to: options.redirectTo || "https://dr-medex.vercel.app/update-password"
-            })
-          });
+        // 1. Direct Supabase Auth Password Recovery (only when project URL is a real Supabase endpoint)
+        if (isUsableLiveSupabaseConfig()) {
+          try {
+            const res = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                apikey: SUPABASE_ANON_KEY
+              },
+              body: JSON.stringify({
+                email: cleanEmail,
+                redirect_to: targetRedirect
+              })
+            });
 
-          if (res.ok) {
-            return { data: { message: "Password recovery email dispatched. Please check your inbox and spam folder." }, error: null };
+            if (res.ok) {
+              return {
+                data: {
+                  message: "Password recovery request accepted by Supabase Auth. Please check your inbox and spam folder.",
+                  provider: "supabase",
+                  delivered: true
+                },
+                error: null
+              };
+            }
+            const data = await res.json().catch(() => ({}));
+            const rawSupaMsg = String(data.error_description || data.msg || data.message || `HTTP ${res.status}`);
+            console.warn("[Supabase] Direct recover returned status:", res.status, rawSupaMsg);
+
+            if (res.status === 429) {
+              return { data: null, error: { message: "Too many password recovery requests. Please wait 15 minutes before retrying.", status: 429 } };
+            }
+            if (res.status === 401 || res.status === 403) {
+              directDiagnostic = "Supabase API key was rejected (HTTP 401/403).";
+            } else if (rawSupaMsg.toLowerCase().includes("redirect")) {
+              directDiagnostic = "Recovery redirect URL is not allowlisted in Supabase Auth configuration.";
+            } else if (res.status >= 500 || rawSupaMsg.toLowerCase().includes("mail") || rawSupaMsg.toLowerCase().includes("smtp")) {
+              directDiagnostic = `Supabase Auth email delivery error: ${rawSupaMsg}`;
+            } else {
+              directDiagnostic = rawSupaMsg;
+            }
+          } catch (fetchErr: any) {
+            console.warn("[Supabase] Direct recover connection issue:", fetchErr.message);
+            directDiagnostic = `Could not reach Supabase project host (${fetchErr.message || "network error"}).`;
           }
-          const data = await res.json().catch(() => ({}));
-          console.warn("[Supabase] Direct recover returned status:", res.status, data.message || data.msg);
-          if (res.status === 429) {
-            return { data: null, error: { message: "Rate limit reached. Please wait 15 minutes before requesting another reset." } };
-          }
-        } catch (fetchErr: any) {
-          console.warn("[Supabase] Direct recover connection issue:", fetchErr.message);
+        } else {
+          directDiagnostic = SUPABASE_URL
+            ? `Configured Supabase URL (${SUPABASE_URL}) uses a placeholder hostname that cannot resolve live email requests.`
+            : "VITE_SUPABASE_URL is not configured.";
         }
 
         // 2. Delegate to DR.MEDEX Backend Password Recovery Engine
@@ -357,7 +555,7 @@ export const supabase = {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             email: cleanEmail,
-            redirectTo: options.redirectTo || `${window.location.origin}/update-password`
+            redirectTo: targetRedirect
           })
         });
 
@@ -366,23 +564,31 @@ export const supabase = {
           const defaultMsg = backendRes.status === 429
             ? "Too many password recovery requests. Please wait 15 minutes before retrying."
             : backendRes.status === 503
-            ? backendData.message || "Password recovery email service is not configured. Please check provider settings."
-            : backendData.message || "Unable to send password recovery email. Please check your email address or provider configuration.";
+            ? backendData.message || directDiagnostic || "Password recovery email service is not configured. Please check provider settings."
+            : backendData.message || directDiagnostic || "Unable to send password recovery email. Please check your configuration.";
 
           return {
             data: null,
             error: {
-              message: backendData.message || defaultMsg
+              message: defaultMsg,
+              status: backendRes.status
             }
           };
         }
 
-        return { data: { message: backendData.message || "Password recovery instructions sent." }, error: null };
+        return {
+          data: {
+            message: backendData.message || "Password recovery instructions submitted.",
+            provider: backendData.provider,
+            delivered: Boolean(backendData.delivered)
+          },
+          error: null
+        };
       } catch (err: any) {
         console.error("[Auth] Password reset request error:", err.message);
         return {
           data: null,
-          error: { message: "Network error connecting to recovery service. Please verify your connection." }
+          error: { message: directDiagnostic || "Network error connecting to the authentication recovery service. Please verify your internet connection." }
         };
       }
     },

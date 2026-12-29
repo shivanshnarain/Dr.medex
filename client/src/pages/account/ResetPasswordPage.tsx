@@ -13,6 +13,7 @@ export const ResetPasswordPage: React.FC = () => {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [isVerifyingToken, setIsVerifyingToken] = useState(true);
   const [isTokenInvalid, setIsTokenInvalid] = useState(false);
@@ -23,15 +24,23 @@ export const ResetPasswordPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Validate recovery token from query parameter or URL hash on load
+  // Validate recovery token from URL hash, Supabase PKCE/token_hash, or query parameter
   useEffect(() => {
     let isMounted = true;
+
+    const stripSensitiveParamsFromUrl = () => {
+      try {
+        if (typeof window !== "undefined" && (window.location.hash || window.location.search)) {
+          window.history.replaceState({}, document.title, location.pathname);
+        }
+      } catch {}
+    };
 
     async function verifyToken() {
       setIsVerifyingToken(true);
       setErrorMessage(null);
 
-      // 1. Check for errors in URL hash from Supabase redirect
+      // 1. Check for tokens or errors in URL hash from Supabase implicit recovery redirect
       if (typeof window !== "undefined" && window.location.hash) {
         const hash = window.location.hash.substring(1);
         const params = new URLSearchParams(hash);
@@ -41,27 +50,77 @@ export const ResetPasswordPage: React.FC = () => {
             setErrorMessage(errorDesc.replace(/\+/g, " "));
             setIsTokenInvalid(true);
             setIsVerifyingToken(false);
+            stripSensitiveParamsFromUrl();
           }
           return;
         }
 
         const accessToken = params.get("access_token");
         if (accessToken) {
-          // Supabase Auth implicit recovery session established
-          supabase.auth.setSession({
+          const { data: sessionData, error: sessionErr } = await supabase.auth.setSession({
             access_token: accessToken,
             refresh_token: params.get("refresh_token") || ""
           });
           if (isMounted) {
-            setIsTokenInvalid(false);
+            if (sessionErr || !sessionData?.session) {
+              setErrorMessage(sessionErr?.message || "This recovery session link is invalid or has expired.");
+              setIsTokenInvalid(true);
+            } else {
+              if (sessionData.session.user?.email) {
+                setTargetEmail(sessionData.session.user.email);
+              }
+              setIsTokenInvalid(false);
+            }
             setIsVerifyingToken(false);
+            stripSensitiveParamsFromUrl();
           }
           return;
         }
       }
 
-      // 2. Check for query parameter ?token=... (DR.MEDEX Cryptographic Recovery Flow)
       const queryParams = new URLSearchParams(location.search);
+
+      // 2. Check for Supabase PKCE recovery code (?code=...)
+      const authCode = queryParams.get("code");
+      if (authCode) {
+        const { data: pkceData, error: pkceErr } = await supabase.auth.exchangeCodeForSession(authCode);
+        if (isMounted) {
+          if (pkceErr || !pkceData?.session) {
+            setIsTokenInvalid(true);
+            setErrorMessage(pkceErr?.message || "This password recovery link is invalid or has expired.");
+          } else {
+            if (pkceData.user?.email) setTargetEmail(pkceData.user.email);
+            setIsTokenInvalid(false);
+          }
+          setIsVerifyingToken(false);
+          stripSensitiveParamsFromUrl();
+        }
+        return;
+      }
+
+      // 3. Check for Supabase token_hash recovery link (?token_hash=...&type=recovery)
+      const tokenHash = queryParams.get("token_hash");
+      const otpType = queryParams.get("type") || "recovery";
+      if (tokenHash) {
+        const { data: otpData, error: otpErr } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: otpType
+        });
+        if (isMounted) {
+          if (otpErr || !otpData?.session) {
+            setIsTokenInvalid(true);
+            setErrorMessage(otpErr?.message || "This password recovery link is invalid or has expired.");
+          } else {
+            if (otpData.user?.email) setTargetEmail(otpData.user.email);
+            setIsTokenInvalid(false);
+          }
+          setIsVerifyingToken(false);
+          stripSensitiveParamsFromUrl();
+        }
+        return;
+      }
+
+      // 4. Check for query parameter ?token=... (DR.MEDEX Cryptographic Recovery Flow)
       const queryToken = queryParams.get("token") || queryParams.get("access_token");
 
       if (queryToken) {
@@ -78,10 +137,10 @@ export const ResetPasswordPage: React.FC = () => {
               setIsTokenInvalid(true);
               setErrorMessage(data.message || "This password recovery link is invalid or has expired.");
             }
+            stripSensitiveParamsFromUrl();
           }
         } catch {
           if (isMounted) {
-            // In case of local network issue, allow attempt with token
             setRecoveryToken(queryToken);
             setIsTokenInvalid(false);
           }
@@ -91,7 +150,7 @@ export const ResetPasswordPage: React.FC = () => {
         return;
       }
 
-      // 3. No token present
+      // 5. No token present
       if (isMounted) {
         setIsTokenInvalid(true);
         setErrorMessage("No password recovery token detected. Please request a new recovery link from the Forgot Password page.");
@@ -104,7 +163,7 @@ export const ResetPasswordPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [location.search]);
+  }, [location.pathname, location.search]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -269,13 +328,21 @@ export const ResetPasswordPage: React.FC = () => {
                 <div className="relative">
                   <Lock size={16} className="absolute left-3 top-3 text-neutral-400" />
                   <input
-                    type={showPassword ? "text" : "password"}
+                    type={showConfirmPassword ? "text" : "password"}
                     required
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter your new password"
-                    className="w-full pl-9 pr-3 py-2.5 text-xs border border-neutral-300 rounded-xl bg-white text-neutral-900 focus:outline-hidden focus:border-[#2D5A4A]"
+                    className="w-full pl-9 pr-10 py-2.5 text-xs border border-neutral-300 rounded-xl bg-white text-neutral-900 focus:outline-hidden focus:border-[#2D5A4A]"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    className="absolute right-3 top-3 text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                    aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                  >
+                    {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
                 </div>
               </div>
 

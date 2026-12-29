@@ -15,9 +15,18 @@
 const crypto = require("crypto");
 const emailService = require("./emailService");
 const supabaseService = require("./supabaseService");
+const { getClient } = require("./mongoService");
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || "https://drmedex.supabase.co").replace(/\/+$/, "");
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
+function cleanEnvValue(val, fallback = "") {
+  const raw = String(val ?? fallback).trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
+const RECOVERY_TOKENS_COLLECTION = "password_recovery_tokens";
+const CUSTOMER_CREDENTIALS_COLLECTION = "customer_credentials";
 
 // Allowed origins for password reset callbacks
 const ALLOWED_ORIGINS = new Set([
@@ -25,6 +34,7 @@ const ALLOWED_ORIGINS = new Set([
   "http://127.0.0.1:5173",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
+  "https://drmedex.vercel.app",
   "https://dr-medex.vercel.app",
   "https://drmedex.com",
   "https://www.drmedex.com"
@@ -60,6 +70,59 @@ class PasswordRecoveryService {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) && clean.length <= 254;
   }
 
+  getSupabaseConfig() {
+    const rawUrl = cleanEnvValue(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL, "");
+    const url = rawUrl.replace(/\/+$/, "");
+    const publicKey = cleanEnvValue(
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.VITE_SUPABASE_ANON_KEY,
+      ""
+    );
+    const secretKey = cleanEnvValue(
+      process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY,
+      ""
+    );
+
+    let host = "";
+    let urlValid = false;
+    try {
+      if (url) {
+        const parsed = new URL(url);
+        urlValid = parsed.protocol === "https:" || parsed.protocol === "http:";
+        host = parsed.host;
+      }
+    } catch {
+      urlValid = false;
+    }
+
+    const isPlaceholderHost = host === "drmedex.supabase.co" || host === "placeholder.supabase.co";
+    return {
+      url,
+      host,
+      urlValid,
+      isPlaceholderHost,
+      publicKey,
+      secretKey
+    };
+  }
+
+  async _getDbCollection(name) {
+    if (process.env.NODE_ENV === "test") return null;
+    try {
+      const client = await Promise.race([
+        getClient(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("MongoDB connect timeout")), 2500))
+      ]);
+      if (!client) return null;
+      const dbName = cleanEnvValue(process.env.MONGODB_DB, "drmedex");
+      return client.db(dbName).collection(name);
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Validate redirect origin
    */
@@ -67,10 +130,17 @@ class PasswordRecoveryService {
     try {
       const parsed = new URL(urlStr);
       if (ALLOWED_ORIGINS.has(parsed.origin)) return true;
-      // Allow preview deployments for dr-medex on Vercel
-      if (parsed.hostname.endsWith(".vercel.app") && parsed.hostname.startsWith("dr-medex")) return true;
-      if (process.env.APP_URL && new URL(process.env.APP_URL).origin === parsed.origin) return true;
-      if (process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}` === parsed.origin) return true;
+      // Allow preview deployments for drmedex and dr-medex on Vercel
+      if (
+        parsed.hostname.endsWith(".vercel.app") &&
+        (parsed.hostname.startsWith("drmedex") || parsed.hostname.startsWith("dr-medex"))
+      ) {
+        return true;
+      }
+      const appUrl = cleanEnvValue(process.env.APP_URL, "");
+      if (appUrl && new URL(appUrl).origin === parsed.origin) return true;
+      const vercelUrl = cleanEnvValue(process.env.VERCEL_URL, "");
+      if (vercelUrl && `https://${vercelUrl}` === parsed.origin) return true;
       return false;
     } catch {
       return false;
@@ -98,17 +168,73 @@ class PasswordRecoveryService {
    * Check if Supabase endpoint is configured
    */
   isLiveSupabaseConfigured() {
-    return (
-      Boolean(SUPABASE_URL) &&
-      Boolean(SUPABASE_SECRET_KEY || process.env.SUPABASE_PUBLISHABLE_KEY)
+    const cfg = this.getSupabaseConfig();
+    return Boolean(cfg.url && cfg.urlValid && (cfg.secretKey || cfg.publicKey));
+  }
+
+  classifySupabaseFailure({ err, status, data, cfg }) {
+    const rawMsg = String(
+      data?.error_description || data?.msg || data?.message || err?.cause?.code || err?.message || ""
     );
+    const code = String(err?.cause?.code || err?.code || "");
+    const lower = rawMsg.toLowerCase();
+
+    if (!cfg.url || !cfg.urlValid) {
+      return {
+        code: "SUPABASE_URL_MISSING",
+        safeMessage: "Supabase project URL is missing or malformed."
+      };
+    }
+    if (
+      cfg.isPlaceholderHost &&
+      (code === "ENOTFOUND" || code === "EAI_AGAIN" || lower.includes("fetch failed") || lower.includes("enotfound"))
+    ) {
+      return {
+        code: "SUPABASE_DNS_UNREACHABLE",
+        safeMessage: `Supabase host "${cfg.host}" does not resolve in DNS (NXDOMAIN). Set SUPABASE_URL and VITE_SUPABASE_URL to your real https://<project-ref>.supabase.co project URL.`
+      };
+    }
+    if (code === "ENOTFOUND" || code === "EAI_AGAIN" || lower.includes("fetch failed") || lower.includes("econnrefused") || lower.includes("network")) {
+      return {
+        code: "SUPABASE_NETWORK_ERROR",
+        safeMessage: `Unable to reach Supabase host "${cfg.host}". Verify SUPABASE_URL and network connectivity.`
+      };
+    }
+    if (status === 401 || status === 403 || lower.includes("invalid api key") || lower.includes("apikey")) {
+      return {
+        code: "SUPABASE_KEY_INVALID",
+        safeMessage: "Supabase rejected the configured API key (HTTP 401/403). Verify SUPABASE_PUBLISHABLE_KEY / VITE_SUPABASE_PUBLISHABLE_KEY matches your Supabase project."
+      };
+    }
+    if (status === 429) {
+      return {
+        code: "RATE_LIMITED",
+        safeMessage: "Too many password recovery requests. Please wait 15 minutes before trying again."
+      };
+    }
+    if (lower.includes("redirect") || lower.includes("allowlist")) {
+      return {
+        code: "SUPABASE_REDIRECT_INVALID",
+        safeMessage: "Password recovery redirect URL is not allowlisted in Supabase Auth URL Configuration."
+      };
+    }
+    if (status >= 500 || lower.includes("smtp") || lower.includes("email") || lower.includes("mail")) {
+      return {
+        code: "SUPABASE_EMAIL_ERROR",
+        safeMessage: `Supabase Auth email delivery error${status ? ` (HTTP ${status})` : ""}: ${rawMsg || "check SMTP settings in Supabase Dashboard."}`
+      };
+    }
+    return {
+      code: "SUPABASE_RECOVER_ERROR",
+      safeMessage: rawMsg || `Supabase returned HTTP ${status || "error"}.`
+    };
   }
 
   /**
    * Step 1: Request Password Recovery
    * Initiates password recovery, creates secure cryptographic token, and dispatches email.
    */
-  async requestRecovery({ email, origin, clientIp = "127.0.0.1" }) {
+  async requestRecovery({ email, origin, redirectTo, clientIp = "127.0.0.1" }) {
     if (!this.isValidEmail(email)) {
       return {
         success: false,
@@ -119,7 +245,7 @@ class PasswordRecoveryService {
 
     const cleanEmail = email.trim().toLowerCase();
 
-    // Check sliding rate limits: 3 per email per 15m, 10 per IP per 15m
+    // Check sliding rate limits: 5 per email per 15m, 15 per IP per 15m
     if (!this.checkRateLimit(`rec_email:${cleanEmail}`, 5, 15 * 60 * 1000)) {
       return {
         success: false,
@@ -136,50 +262,69 @@ class PasswordRecoveryService {
       };
     }
 
-    // Determine target redirect base
-    let baseOrigin = process.env.NODE_ENV === "production" ? "https://dr-medex.vercel.app" : "http://localhost:5173";
+    // Determine target redirect base safely (prevents open redirects)
+    let baseOrigin = process.env.NODE_ENV === "production" ? "https://drmedex.vercel.app" : "http://localhost:5173";
     if (origin && this.isAllowedOrigin(origin)) {
       baseOrigin = new URL(origin).origin;
     }
 
-    // 1. Attempt live Supabase Auth recovery if configured
-    let supabaseError = null;
-    if (this.isLiveSupabaseConfigured()) {
+    let safeRedirectPath = "/account/reset-password";
+    if (redirectTo && this.isAllowedOrigin(redirectTo)) {
       try {
-        const res = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
+        const parsedRedirect = new URL(redirectTo);
+        baseOrigin = parsedRedirect.origin;
+        if (parsedRedirect.pathname === "/update-password" || parsedRedirect.pathname === "/account/reset-password") {
+          safeRedirectPath = parsedRedirect.pathname;
+        }
+      } catch {}
+    }
+
+    // 1. Attempt live Supabase Auth recovery if configured and valid
+    const supaCfg = this.getSupabaseConfig();
+    let supabaseFailure = null;
+    if (supaCfg.url && supaCfg.urlValid && (supaCfg.publicKey || supaCfg.secretKey)) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const res = await fetch(`${supaCfg.url}/auth/v1/recover`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            apikey: process.env.SUPABASE_PUBLISHABLE_KEY || SUPABASE_SECRET_KEY
+            apikey: supaCfg.publicKey || supaCfg.secretKey
           },
           body: JSON.stringify({
             email: cleanEmail,
-            redirect_to: `${baseOrigin}/update-password`
-          })
+            redirect_to: `${baseOrigin}${safeRedirectPath === "/account/reset-password" ? "/update-password" : safeRedirectPath}`
+          }),
+          signal: controller.signal
         });
+        clearTimeout(timeoutId);
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          console.warn("[PasswordRecovery] Supabase recover error:", data.msg || data.message || res.status);
-          supabaseError = data.msg || data.message || `Supabase HTTP ${res.status}`;
+          console.warn("[PasswordRecovery] Supabase recover error:", res.status, data.msg || data.message || "");
+          supabaseFailure = this.classifySupabaseFailure({ status: res.status, data, cfg: supaCfg });
           if (res.status === 429) {
             return {
               success: false,
               code: "RATE_LIMITED",
-              message: "Too many password recovery requests. Please wait 15 minutes before trying again."
+              message: supabaseFailure.safeMessage
             };
           }
         } else {
           return {
             success: true,
+            delivered: true,
             provider: "supabase",
-            message: "If an account is associated with this email, password recovery instructions have been sent via Supabase Auth. Please check your inbox and spam folder."
+            message: "If an account is associated with this email, a password recovery request was accepted by Supabase Auth. Please check your inbox and spam folder."
           };
         }
       } catch (e) {
         console.warn("[PasswordRecovery] Supabase recover connection issue:", e.message);
-        supabaseError = e.message;
+        supabaseFailure = this.classifySupabaseFailure({ err: e, cfg: supaCfg });
       }
+    } else {
+      supabaseFailure = this.classifySupabaseFailure({ cfg: supaCfg });
     }
 
     // 2. Secondary Cryptographic Recovery Engine
@@ -190,22 +335,34 @@ class PasswordRecoveryService {
     const resetUrl = `${baseOrigin}/account/reset-password?token=${rawToken}`;
 
     // Revoke any pending tokens for this email
-    for (const [hash, record] of RECOVERY_TOKENS.entries()) {
+    for (const [, record] of RECOVERY_TOKENS.entries()) {
       if (record.email === cleanEmail && !record.usedAt) {
         record.usedAt = new Date().toISOString();
         record.revokedReason = "SUPERSEDED_BY_NEW_REQUEST";
       }
     }
 
-    // Store record by hash (NEVER store raw token)
-    RECOVERY_TOKENS.set(tokenHash, {
+    const tokenRecord = {
       tokenHash,
       email: cleanEmail,
       expiresAt,
       usedAt: null,
       createdAt: new Date().toISOString(),
       clientIp
-    });
+    };
+
+    // Store record by hash in memory & MongoDB for serverless durability
+    RECOVERY_TOKENS.set(tokenHash, tokenRecord);
+    try {
+      const col = await this._getDbCollection(RECOVERY_TOKENS_COLLECTION);
+      if (col) {
+        await col.updateMany(
+          { email: cleanEmail, usedAt: null },
+          { $set: { usedAt: new Date().toISOString(), revokedReason: "SUPERSEDED_BY_NEW_REQUEST" } }
+        );
+        await col.insertOne({ ...tokenRecord });
+      }
+    } catch {}
 
     // 3. Email Dispatch via EmailService
     let emailResult;
@@ -234,15 +391,18 @@ class PasswordRecoveryService {
           simulated: true,
           provider: "test-mailbox",
           resetUrl,
+          diagnosticCode: supabaseFailure?.code || null,
           message: "If an account is associated with this email, password recovery instructions have been sent."
         };
       }
+      const diagnosticHint = supabaseFailure
+        ? `${supabaseFailure.safeMessage}`
+        : "No Supabase or fallback email transport (SMTP / Resend / SendGrid) is configured.";
       return {
         success: false,
         code: "EMAIL_NOT_CONFIGURED",
-        message: supabaseError
-          ? `Supabase password recovery error: ${supabaseError}. Please verify your Supabase project configuration in the dashboard.`
-          : "Password recovery service is not configured. Please verify your Supabase Auth configuration."
+        diagnosticCode: supabaseFailure?.code || "NO_EMAIL_TRANSPORT",
+        message: `Password recovery email delivery is not configured or unreachable right now. ${diagnosticHint}`
       };
     }
 
@@ -255,30 +415,16 @@ class PasswordRecoveryService {
     };
   }
 
-  /**
-   * Step 2: Verify Recovery Token
-   * Checks whether the token exists, is unexpired, and has not yet been used.
-   */
-  verifyRecoveryToken(rawToken) {
-    if (!rawToken || typeof rawToken !== "string" || rawToken.length !== 64) {
-      return { valid: false, code: "INVALID_TOKEN", error: "Invalid password recovery token." };
-    }
-
-    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
-    const record = RECOVERY_TOKENS.get(tokenHash);
-
+  _validateTokenRecord(record) {
     if (!record) {
       return { valid: false, code: "TOKEN_NOT_FOUND", error: "Password recovery link is invalid or has expired." };
     }
-
     if (record.usedAt) {
       return { valid: false, code: "TOKEN_ALREADY_USED", error: "This password recovery link has already been used." };
     }
-
     if (Date.now() > record.expiresAt) {
       return { valid: false, code: "TOKEN_EXPIRED", error: "This password recovery link has expired. Please request a new one." };
     }
-
     return {
       valid: true,
       email: record.email,
@@ -287,11 +433,43 @@ class PasswordRecoveryService {
   }
 
   /**
+   * Step 2: Verify Recovery Token (synchronous for in-memory/unit tests)
+   */
+  verifyRecoveryToken(rawToken) {
+    if (!rawToken || typeof rawToken !== "string" || rawToken.length !== 64) {
+      return { valid: false, code: "INVALID_TOKEN", error: "Invalid password recovery token." };
+    }
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    return this._validateTokenRecord(RECOVERY_TOKENS.get(tokenHash));
+  }
+
+  /**
+   * Step 2 (Async): Verify Recovery Token across memory and MongoDB (serverless safe)
+   */
+  async verifyRecoveryTokenAsync(rawToken) {
+    if (!rawToken || typeof rawToken !== "string" || rawToken.length !== 64) {
+      return { valid: false, code: "INVALID_TOKEN", error: "Invalid password recovery token." };
+    }
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    let record = RECOVERY_TOKENS.get(tokenHash);
+    if (!record) {
+      try {
+        const col = await this._getDbCollection(RECOVERY_TOKENS_COLLECTION);
+        if (col) {
+          record = await col.findOne({ tokenHash });
+          if (record) RECOVERY_TOKENS.set(tokenHash, record);
+        }
+      } catch {}
+    }
+    return this._validateTokenRecord(record);
+  }
+
+  /**
    * Step 3: Complete Password Reset
    * Validates token & new password, marks token as used, and updates credentials securely.
    */
   async resetPassword({ rawToken, newPassword }) {
-    const verification = this.verifyRecoveryToken(rawToken);
+    const verification = await this.verifyRecoveryTokenAsync(rawToken);
     if (!verification.valid) {
       return { success: false, code: verification.code, message: verification.error };
     }
@@ -305,55 +483,85 @@ class PasswordRecoveryService {
     }
 
     const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
-    const record = RECOVERY_TOKENS.get(tokenHash);
+    let record = RECOVERY_TOKENS.get(tokenHash);
+    const usedAtIso = new Date().toISOString();
 
-    // Mark token as immediately consumed
-    record.usedAt = new Date().toISOString();
+    // Mark token as immediately consumed in memory and MongoDB
+    if (record) {
+      record.usedAt = usedAtIso;
+    }
+    const emailTarget = (record?.email || verification.email || "").toLowerCase().trim();
+    try {
+      const col = await this._getDbCollection(RECOVERY_TOKENS_COLLECTION);
+      if (col) {
+        await col.updateOne({ tokenHash }, { $set: { usedAt: usedAtIso } });
+      }
+    } catch {}
 
     // 1. If live Supabase Admin API is available, update user password in Supabase Auth
-    if (this.isLiveSupabaseConfigured()) {
+    const supaCfg = this.getSupabaseConfig();
+    if (supaCfg.url && supaCfg.urlValid && supaCfg.secretKey && !supaCfg.isPlaceholderHost) {
       try {
-        // Find user by email in Supabase
-        const usersRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+        const usersRes = await fetch(`${supaCfg.url}/auth/v1/admin/users?page=1&per_page=1000`, {
           headers: {
-            apikey: SUPABASE_SECRET_KEY,
-            Authorization: `Bearer ${SUPABASE_SECRET_KEY}`
+            apikey: supaCfg.secretKey,
+            Authorization: `Bearer ${supaCfg.secretKey}`
           }
         });
-        const usersData = await usersRes.json();
-        const user = usersData?.users?.find((u) => u.email.toLowerCase() === record.email.toLowerCase());
-        if (user) {
-          await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${user.id}`, {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              apikey: SUPABASE_SECRET_KEY,
-              Authorization: `Bearer ${SUPABASE_SECRET_KEY}`
-            },
-            body: JSON.stringify({ password: newPassword })
-          });
+        if (usersRes.ok) {
+          const usersData = await usersRes.json();
+          const user = usersData?.users?.find((u) => String(u.email || "").toLowerCase() === emailTarget);
+          if (user) {
+            await fetch(`${supaCfg.url}/auth/v1/admin/users/${user.id}`, {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                apikey: supaCfg.secretKey,
+                Authorization: `Bearer ${supaCfg.secretKey}`
+              },
+              body: JSON.stringify({ password: newPassword })
+            });
+          }
         }
       } catch (err) {
         console.warn("[PasswordRecovery] Supabase admin password update error:", err.message);
       }
     }
 
-    // 2. Update secure password hash in local credentials store (PBKDF2 salted hash; NEVER plaintext!)
+    // 2. Update secure password hash in memory & MongoDB store (PBKDF2 salted hash; NEVER plaintext!)
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = crypto.pbkdf2Sync(newPassword, salt, 10000, 64, "sha512").toString("hex");
-    LOCAL_CREDENTIALS.set(record.email, {
+    const credRecord = {
+      email: emailTarget,
       salt,
       hash,
-      updatedAt: new Date().toISOString()
-    });
+      updatedAt: usedAtIso
+    };
+    LOCAL_CREDENTIALS.set(emailTarget, credRecord);
+
+    try {
+      const credCol = await this._getDbCollection(CUSTOMER_CREDENTIALS_COLLECTION);
+      if (credCol) {
+        await credCol.updateOne({ email: emailTarget }, { $set: credRecord }, { upsert: true });
+      }
+    } catch {}
 
     // Invalidate any other tokens for this email
-    for (const [h, r] of RECOVERY_TOKENS.entries()) {
-      if (r.email === record.email && !r.usedAt) {
-        r.usedAt = new Date().toISOString();
+    for (const [, r] of RECOVERY_TOKENS.entries()) {
+      if (r.email === emailTarget && !r.usedAt) {
+        r.usedAt = usedAtIso;
         r.revokedReason = "PASSWORD_RESET_COMPLETED";
       }
     }
+    try {
+      const col = await this._getDbCollection(RECOVERY_TOKENS_COLLECTION);
+      if (col) {
+        await col.updateMany(
+          { email: emailTarget, usedAt: null },
+          { $set: { usedAt: usedAtIso, revokedReason: "PASSWORD_RESET_COMPLETED" } }
+        );
+      }
+    } catch {}
 
     return {
       success: true,
@@ -362,7 +570,7 @@ class PasswordRecoveryService {
   }
 
   /**
-   * Verify customer sign-in credentials against updated password (for verification checks)
+   * Verify customer sign-in credentials against updated password (synchronous helper)
    */
   verifyCredentials(email, password) {
     if (!email || !password) return false;
@@ -370,6 +578,32 @@ class PasswordRecoveryService {
     if (!cred) return false;
     const computedHash = crypto.pbkdf2Sync(password, cred.salt, 10000, 64, "sha512").toString("hex");
     return computedHash === cred.hash;
+  }
+
+  async _getStoredCredential(cleanEmail) {
+    let cred = LOCAL_CREDENTIALS.get(cleanEmail);
+    if (!cred) {
+      try {
+        const credCol = await this._getDbCollection(CUSTOMER_CREDENTIALS_COLLECTION);
+        if (credCol) {
+          cred = await credCol.findOne({ email: cleanEmail });
+          if (cred) LOCAL_CREDENTIALS.set(cleanEmail, cred);
+        }
+      } catch {}
+    }
+    return cred || null;
+  }
+
+  /**
+   * Verify customer sign-in credentials across memory and MongoDB
+   */
+  async verifyCredentialsAsync(email, password) {
+    if (!email || !password) return { valid: false, hasStored: false };
+    const cleanEmail = email.toLowerCase().trim();
+    const cred = await this._getStoredCredential(cleanEmail);
+    if (!cred) return { valid: false, hasStored: false };
+    const computedHash = crypto.pbkdf2Sync(password, cred.salt, 10000, 64, "sha512").toString("hex");
+    return { valid: computedHash === cred.hash, hasStored: true };
   }
 
   /**
@@ -404,15 +638,19 @@ class PasswordRecoveryService {
    * Diagnostic summary (zero secret leakage)
    */
   getDiagnostics() {
-    const liveSupabase = this.isLiveSupabaseConfigured();
+    const supaCfg = this.getSupabaseConfig();
+    const liveSupabase = this.isLiveSupabaseConfigured() && !supaCfg.isPlaceholderHost;
     const emailDiag = emailService.getDiagnostics();
     return {
-      supabaseConfigured: Boolean(process.env.SUPABASE_SECRET_KEY),
+      supabaseConfigured: Boolean(supaCfg.secretKey || supaCfg.publicKey),
+      supabaseUrlValid: supaCfg.urlValid,
+      supabaseUrlPlaceholder: supaCfg.isPlaceholderHost,
       supabaseLive: liveSupabase,
-      supabaseUrlHost: SUPABASE_URL.includes("supabase.co") ? new URL(SUPABASE_URL).host : "invalid",
+      supabaseUrlHost: supaCfg.urlValid ? supaCfg.host : "invalid",
       emailConfigured: emailDiag.configured,
       emailProvider: emailDiag.provider,
       emailSender: emailDiag.sender,
+      allowedOrigins: Array.from(ALLOWED_ORIGINS),
       activeTokensCount: Array.from(RECOVERY_TOKENS.values()).filter((r) => !r.usedAt && Date.now() < r.expiresAt).length
     };
   }

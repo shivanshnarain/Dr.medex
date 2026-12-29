@@ -40,7 +40,7 @@ interface AuthContextType {
   signUp: (input: SignUpInput) => Promise<{ success: boolean; error?: string }>;
   signIn: (email: string, password: string) => Promise<{ success: boolean; isAdmin?: boolean; redirectTo?: string; token?: string; user?: any; error?: string }>;
   logout: () => Promise<void>;
-  requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
+  requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string; message?: string; provider?: string; delivered?: boolean }>;
   updatePassword: (newPassword: string, recoveryToken?: string) => Promise<{ success: boolean; error?: string }>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<void>;
   updateEmail: (newEmail: string) => Promise<{ success: boolean; error?: string; pendingVerification?: boolean; newEmail?: string }>;
@@ -594,17 +594,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Request Password Reset Link
-  const requestPasswordReset = async (email: string): Promise<{ success: boolean; error?: string }> => {
+  const requestPasswordReset = async (email: string): Promise<{ success: boolean; error?: string; message?: string; provider?: string; delivered?: boolean }> => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
       return { success: false, error: "Please enter your email address." };
     }
 
-    const redirectUrl = typeof window !== "undefined" && window.location.origin.includes("localhost")
-      ? `${window.location.origin}/update-password`
-      : "https://dr-medex.vercel.app/update-password";
+    const origin = typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "https://drmedex.vercel.app";
+    const redirectUrl = `${origin}/account/reset-password`;
 
-    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    const { data, error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
       redirectTo: redirectUrl
     });
 
@@ -612,7 +613,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, error: error.message };
     }
 
-    return { success: true };
+    return {
+      success: true,
+      message: data?.message,
+      provider: data?.provider,
+      delivered: data?.delivered
+    };
   };
 
   // Update Password (from reset-password screen)
@@ -639,7 +645,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 2. Otherwise update password through Supabase session
+    // 2. Otherwise update password through active Supabase recovery session
     const { error } = await supabase.auth.updateUser({
       password: newPassword
     });
@@ -647,6 +653,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (error) {
       return { success: false, error: error.message };
     }
+
+    // Clear temporary recovery session so the user signs in cleanly with the new password
+    try {
+      await supabase.auth.signOut();
+      setSession(null);
+      setUser(null);
+    } catch {}
 
     return { success: true };
   };

@@ -10,8 +10,16 @@
  * - 30-Day Activity Retention: Applies ONLY to temporary login activity events. Customer accounts & profiles are permanent.
  */
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || "https://drmedex.supabase.co").replace(/\/+$/, "");
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
+function cleanEnvVal(v, fallback = "") {
+  const s = String(v ?? fallback).trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+const SUPABASE_URL = cleanEnvVal(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL, "").replace(/\/+$/, "");
+const SUPABASE_SECRET_KEY = cleanEnvVal(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY, "");
 
 // In-memory fallback customers for offline/sandbox development environments
 const MOCK_CUSTOMERS = [

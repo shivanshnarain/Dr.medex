@@ -13,6 +13,7 @@ export const ForgotPasswordPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -34,7 +35,8 @@ export const ForgotPasswordPage: React.FC = () => {
       const res = await requestPasswordReset(cleanEmail);
       if (res.success) {
         setSuccessMessage(
-          "If an account is associated with this email address, password recovery instructions have been dispatched. Please check your inbox and spam folder."
+          res.message ||
+            "If an account is associated with this email address, your password recovery request has been submitted. Please check your inbox and spam folder."
         );
       } else {
         setErrorMessage(res.error || "Unable to process password recovery request. Please try again later.");
