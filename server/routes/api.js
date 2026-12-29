@@ -2310,9 +2310,16 @@ router.post("/auth/forgot-password", async (req, res) => {
         return res.status(400).json({ success: false, code: result.code, message: result.message });
       }
       if (result.code === "RATE_LIMITED") {
-        return res.status(429).json({ success: false, code: result.code, message: result.message });
+        return res.status(429).json({ success: false, code: result.code, diagnosticCode: result.diagnosticCode || result.code, message: result.message });
       }
-      if (result.code === "EMAIL_NOT_CONFIGURED" || result.code === "DELIVERY_FAILED") {
+      if (result.code === "SUPABASE_REDIRECT_INVALID") {
+        return res.status(400).json({ success: false, code: result.code, diagnosticCode: result.diagnosticCode || result.code, message: result.message });
+      }
+      if (
+        result.code === "EMAIL_NOT_CONFIGURED" ||
+        result.code === "DELIVERY_FAILED" ||
+        String(result.code || "").startsWith("SUPABASE_")
+      ) {
         return res.status(503).json({
           success: false,
           code: result.code,
@@ -2325,8 +2332,9 @@ router.post("/auth/forgot-password", async (req, res) => {
 
     res.json({
       success: true,
-      delivered: result.delivered,
-      simulated: result.simulated,
+      delivered: Boolean(result.delivered),
+      providerAccepted: Boolean(result.providerAccepted || result.delivered),
+      simulated: Boolean(result.simulated),
       provider: result.provider,
       message: result.message
     });

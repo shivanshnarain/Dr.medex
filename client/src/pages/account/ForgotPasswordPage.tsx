@@ -4,10 +4,40 @@ import { Mail, AlertCircle, CheckCircle, Loader2, ArrowLeft, RefreshCw, ShieldCh
 import { useAuth } from "../../context/AuthContext";
 import { Logo } from "../../components/Logo";
 
+function getErrorTitle(code?: string): string {
+  switch (code) {
+    case "INVALID_EMAIL":
+      return "Invalid Email Address";
+    case "RATE_LIMITED":
+      return "Too Many Recovery Attempts";
+    case "SUPABASE_PROJECT_PAUSED":
+      return "Authentication Service Paused";
+    case "SUPABASE_KEY_INVALID":
+      return "Authentication API Configuration Error";
+    case "SUPABASE_REDIRECT_INVALID":
+      return "Invalid Recovery Redirect Configuration";
+    case "SUPABASE_SMTP_ERROR":
+    case "DELIVERY_FAILED":
+      return "Email Provider Rejected Delivery";
+    case "SUPABASE_URL_PLACEHOLDER":
+    case "SUPABASE_URL_MISSING":
+    case "EMAIL_NOT_CONFIGURED":
+      return "Password Recovery Service Not Configured";
+    case "SUPABASE_DNS_UNREACHABLE":
+    case "SUPABASE_TIMEOUT":
+    case "SUPABASE_NETWORK_ERROR":
+    case "NETWORK_ERROR":
+      return "Authentication Server Unreachable";
+    default:
+      return "Password Recovery Notice";
+  }
+}
+
 export const ForgotPasswordPage: React.FC = () => {
   const { requestPasswordReset } = useAuth();
   const [email, setEmail] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [errorTitle, setErrorTitle] = useState<string>("Password Recovery Notice");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -19,12 +49,14 @@ export const ForgotPasswordPage: React.FC = () => {
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
+      setErrorTitle(getErrorTitle("INVALID_EMAIL"));
       setErrorMessage("Please enter your account email address.");
       return;
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(cleanEmail)) {
+      setErrorTitle(getErrorTitle("INVALID_EMAIL"));
       setErrorMessage("Please enter a valid email address (e.g. name@domain.com).");
       return;
     }
@@ -39,9 +71,11 @@ export const ForgotPasswordPage: React.FC = () => {
             "If an account is associated with this email address, your password recovery request has been submitted. Please check your inbox and spam folder."
         );
       } else {
+        setErrorTitle(getErrorTitle(res.errorCode));
         setErrorMessage(res.error || "Unable to process password recovery request. Please try again later.");
       }
     } catch (err: any) {
+      setErrorTitle("Password Recovery Notice");
       setErrorMessage(err.message || "An unexpected error occurred while communicating with the authentication service.");
     } finally {
       setIsLoading(false);
@@ -106,7 +140,7 @@ export const ForgotPasswordPage: React.FC = () => {
                 <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-start gap-2">
                   <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600" />
                   <div className="space-y-1">
-                    <span className="leading-relaxed font-semibold block">Password Recovery Notice</span>
+                    <span className="leading-relaxed font-semibold block">{errorTitle}</span>
                     <span className="leading-relaxed text-rose-700 block">{errorMessage}</span>
                   </div>
                 </div>

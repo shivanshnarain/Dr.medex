@@ -40,7 +40,7 @@ interface AuthContextType {
   signUp: (input: SignUpInput) => Promise<{ success: boolean; error?: string }>;
   signIn: (email: string, password: string) => Promise<{ success: boolean; isAdmin?: boolean; redirectTo?: string; token?: string; user?: any; error?: string }>;
   logout: () => Promise<void>;
-  requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string; message?: string; provider?: string; delivered?: boolean }>;
+  requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string; errorCode?: string; message?: string; provider?: string; delivered?: boolean; providerAccepted?: boolean }>;
   updatePassword: (newPassword: string, recoveryToken?: string) => Promise<{ success: boolean; error?: string }>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<void>;
   updateEmail: (newEmail: string) => Promise<{ success: boolean; error?: string; pendingVerification?: boolean; newEmail?: string }>;
@@ -594,10 +594,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Request Password Reset Link
-  const requestPasswordReset = async (email: string): Promise<{ success: boolean; error?: string; message?: string; provider?: string; delivered?: boolean }> => {
+  const requestPasswordReset = async (email: string): Promise<{ success: boolean; error?: string; errorCode?: string; message?: string; provider?: string; delivered?: boolean; providerAccepted?: boolean }> => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
-      return { success: false, error: "Please enter your email address." };
+      return { success: false, error: "Please enter your email address.", errorCode: "INVALID_EMAIL" };
     }
 
     const origin = typeof window !== "undefined" && window.location?.origin
@@ -610,14 +610,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (error) {
-      return { success: false, error: error.message };
+      return {
+        success: false,
+        error: error.message,
+        errorCode: error.diagnosticCode || error.code
+      };
     }
 
     return {
       success: true,
       message: data?.message,
       provider: data?.provider,
-      delivered: data?.delivered
+      delivered: data?.delivered,
+      providerAccepted: data?.providerAccepted
     };
   };
 

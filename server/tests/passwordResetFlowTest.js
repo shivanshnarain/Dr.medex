@@ -28,7 +28,7 @@ async function runPasswordResetSuite() {
   console.log("==========================================================================\n");
 
   let passes = 0;
-  const total = 10;
+  const total = 11;
 
   // Clear test mailbox and tokens before starting
   passwordRecoveryService._clearAllTokens();
@@ -197,6 +197,54 @@ async function runPasswordResetSuite() {
   assert.ok(!jsonDiag.includes("sb_secret_7DRn"), "Secret key must NEVER appear in diagnostics");
   assert.ok(!jsonDiag.includes("DrMedexSecure"), "Customer passwords must NEVER appear in diagnostics");
   console.log(`✔ PASS: Safe diagnostics confirmed (email provider: ${diag.emailProvider}, live Supabase: ${diag.supabaseLive}). Zero credential leakage.`);
+  passes++;
+
+  // 11. Failure Classification (EBUSY, DNS, Paused, Key, Redirect, SMTP)
+  console.log("\n--- 11. Testing Failure Classification & No Raw EBUSY Regression ---");
+  const placeholderFail = passwordRecoveryService.classifySupabaseFailure({
+    cfg: { url: "https://drmedex.supabase.co", urlValid: true, isPlaceholderHost: true, host: "drmedex.supabase.co" }
+  });
+  assert.strictEqual(placeholderFail.code, "SUPABASE_URL_PLACEHOLDER");
+  assert.ok(!placeholderFail.safeMessage.includes("EBUSY"));
+
+  const ebusyErr = new TypeError("fetch failed");
+  ebusyErr.cause = { code: "EBUSY", message: "DNS busy" };
+  const ebusyFail = passwordRecoveryService.classifySupabaseFailure({
+    err: ebusyErr,
+    cfg: { url: "https://realprojectref1234.supabase.co", urlValid: true, isPlaceholderHost: false, host: "realprojectref1234.supabase.co" }
+  });
+  assert.strictEqual(ebusyFail.code, "SUPABASE_DNS_UNREACHABLE");
+  assert.ok(ebusyFail.safeMessage.includes("Could not resolve Supabase Auth host"));
+
+  const pausedFail = passwordRecoveryService.classifySupabaseFailure({
+    status: 540,
+    data: { message: "Project is paused" },
+    cfg: { url: "https://realprojectref1234.supabase.co", urlValid: true, isPlaceholderHost: false, host: "realprojectref1234.supabase.co" }
+  });
+  assert.strictEqual(pausedFail.code, "SUPABASE_PROJECT_PAUSED");
+
+  const keyFail = passwordRecoveryService.classifySupabaseFailure({
+    status: 401,
+    data: { message: "Invalid API key" },
+    cfg: { url: "https://realprojectref1234.supabase.co", urlValid: true, isPlaceholderHost: false, host: "realprojectref1234.supabase.co" }
+  });
+  assert.strictEqual(keyFail.code, "SUPABASE_KEY_INVALID");
+
+  const redirectFail = passwordRecoveryService.classifySupabaseFailure({
+    status: 400,
+    data: { msg: "Redirect URL not in allowlist" },
+    cfg: { url: "https://realprojectref1234.supabase.co", urlValid: true, isPlaceholderHost: false, host: "realprojectref1234.supabase.co" }
+  });
+  assert.strictEqual(redirectFail.code, "SUPABASE_REDIRECT_INVALID");
+
+  const smtpFail = passwordRecoveryService.classifySupabaseFailure({
+    status: 500,
+    data: { msg: "Error sending recovery email: SMTP connection refused" },
+    cfg: { url: "https://realprojectref1234.supabase.co", urlValid: true, isPlaceholderHost: false, host: "realprojectref1234.supabase.co" }
+  });
+  assert.strictEqual(smtpFail.code, "SUPABASE_SMTP_ERROR");
+
+  console.log("✔ PASS: All 6 failure categories (Placeholder, EBUSY DNS, Paused, Invalid Key, Redirect, SMTP) accurately classified.");
   passes++;
 
   console.log("\n==========================================================================");

@@ -173,34 +173,53 @@ class PasswordRecoveryService {
   }
 
   classifySupabaseFailure({ err, status, data, cfg }) {
-    const rawMsg = String(
-      data?.error_description || data?.msg || data?.message || err?.cause?.code || err?.message || ""
-    );
-    const code = String(err?.cause?.code || err?.code || "");
-    const lower = rawMsg.toLowerCase();
+    const rawApiMsg = String(data?.error_description || data?.msg || data?.message || "");
+    const rawErrMsg = String(err?.message || "");
+    const rawCauseMsg = String(err?.cause?.message || "");
+    const errCode = String(err?.cause?.code || err?.code || "");
+    const combinedLower = `${rawApiMsg} ${rawErrMsg} ${rawCauseMsg} ${errCode}`.toLowerCase();
 
     if (!cfg.url || !cfg.urlValid) {
       return {
         code: "SUPABASE_URL_MISSING",
-        safeMessage: "Supabase project URL is missing or malformed."
+        safeMessage: "Password recovery is not configured: Supabase project URL is missing or malformed."
       };
     }
-    if (
-      cfg.isPlaceholderHost &&
-      (code === "ENOTFOUND" || code === "EAI_AGAIN" || lower.includes("fetch failed") || lower.includes("enotfound"))
-    ) {
+
+    if (cfg.isPlaceholderHost) {
       return {
-        code: "SUPABASE_DNS_UNREACHABLE",
-        safeMessage: `Supabase host "${cfg.host}" does not resolve in DNS (NXDOMAIN). Set SUPABASE_URL and VITE_SUPABASE_URL to your real https://<project-ref>.supabase.co project URL.`
+        code: "SUPABASE_URL_PLACEHOLDER",
+        safeMessage: `Password recovery is not configured: SUPABASE_URL points to placeholder host "${cfg.host}" (not a live Supabase project). Update SUPABASE_URL and VITE_SUPABASE_URL to your real https://<project-ref>.supabase.co URL.`
       };
     }
-    if (code === "ENOTFOUND" || code === "EAI_AGAIN" || lower.includes("fetch failed") || lower.includes("econnrefused") || lower.includes("network")) {
+
+    if (err) {
+      if (err.name === "AbortError" || errCode === "ETIMEDOUT" || combinedLower.includes("timeout")) {
+        return {
+          code: "SUPABASE_TIMEOUT",
+          safeMessage: `Connection to Supabase Auth (${cfg.host}) timed out. Check Supabase project availability or configure fallback SMTP.`
+        };
+      }
+      if (errCode === "ENOTFOUND" || errCode === "EAI_AGAIN" || errCode === "EBUSY" || combinedLower.includes("getaddrinfo")) {
+        return {
+          code: "SUPABASE_DNS_UNREACHABLE",
+          safeMessage: `Could not resolve Supabase Auth host "${cfg.host}" (${errCode || "DNS lookup error"}). Verify SUPABASE_URL in your environment variables.`
+        };
+      }
       return {
         code: "SUPABASE_NETWORK_ERROR",
-        safeMessage: `Unable to reach Supabase host "${cfg.host}". Verify SUPABASE_URL and network connectivity.`
+        safeMessage: `Network error connecting to Supabase Auth (${cfg.host}${errCode ? `, ${errCode}` : ""}). Please verify connectivity and project status.`
       };
     }
-    if (status === 401 || status === 403 || lower.includes("invalid api key") || lower.includes("apikey")) {
+
+    if (status === 540 || combinedLower.includes("paused") || (status === 503 && combinedLower.includes("unavailable"))) {
+      return {
+        code: "SUPABASE_PROJECT_PAUSED",
+        safeMessage: `Supabase project "${cfg.host}" appears paused or temporarily unavailable (HTTP ${status || 503}). Resume the project in Supabase Dashboard.`
+      };
+    }
+
+    if (status === 401 || status === 403 || combinedLower.includes("invalid api key") || combinedLower.includes("apikey")) {
       return {
         code: "SUPABASE_KEY_INVALID",
         safeMessage: "Supabase rejected the configured API key (HTTP 401/403). Verify SUPABASE_PUBLISHABLE_KEY / VITE_SUPABASE_PUBLISHABLE_KEY matches your Supabase project."
@@ -212,21 +231,21 @@ class PasswordRecoveryService {
         safeMessage: "Too many password recovery requests. Please wait 15 minutes before trying again."
       };
     }
-    if (lower.includes("redirect") || lower.includes("allowlist")) {
+    if (combinedLower.includes("redirect") || combinedLower.includes("allowlist")) {
       return {
         code: "SUPABASE_REDIRECT_INVALID",
-        safeMessage: "Password recovery redirect URL is not allowlisted in Supabase Auth URL Configuration."
+        safeMessage: "Password recovery redirect URL is not allowlisted in Supabase Authentication → URL Configuration."
       };
     }
-    if (status >= 500 || lower.includes("smtp") || lower.includes("email") || lower.includes("mail")) {
+    if (status >= 500 || combinedLower.includes("smtp") || combinedLower.includes("email") || combinedLower.includes("mail")) {
       return {
-        code: "SUPABASE_EMAIL_ERROR",
-        safeMessage: `Supabase Auth email delivery error${status ? ` (HTTP ${status})` : ""}: ${rawMsg || "check SMTP settings in Supabase Dashboard."}`
+        code: "SUPABASE_SMTP_ERROR",
+        safeMessage: `Supabase Auth email provider rejected or failed to send recovery mail (HTTP ${status || 500}${rawApiMsg ? `: ${rawApiMsg}` : ""}). Check custom SMTP settings or email quotas in Supabase Dashboard.`
       };
     }
     return {
       code: "SUPABASE_RECOVER_ERROR",
-      safeMessage: rawMsg || `Supabase returned HTTP ${status || "error"}.`
+      safeMessage: rawApiMsg || `Supabase returned HTTP ${status || "error"}.`
     };
   }
 
@@ -279,10 +298,10 @@ class PasswordRecoveryService {
       } catch {}
     }
 
-    // 1. Attempt live Supabase Auth recovery if configured and valid
+    // 1. Attempt live Supabase Auth recovery ONLY when configured with a real, non-placeholder host
     const supaCfg = this.getSupabaseConfig();
     let supabaseFailure = null;
-    if (supaCfg.url && supaCfg.urlValid && (supaCfg.publicKey || supaCfg.secretKey)) {
+    if (supaCfg.url && supaCfg.urlValid && !supaCfg.isPlaceholderHost && (supaCfg.publicKey || supaCfg.secretKey)) {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -294,7 +313,7 @@ class PasswordRecoveryService {
           },
           body: JSON.stringify({
             email: cleanEmail,
-            redirect_to: `${baseOrigin}${safeRedirectPath === "/account/reset-password" ? "/update-password" : safeRedirectPath}`
+            redirect_to: `${baseOrigin}${safeRedirectPath}`
           }),
           signal: controller.signal
         });
@@ -308,19 +327,22 @@ class PasswordRecoveryService {
             return {
               success: false,
               code: "RATE_LIMITED",
+              diagnosticCode: "RATE_LIMITED",
               message: supabaseFailure.safeMessage
             };
           }
         } else {
           return {
             success: true,
-            delivered: true,
+            delivered: false,
+            providerAccepted: true,
             provider: "supabase",
-            message: "If an account is associated with this email, a password recovery request was accepted by Supabase Auth. Please check your inbox and spam folder."
+            message: "If an account is registered with this email, Supabase Auth has accepted the password recovery request. Please check your inbox and spam folder."
           };
         }
       } catch (e) {
-        console.warn("[PasswordRecovery] Supabase recover connection issue:", e.message);
+        const causeCode = e?.cause?.code || e?.code || "";
+        console.warn("[PasswordRecovery] Supabase recover connection failure:", e.message, causeCode ? `(${causeCode})` : "");
         supabaseFailure = this.classifySupabaseFailure({ err: e, cfg: supaCfg });
       }
     } else {
@@ -395,14 +417,27 @@ class PasswordRecoveryService {
           message: "If an account is associated with this email, password recovery instructions have been sent."
         };
       }
-      const diagnosticHint = supabaseFailure
-        ? `${supabaseFailure.safeMessage}`
-        : "No Supabase or fallback email transport (SMTP / Resend / SendGrid) is configured.";
+      const isUnconfiguredFallback =
+        !supabaseFailure ||
+        supabaseFailure.code === "SUPABASE_URL_MISSING" ||
+        supabaseFailure.code === "SUPABASE_URL_PLACEHOLDER";
+
+      if (isUnconfiguredFallback) {
+        return {
+          success: false,
+          code: "EMAIL_NOT_CONFIGURED",
+          diagnosticCode: supabaseFailure?.code || "NO_EMAIL_TRANSPORT",
+          message: supabaseFailure?.safeMessage
+            ? `${supabaseFailure.safeMessage} No fallback SMTP/Resend transport is configured.`
+            : "Password recovery email service is not configured. Configure a live Supabase project URL or fallback SMTP/Resend transport."
+        };
+      }
+
       return {
         success: false,
-        code: "EMAIL_NOT_CONFIGURED",
-        diagnosticCode: supabaseFailure?.code || "NO_EMAIL_TRANSPORT",
-        message: `Password recovery email delivery is not configured or unreachable right now. ${diagnosticHint}`
+        code: supabaseFailure.code,
+        diagnosticCode: supabaseFailure.code,
+        message: supabaseFailure.safeMessage
       };
     }
 

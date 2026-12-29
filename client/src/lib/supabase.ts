@@ -39,7 +39,7 @@ export interface CustomerProfile {
 
 export interface AuthResponse<T = any> {
   data: T | null;
-  error: { message: string; status?: number } | null;
+  error: { message: string; status?: number; code?: string; diagnosticCode?: string } | null;
 }
 
 function cleanEnvStr(val: unknown, fallback = ""): string {
@@ -492,10 +492,11 @@ export const supabase = {
     async resetPasswordForEmail(
       email: string,
       options: { redirectTo?: string } = {}
-    ): Promise<AuthResponse<{ message: string; provider?: string; delivered?: boolean }>> {
+    ): Promise<AuthResponse<{ message: string; provider?: string; delivered?: boolean; providerAccepted?: boolean }>> {
       const cleanEmail = email.trim().toLowerCase();
       const targetRedirect = options.redirectTo || getDefaultRecoveryRedirectUrl();
       let directDiagnostic: string | null = null;
+      let directCode: string | undefined;
 
       try {
         // 1. Direct Supabase Auth Password Recovery (only when project URL is a real Supabase endpoint)
@@ -516,34 +517,53 @@ export const supabase = {
             if (res.ok) {
               return {
                 data: {
-                  message: "Password recovery request accepted by Supabase Auth. Please check your inbox and spam folder.",
+                  message: "If an account is registered with this email, Supabase Auth has accepted the password recovery request. Please check your inbox and spam folder.",
                   provider: "supabase",
-                  delivered: true
+                  delivered: false,
+                  providerAccepted: true
                 },
                 error: null
               };
             }
             const data = await res.json().catch(() => ({}));
             const rawSupaMsg = String(data.error_description || data.msg || data.message || `HTTP ${res.status}`);
+            const lowerSupaMsg = rawSupaMsg.toLowerCase();
             console.warn("[Supabase] Direct recover returned status:", res.status, rawSupaMsg);
 
             if (res.status === 429) {
-              return { data: null, error: { message: "Too many password recovery requests. Please wait 15 minutes before retrying.", status: 429 } };
+              return {
+                data: null,
+                error: {
+                  message: "Too many password recovery requests. Please wait 15 minutes before retrying.",
+                  status: 429,
+                  code: "RATE_LIMITED",
+                  diagnosticCode: "RATE_LIMITED"
+                }
+              };
             }
-            if (res.status === 401 || res.status === 403) {
+            if (res.status === 540 || lowerSupaMsg.includes("paused")) {
+              directCode = "SUPABASE_PROJECT_PAUSED";
+              directDiagnostic = "Supabase project appears paused or unavailable. Please resume it in the Supabase Dashboard.";
+            } else if (res.status === 401 || res.status === 403) {
+              directCode = "SUPABASE_KEY_INVALID";
               directDiagnostic = "Supabase API key was rejected (HTTP 401/403).";
-            } else if (rawSupaMsg.toLowerCase().includes("redirect")) {
+            } else if (lowerSupaMsg.includes("redirect") || lowerSupaMsg.includes("allowlist")) {
+              directCode = "SUPABASE_REDIRECT_INVALID";
               directDiagnostic = "Recovery redirect URL is not allowlisted in Supabase Auth configuration.";
-            } else if (res.status >= 500 || rawSupaMsg.toLowerCase().includes("mail") || rawSupaMsg.toLowerCase().includes("smtp")) {
-              directDiagnostic = `Supabase Auth email delivery error: ${rawSupaMsg}`;
+            } else if (res.status >= 500 || lowerSupaMsg.includes("mail") || lowerSupaMsg.includes("smtp")) {
+              directCode = "SUPABASE_SMTP_ERROR";
+              directDiagnostic = `Supabase Auth email delivery failed: ${rawSupaMsg}`;
             } else {
+              directCode = "SUPABASE_RECOVER_ERROR";
               directDiagnostic = rawSupaMsg;
             }
           } catch (fetchErr: any) {
             console.warn("[Supabase] Direct recover connection issue:", fetchErr.message);
-            directDiagnostic = `Could not reach Supabase project host (${fetchErr.message || "network error"}).`;
+            directCode = "SUPABASE_NETWORK_ERROR";
+            directDiagnostic = `Could not reach Supabase Auth (${fetchErr.message || "network error"}).`;
           }
         } else {
+          directCode = SUPABASE_URL ? "SUPABASE_URL_PLACEHOLDER" : "SUPABASE_URL_MISSING";
           directDiagnostic = SUPABASE_URL
             ? `Configured Supabase URL (${SUPABASE_URL}) uses a placeholder hostname that cannot resolve live email requests.`
             : "VITE_SUPABASE_URL is not configured.";
@@ -571,7 +591,9 @@ export const supabase = {
             data: null,
             error: {
               message: defaultMsg,
-              status: backendRes.status
+              status: backendRes.status,
+              code: backendData.code || directCode,
+              diagnosticCode: backendData.diagnosticCode || backendData.code || directCode
             }
           };
         }
@@ -580,7 +602,8 @@ export const supabase = {
           data: {
             message: backendData.message || "Password recovery instructions submitted.",
             provider: backendData.provider,
-            delivered: Boolean(backendData.delivered)
+            delivered: Boolean(backendData.delivered),
+            providerAccepted: Boolean(backendData.providerAccepted || backendData.delivered)
           },
           error: null
         };
@@ -588,7 +611,11 @@ export const supabase = {
         console.error("[Auth] Password reset request error:", err.message);
         return {
           data: null,
-          error: { message: directDiagnostic || "Network error connecting to the authentication recovery service. Please verify your internet connection." }
+          error: {
+            message: directDiagnostic || "Network error connecting to the authentication recovery service. Please verify your internet connection.",
+            code: directCode || "NETWORK_ERROR",
+            diagnosticCode: directCode || "NETWORK_ERROR"
+          }
         };
       }
     },
