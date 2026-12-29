@@ -1155,18 +1155,27 @@ async function getStorageInventory() {
   });
 
   // 4. Customer Accounts & Auth — Supabase Auth
-  const supabaseUrl = process.env.SUPABASE_URL || "https://drmedex.supabase.co";
-  const supabaseKey = process.env.SUPABASE_SECRET_KEY || "";
-  const supabaseConfigured = Boolean(supabaseKey);
+  const supabaseUrl = String(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const supabaseKey = String(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  let supabaseHost = "";
+  try {
+    supabaseHost = supabaseUrl ? new URL(supabaseUrl).hostname : "";
+  } catch {}
+  const isPlaceholderSupabase = !supabaseHost || supabaseHost === "drmedex.supabase.co" || supabaseHost === "placeholder.supabase.co";
+  const supabaseConfigured = Boolean(supabaseUrl && !isPlaceholderSupabase && supabaseKey);
 
   inventory.push({
     dataType: "Customer Accounts & Authentication",
     provider: "Supabase GoTrue (PostgreSQL)",
     storageType: "Managed Auth Service",
-    connectionStatus: supabaseConfigured ? "Connected" : "Simulated / Sandbox",
+    connectionStatus: supabaseConfigured ? "Connected" : isPlaceholderSupabase ? "Placeholder Host Configured" : "Simulated / Sandbox",
     documentCount: 5, // Mock customers default
     storageUsed: "~10 KB",
-    health: supabaseConfigured ? "Healthy" : "Sandbox Mode Active",
+    health: supabaseConfigured
+      ? "Healthy"
+      : isPlaceholderSupabase
+      ? `Invalid URL (${supabaseHost || "missing"}): Set real https://<project-ref>.supabase.co`
+      : "Sandbox Mode Active",
     isAuthoritative: false
   });
 

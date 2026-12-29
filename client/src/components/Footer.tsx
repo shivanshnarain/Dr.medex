@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   Phone,
@@ -8,9 +8,7 @@ import {
   Globe,
   Award,
   Wrench,
-  ArrowRight,
-  Plus,
-  Minus
+  ArrowRight
 } from "lucide-react";
 import { useCompanySettings } from "../context/CompanySettingsContext";
 import { useCurrency } from "../context/CurrencyContext";
@@ -129,6 +127,25 @@ export const ServiceBenefitsBanner: React.FC = () => {
 
 type FooterSectionId = "equipment" | "network" | "procurement" | "policies";
 
+const CANONICAL_EQUIPMENT_ITEMS: Array<{ name: string; slug: string }> = [
+  { name: "Physiotherapy Machines", slug: "physiotherapy" },
+  { name: "Electrosurgical Units", slug: "electrosurgical-units" },
+  { name: "Cryosurgical Equipment", slug: "cryo-surgical" },
+  { name: "OT / Surgical Lights", slug: "ot-lights" },
+  { name: "Examination & OT Tables", slug: "examination-ot-tables" },
+  { name: "Obstetrics & Gynaecology", slug: "obstetrics-and-gynaecology" },
+  { name: "General Medical Equipment", slug: "medical-equipment" }
+];
+
+const FEATURED_COUNTRY_LIST: Array<{ code: string; name: string; flag: string }> = [
+  { code: "IN", name: "India", flag: "🇮🇳" },
+  { code: "US", name: "United States", flag: "🇺🇸" },
+  { code: "GB", name: "United Kingdom", flag: "🇬🇧" },
+  { code: "CA", name: "Canada", flag: "🇨🇦" },
+  { code: "AU", name: "Australia", flag: "🇦🇺" },
+  { code: "AE", name: "United Arab Emirates", flag: "🇦🇪" }
+];
+
 const REQUIRED_FOOTER_DESCRIPTION =
   "DR.MEDEX delivers medical equipment and healthcare technology to support hospitals, clinics, rehabilitation centres, and healthcare professionals worldwide. Our portfolio spans physiotherapy and rehabilitation systems, electrosurgical equipment, surgical and operating-room solutions, cryosurgical devices, and essential medical equipment. We are committed to reliable products, clear technical information, and responsive support, helping healthcare professionals make informed procurement decisions and access dependable equipment for their clinical needs.";
 
@@ -142,13 +159,7 @@ export const Footer: React.FC = () => {
   const { countries } = useCurrency();
 
   const [footerCategories, setFooterCategories] = useState<Category[]>([]);
-  const [isLoadingCategories, setIsLoadingCategories] = useState<boolean>(true);
   const [isWorldMapOpen, setIsWorldMapOpen] = useState<boolean>(false);
-  const [openSection, setOpenSection] = useState<FooterSectionId | null>(null);
-
-  const toggleSection = useCallback((sectionId: FooterSectionId) => {
-    setOpenSection((prev) => (prev === sectionId ? null : sectionId));
-  }, []);
 
   useEffect(() => {
     let isCancelled = false;
@@ -175,11 +186,7 @@ export const Footer: React.FC = () => {
           }
         }
       } catch {
-        // Preserve loaded categories safely
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingCategories(false);
-        }
+        // Fallback canonical equipment items remain available
       }
     };
 
@@ -193,6 +200,28 @@ export const Footer: React.FC = () => {
       window.removeEventListener("drmedex_catalogue_updated", handleCatSync);
     };
   }, []);
+
+  const equipmentItems = CANONICAL_EQUIPMENT_ITEMS.map((item) => {
+    const matched = footerCategories.find(
+      (cat) =>
+        cat.slug === item.slug ||
+        cat.id === item.slug ||
+        cat.name.trim().toLowerCase() === item.name.toLowerCase()
+    );
+    return {
+      name: item.name,
+      slug: matched?.slug || item.slug
+    };
+  });
+
+  const featuredCountries = FEATURED_COUNTRY_LIST.map((item) => {
+    const live = countries.find((c) => c.code.toUpperCase() === item.code);
+    return {
+      code: item.code,
+      name: item.name,
+      flag: live?.flag || item.flag
+    };
+  });
 
   const formattedAddress = [
     settings.addressLine,
@@ -216,7 +245,10 @@ export const Footer: React.FC = () => {
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formattedAddress)}`
     : "";
 
-  const accordionSections: Array<{
+  const footerLinkClass =
+    "inline-flex items-center gap-1.5 py-0.5 text-[12px] sm:text-[13px] font-medium text-[#7AA05A] hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors leading-snug";
+
+  const footerSections: Array<{
     id: FooterSectionId;
     title: string;
     content: React.ReactNode;
@@ -224,19 +256,12 @@ export const Footer: React.FC = () => {
     {
       id: "equipment",
       title: "EQUIPMENT",
-      content: isLoadingCategories && footerCategories.length === 0 ? (
-        <p className="text-xs text-neutral-500 py-1">Loading active equipment categories...</p>
-      ) : footerCategories.length === 0 ? (
-        <p className="text-xs text-neutral-500 py-1">No active equipment categories published.</p>
-      ) : (
-        <ul className="space-y-2 text-[13px] text-neutral-700">
-          {footerCategories.map((cat) => (
-            <li key={cat.id || cat.slug}>
-              <Link
-                to={`/category/${cat.slug}`}
-                className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-              >
-                {cat.name}
+      content: (
+        <ul className="space-y-2">
+          {equipmentItems.map((item) => (
+            <li key={item.slug}>
+              <Link to={`/category/${item.slug}`} className={footerLinkClass}>
+                {item.name}
               </Link>
             </li>
           ))}
@@ -247,77 +272,52 @@ export const Footer: React.FC = () => {
       id: "network",
       title: "WORLDWIDE NETWORK",
       content: (
-        <div className="space-y-3">
-          <ul className="grid grid-cols-1 gap-1.5 text-[13px] text-neutral-700">
-            {countries.map((country) => (
-              <li key={country.code}>
-                <Link
-                  to={`/country/${country.code.toLowerCase()}`}
-                  className="inline-flex items-center gap-2 py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-                >
-                  <span aria-hidden="true">{country.flag}</span>
-                  <span>{country.name}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-
-          <div className="pt-1">
+        <ul className="space-y-2">
+          {featuredCountries.map((country) => (
+            <li key={country.code}>
+              <Link to={`/country/${country.code.toLowerCase()}`} className={footerLinkClass}>
+                <span aria-hidden="true">{country.flag}</span>
+                <span>{country.name}</span>
+              </Link>
+            </li>
+          ))}
+          <li className="pt-0.5">
             <button
               type="button"
               onClick={() => setIsWorldMapOpen(true)}
-              className="group animate-country-float inline-flex items-center gap-2 py-1 text-[13px] font-bold text-[#7AA05A] hover:text-[#2D5A4A] bg-transparent border-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7AA05A] transition-colors cursor-pointer"
+              className="group animate-country-float inline-flex items-center gap-1.5 py-0.5 text-[12px] sm:text-[13px] font-semibold text-[#7AA05A] hover:text-[#2D5A4A] bg-transparent border-0 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] transition-colors cursor-pointer text-left leading-snug"
             >
-              <span>Select Country</span>
+              <span>Select More Countries</span>
               <ArrowRight
-                size={15}
+                size={14}
                 className="shrink-0 transition-transform duration-200 group-hover:translate-x-1"
                 aria-hidden="true"
               />
             </button>
-          </div>
-        </div>
+          </li>
+        </ul>
       )
     },
     {
       id: "procurement",
       title: "HOSPITAL PROCUREMENT",
       content: (
-        <ul className="space-y-2 text-[13px] text-neutral-700">
+        <ul className="space-y-2">
           <li>
-            <Link
-              to="/track-order"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/track-order" className={footerLinkClass}>
               Track Air Freight Shipment
             </Link>
           </li>
           <li>
-            <Link
-              to="/about"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/about" className={footerLinkClass}>
               OEM Capabilities &amp; Quality Control
             </Link>
           </li>
           <li>
-            <Link
-              to="/blog"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/blog" className={footerLinkClass}>
               Clinical &amp; Equipment Guides
             </Link>
           </li>
-          {settings.supportEmail && (
-            <li>
-              <a
-                href={`mailto:${settings.supportEmail}`}
-                className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors break-words"
-              >
-                Bio-Medical Support ({settings.supportEmail})
-              </a>
-            </li>
-          )}
         </ul>
       )
     },
@@ -325,60 +325,39 @@ export const Footer: React.FC = () => {
       id: "policies",
       title: "POLICIES & COMPLIANCE",
       content: (
-        <ul className="space-y-2 text-[13px] text-neutral-700">
+        <ul className="space-y-2">
           <li>
-            <Link
-              to="/privacy-policy"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/privacy-policy" className={footerLinkClass}>
               Privacy Policy
             </Link>
           </li>
           <li>
-            <Link
-              to="/shipping-policy"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/shipping-policy" className={footerLinkClass}>
               Shipping &amp; Export Policy
             </Link>
           </li>
           <li>
-            <Link
-              to="/payment-policy"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/payment-policy" className={footerLinkClass}>
               Payment &amp; Wire Terms
             </Link>
           </li>
           <li>
-            <Link
-              to="/terms-conditions"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/terms-conditions" className={footerLinkClass}>
               Terms &amp; Conditions
             </Link>
           </li>
           <li>
-            <Link
-              to="/warranty-policy"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/warranty-policy" className={footerLinkClass}>
               Warranty &amp; Return Policy
             </Link>
           </li>
           <li>
-            <Link
-              to="/cookie-policy"
-              className="inline-block py-0.5 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/cookie-policy" className={footerLinkClass}>
               Cookie Policy
             </Link>
           </li>
           <li>
-            <Link
-              to="/account/signin?redirect=/admin"
-              className="inline-block py-0.5 text-neutral-500 hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors"
-            >
+            <Link to="/account/signin?redirect=/admin" className={footerLinkClass}>
               Staff Portal
             </Link>
           </li>
@@ -511,85 +490,28 @@ export const Footer: React.FC = () => {
           </div>
         </div>
 
-        {/* SECTION 3: Four-Column Interactive Single-Open Accordion System */}
+        {/* SECTION 3: Permanent 4-Column Desktop Row / 2x2 Mobile Grid Directory */}
         <nav
           aria-label="Footer Directory"
-          className="border-b border-neutral-200 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 items-stretch divide-y md:divide-y-0 lg:divide-x divide-neutral-200"
+          className="py-8 sm:py-9 border-b border-neutral-200 grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-8 lg:gap-x-0 lg:gap-y-0 lg:divide-x lg:divide-neutral-200 items-start"
         >
-          {accordionSections.map((section, idx) => {
-            const isOpen = openSection === section.id;
-            const buttonId = `footer-accordion-btn-${section.id}`;
-            const panelId = `footer-accordion-panel-${section.id}`;
-
-            return (
-              <div
-                key={section.id}
-                className={`min-w-0 flex flex-col justify-start ${
-                  idx >= 2 ? "md:border-t md:border-neutral-200 lg:border-t-0" : ""
-                } ${
-                  idx % 2 === 1 ? "md:border-l md:border-neutral-200 lg:border-l-0" : ""
-                } ${
-                  idx === 0
-                    ? "lg:pr-6"
-                    : idx === 3
-                    ? "lg:pl-6"
-                    : "lg:px-6"
-                } ${
-                  idx % 2 === 0 ? "md:pr-6 lg:pr-6" : "md:pl-6"
-                }`}
-              >
-                <h3 className="m-0">
-                  <button
-                    type="button"
-                    id={buttonId}
-                    aria-expanded={isOpen}
-                    aria-controls={panelId}
-                    onClick={() => toggleSection(section.id)}
-                    className="w-full min-h-[48px] py-4 flex items-center justify-between gap-3 text-left group cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
-                  >
-                    <span
-                      className={`text-xs font-bold uppercase tracking-[0.1em] transition-colors ${
-                        isOpen
-                          ? "text-[#2D5A4A]"
-                          : "text-neutral-900 group-hover:text-[#7AA05A]"
-                      }`}
-                    >
-                      {section.title}
-                    </span>
-                    <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                        isOpen
-                          ? "bg-[#7AA05A]/15 text-[#2D5A4A]"
-                          : "text-neutral-500 group-hover:text-[#7AA05A] group-hover:bg-neutral-100"
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {isOpen ? (
-                        <Minus size={14} strokeWidth={2.25} />
-                      ) : (
-                        <Plus size={14} strokeWidth={2.25} />
-                      )}
-                    </span>
-                  </button>
-                </h3>
-
-                <div
-                  id={panelId}
-                  role="region"
-                  aria-labelledby={buttonId}
-                  aria-hidden={!isOpen}
-                  inert={(!isOpen) as unknown as boolean}
-                  className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
-                    isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
-                  }`}
-                >
-                  <div className="overflow-hidden min-h-0">
-                    <div className="pb-5 pt-1">{section.content}</div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {footerSections.map((section, idx) => (
+            <div
+              key={section.id}
+              className={`min-w-0 flex flex-col justify-start ${
+                idx === 0
+                  ? "lg:pr-6"
+                  : idx === 3
+                  ? "lg:pl-6"
+                  : "lg:px-6"
+              }`}
+            >
+              <h3 className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.1em] text-[#2D5A4A] leading-snug mb-3.5 sm:mb-4 break-words">
+                {section.title}
+              </h3>
+              <div>{section.content}</div>
+            </div>
+          ))}
         </nav>
 
         {/* Regulatory & Copyright Notice */}
@@ -604,16 +526,8 @@ export const Footer: React.FC = () => {
 
         {/* SECTION 4: Final Developer Credit */}
         <div className="pt-4 border-t border-neutral-200 text-center">
-          <p className="text-xs text-neutral-600 tracking-wide whitespace-nowrap">
-            Developed by{" "}
-            <a
-              href="https://www.shivanshnarain.me/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-semibold text-[#7AA05A] hover:text-[#2D5A4A] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
-            >
-              Shivansh NARAIN
-            </a>
+          <p className="text-xs text-[#7AA05A] font-medium tracking-wide">
+            Developed by Shivansh Narain
           </p>
         </div>
       </div>

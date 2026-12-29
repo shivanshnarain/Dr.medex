@@ -1,0 +1,1530 @@
+/**
+ * DR.MEDEX Global — Centralized API & Integration Monitoring Service
+ *
+ * Audits, monitors, tests, and logs all genuine third-party integrations,
+ * infrastructure endpoints, quotas, TLS certificates, expiry countdowns, and incidents.
+ *
+ * SECURITY & SAFETY RULES:
+ * - Zero API keys, passwords, connection strings, tokens, or raw auth headers ever leave the backend.
+ * - All health checks are non-destructive and read-only (no payments, refunds, real orders, shipments, or fake reviews).
+ * - Safe automatic recovery performs bounded exponential-backoff retries on transient network/cache errors ONLY.
+ * - Persistent MongoDB collections enforce retention bounds and never overwrite commerce collections.
+ */
+
+const fs = require("fs");
+const path = require("path");
+const tls = require("tls");
+const crypto = require("crypto");
+const { getClient } = require("./mongoService");
+const cloudinaryService = require("./cloudinaryService");
+const firestoreService = require("./firestoreService");
+const paypalService = require("./paypalService");
+const razorpayService = require("./razorpayService");
+const cloudflareAiService = require("./cloudflareAiService");
+const geminiVisionService = require("./geminiVisionService");
+const emailService = require("./emailService");
+const notificationService = require("./notificationService");
+const shiprocketService = require("./shiprocketService");
+const siteSettingsService = require("./siteSettingsService");
+const authMigrationService = require("./authMigrationService");
+
+const REGISTRY_COLLECTION = "integration_registry";
+const HISTORY_COLLECTION = "integration_health_history";
+const INCIDENTS_COLLECTION = "integration_incidents";
+const RECOVERY_COLLECTION = "integration_recovery_attempts";
+const SETTINGS_COLLECTION = "integration_maintenance_settings";
+const AUDIT_COLLECTION = "admin_audit_logs";
+
+const STATUS_LABELS = {
+  GREEN: "Operational",
+  YELLOW: "Degraded / Warning",
+  RED: "Critical Failure",
+  GREY: "Not Configured",
+  BLUE: "Maintenance / Migration"
+};
+
+const DEFAULT_SETTINGS = {
+  key: "global_integration_settings",
+  expiryWarningDays: 30,
+  criticalExpiryDays: 7,
+  quotaWarningPercent: 80,
+  supabaseMigrationTargetDate: "2027-11-20",
+  supabaseOwnerRecoveryDeadline: "2027-11-26",
+  supabaseRecoveryDeadlineVerified: false,
+  supabaseDeadlineNote:
+    "Owner observed dashboard notice that a paused Supabase project can be resumed until 26 November 2027. Treat as owner-provided recovery deadline until verified in Supabase Console.",
+  dailyMonitoringEnabled: true,
+  dailyScheduleUtc: "00:00 UTC (Vercel Cron) / 02:30 UTC (GitHub Actions)",
+  developerContactEmail: "support@drmedex.com",
+  developerPortfolioUrl: "https://www.shivanshnarain.me/",
+  updatedAt: null,
+  updatedBy: null
+};
+
+const inMemoryRegistry = new Map();
+const inMemoryHistory = [];
+const inMemoryIncidents = new Map();
+const inMemoryRecovery = [];
+let inMemorySettings = { ...DEFAULT_SETTINGS };
+const manualRateLimiter = new Map();
+
+function cleanEnv(val) {
+  const s = String(val ?? "").trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/**
+ * Redact secrets, tokens, keys, emails-with-passwords, and Mongo URIs from logs/responses.
+ */
+function redactSecrets(input) {
+  if (input === null || input === undefined) return "";
+  let text = typeof input === "string" ? input : JSON.stringify(input);
+
+  // Strip known env secrets explicitly if >= 8 chars
+  const secretEnvNames = [
+    "MONGODB_URI",
+    "CLOUDINARY_API_SECRET",
+    "GEMINI_API_KEY",
+    "SUPABASE_SECRET_KEY",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
+    "PAYPAL_CLIENT_SECRET",
+    "PAYPAL_LIVE_CLIENT_SECRET",
+    "PAYPAL_SANDBOX_CLIENT_SECRET",
+    "SHIPGLOBAL_PASSWORD",
+    "SHIPROCKET_PASSWORD",
+    "SHIPROCKET_API_TOKEN",
+    "FIREBASE_SERVICE_ACCOUNT_KEY",
+    "ADMIN_PASSWORD_HASH",
+    "SESSION_SECRET",
+    "CRON_SECRET",
+    "SMTP_PASS",
+    "RESEND_API_KEY",
+    "SENDGRID_API_KEY",
+    "GITHUB_TOKEN",
+    "VAPID_PRIVATE_KEY"
+  ];
+
+  for (const key of secretEnvNames) {
+    const val = cleanEnv(process.env[key]);
+    if (val && val.length >= 6) {
+      text = text.split(val).join(`[REDACTED:${key}]`);
+    }
+  }
+
+  return text
+    .replace(/mongodb(\+srv)?:\/\/[^\s"']+/gi, "mongodb$1://[REDACTED_URI]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED_TOKEN]")
+    .replace(/Basic\s+[A-Za-z0-9+/=]+/gi, "Basic [REDACTED_BASIC]")
+    .replace(/AIza[0-9A-Za-z_-]{16,}/g, "[REDACTED_GOOGLE_KEY]")
+    .replace(/rzp_(?:live|test)_[A-Za-z0-9]+/g, (m) => `${m.slice(0, 11)}***`)
+    .replace(/sb_(?:secret|publishable)_[A-Za-z0-9_-]+/g, (m) => `${m.slice(0, 14)}***`)
+    .replace(/([?&](?:key|token|secret|password|apikey)=)[^&\s"']+/gi, "$1[REDACTED]");
+}
+
+function getEnvVarStatus(names = []) {
+  return names.map((name) => ({
+    name,
+    present: Boolean(cleanEnv(process.env[name]))
+  }));
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const start = Date.now();
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    return { response, latencyMs: Date.now() - start };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Inspect live TLS certificate expiry for a domain without external dependencies.
+ */
+function checkTlsCertificate(hostname, port = 443, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let settled = false;
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      resolve({ ...payload, latencyMs: Date.now() - start });
+    };
+
+    const socket = tls.connect(
+      { host: hostname, port, servername: hostname, rejectUnauthorized: true },
+      () => {
+        try {
+          const cert = socket.getPeerCertificate();
+          socket.end();
+          if (!cert || !cert.valid_to) {
+            return finish({ ok: false, error: "No TLS peer certificate returned." });
+          }
+          const validToMs = Date.parse(cert.valid_to);
+          const daysRemaining = Number.isFinite(validToMs)
+            ? Math.floor((validToMs - Date.now()) / 86400000)
+            : null;
+          return finish({
+            ok: true,
+            subject: cert.subject?.CN || hostname,
+            issuer: cert.issuer?.O || cert.issuer?.CN || "Verified CA",
+            validFrom: cert.valid_from || null,
+            validTo: cert.valid_to || null,
+            validToIso: Number.isFinite(validToMs) ? new Date(validToMs).toISOString() : null,
+            daysRemaining
+          });
+        } catch (err) {
+          socket.destroy();
+          return finish({ ok: false, error: redactSecrets(err.message || err) });
+        }
+      }
+    );
+
+    socket.setTimeout(timeoutMs, () => {
+      socket.destroy();
+      finish({ ok: false, error: `TLS handshake timed out after ${timeoutMs}ms` });
+    });
+
+    socket.on("error", (err) => {
+      finish({ ok: false, error: redactSecrets(err.message || err.code || "TLS error") });
+    });
+  });
+}
+
+function getProviderDefinitions() {
+  return [
+    {
+      id: "cloudinary",
+      name: "Cloudinary",
+      category: "Media & CDN",
+      envVars: ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"],
+      environment: "Production",
+      description: "Product gallery image optimization, delivery CDN, and storage management."
+    },
+    {
+      id: "mongodb",
+      name: "MongoDB Atlas",
+      category: "Database",
+      envVars: ["MONGODB_URI", "MONGODB_DB"],
+      environment: "Production",
+      description: "Primary transactional database for products, orders, profiles, and monitoring logs."
+    },
+    {
+      id: "gemini",
+      name: "Google Gemini AI",
+      category: "AI & Vision",
+      envVars: ["GEMINI_API_KEY", "GEMINI_PROJECT_NAME"],
+      environment: "Production",
+      description: "Multimodal equipment identification and clinical review assistant."
+    },
+    {
+      id: "firebase",
+      name: "Firebase Auth & Firestore",
+      category: "Auth & Reviews",
+      envVars: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY", "VITE_FIREBASE_API_KEY", "VITE_FIREBASE_PROJECT_ID"],
+      environment: "Production",
+      description: "Cloud Firestore customer reviews and scheduled customer Auth migration target (20 Nov 2027)."
+    },
+    {
+      id: "supabase",
+      name: "Supabase",
+      category: "Customer Auth & Recovery",
+      envVars: [
+        "SUPABASE_URL",
+        "VITE_SUPABASE_URL",
+        "SUPABASE_PUBLISHABLE_KEY",
+        "SUPABASE_ANON_KEY",
+        "VITE_SUPABASE_PUBLISHABLE_KEY",
+        "VITE_SUPABASE_ANON_KEY",
+        "SUPABASE_SECRET_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY"
+      ],
+      environment: "Production",
+      description: "Active customer sign-in and password recovery until scheduled Firebase cutover."
+    },
+    {
+      id: "cloudflare",
+      name: "Cloudflare Workers AI & Edge",
+      category: "AI & Edge Security",
+      envVars: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_AI_MODEL"],
+      environment: "Production",
+      description: "Workers AI review generation plus domain DNS/TLS edge reachability monitoring."
+    },
+    {
+      id: "razorpay",
+      name: "Razorpay",
+      category: "Payment Gateway",
+      envVars: ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_MODE"],
+      environment: cleanEnv(process.env.RAZORPAY_MODE).toLowerCase() === "live" ? "Production" : "Sandbox / Test",
+      description: "INR cards, UPI, PhonePe, Paytm, Google Pay, and webhook verification."
+    },
+    {
+      id: "paypal",
+      name: "PayPal Commerce",
+      category: "Payment Gateway",
+      envVars: ["PAYPAL_MODE", "PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID"],
+      environment: paypalService.getMode() === "live" ? "Production" : "Sandbox",
+      description: "International multi-currency checkout orders, captures, and webhooks."
+    },
+    {
+      id: "shipglobal",
+      name: "ShipGlobal",
+      category: "Shipping & Logistics",
+      envVars: ["SHIPGLOBAL_BASE_URL", "SHIPGLOBAL_USERNAME", "SHIPGLOBAL_PASSWORD", "SHIPGLOBAL_ENV"],
+      environment: cleanEnv(process.env.SHIPGLOBAL_ENV).toLowerCase() === "production" ? "Production" : "Sandbox",
+      description: "International cross-border shipping integration (staged on feat/shipglobal-sandbox)."
+    },
+    {
+      id: "shiprocket",
+      name: "Shiprocket",
+      category: "Shipping & Logistics",
+      envVars: ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD", "SHIPROCKET_API_TOKEN"],
+      environment: "Production",
+      description: "Courier AWB & tracking module implemented in server/services/shiprocketService.js."
+    },
+    {
+      id: "dhl",
+      name: "DHL Express / MyDHL API",
+      category: "Shipping & Logistics",
+      envVars: ["DHL_API_KEY", "DHL_API_SECRET", "DHL_ACCOUNT_NUMBER"],
+      environment: "Not Configured",
+      description: "No live MyDHL API client in codebase; only carrier display references in product metadata."
+    },
+    {
+      id: "email_smtp",
+      name: "Email / SMTP Provider",
+      category: "Transactional Email",
+      envVars: ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "RESEND_API_KEY", "SENDGRID_API_KEY"],
+      environment: "Production",
+      description: "Direct SMTP / Resend / SendGrid fallback transport for recovery and security alerts."
+    },
+    {
+      id: "vercel_github",
+      name: "Vercel & GitHub Deployment",
+      category: "Hosting & CI/CD",
+      envVars: ["VERCEL_ENV", "VERCEL_GIT_COMMIT_SHA", "VERCEL_URL"],
+      environment: cleanEnv(process.env.VERCEL_ENV) || "Production",
+      description: "Hosting availability, SSL certificate expiry, GitHub commit sync, and daily cron."
+    },
+    {
+      id: "web_push",
+      name: "Web Push Notifications (VAPID)",
+      category: "Notifications",
+      envVars: ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"],
+      environment: "Production",
+      description: "W3C VAPID browser push broadcasts and order status alerts."
+    }
+  ];
+}
+
+class IntegrationMonitorService {
+  constructor() {
+    this._indexesReady = false;
+    this._dailyCheckRunning = false;
+  }
+
+  async _getDb() {
+    if (process.env.NODE_ENV === "test") return null;
+    try {
+      const client = await Promise.race([
+        getClient(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Mongo connect timeout")), 2500))
+      ]);
+      if (!client) return null;
+      const dbName = cleanEnv(process.env.MONGODB_DB) || "drmedex";
+      const db = client.db(dbName);
+      if (!this._indexesReady) {
+        this._indexesReady = true;
+        await Promise.all([
+          db.collection(REGISTRY_COLLECTION).createIndex({ id: 1 }, { unique: true }),
+          db.collection(HISTORY_COLLECTION).createIndex({ checkedAt: 1 }, { expireAfterSeconds: 7776000 }), // 90d TTL
+          db.collection(HISTORY_COLLECTION).createIndex({ providerId: 1, checkedAt: -1 }),
+          db.collection(INCIDENTS_COLLECTION).createIndex({ providerId: 1, errorCode: 1, status: 1 }),
+          db.collection(INCIDENTS_COLLECTION).createIndex({ latestOccurrenceAt: -1 }),
+          db.collection(RECOVERY_COLLECTION).createIndex({ attemptedAt: 1 }, { expireAfterSeconds: 7776000 }),
+          db.collection(SETTINGS_COLLECTION).createIndex({ key: 1 }, { unique: true })
+        ]).catch(() => {});
+      }
+      return db;
+    } catch {
+      return null;
+    }
+  }
+
+  async getSettings() {
+    const db = await this._getDb();
+    let base = { ...inMemorySettings };
+    if (db) {
+      try {
+        const doc = await db.collection(SETTINGS_COLLECTION).findOne({ key: DEFAULT_SETTINGS.key });
+        if (doc) {
+          base = { ...DEFAULT_SETTINGS, ...doc };
+          inMemorySettings = { ...base };
+        }
+      } catch {}
+    }
+
+    // Sync developer support email dynamically from company settings without hardcoding
+    try {
+      const company = await siteSettingsService.getCompanySettings();
+      if (company?.supportEmail) {
+        base.developerContactEmail = company.supportEmail;
+      }
+    } catch {}
+
+    delete base._id;
+    return base;
+  }
+
+  async updateSettings(updates = {}, adminActor = "Admin") {
+    const current = await this.getSettings();
+    const next = { ...current };
+
+    if (updates.expiryWarningDays !== undefined) {
+      const val = Number(updates.expiryWarningDays);
+      if (!Number.isFinite(val) || val < 1 || val > 365) {
+        throw new Error("expiryWarningDays must be between 1 and 365 days.");
+      }
+      next.expiryWarningDays = Math.round(val);
+    }
+    if (updates.criticalExpiryDays !== undefined) {
+      const val = Number(updates.criticalExpiryDays);
+      if (!Number.isFinite(val) || val < 1 || val > 90) {
+        throw new Error("criticalExpiryDays must be between 1 and 90 days.");
+      }
+      next.criticalExpiryDays = Math.round(val);
+    }
+    if (updates.quotaWarningPercent !== undefined) {
+      const val = Number(updates.quotaWarningPercent);
+      if (!Number.isFinite(val) || val < 10 || val > 99) {
+        throw new Error("quotaWarningPercent must be between 10 and 99.");
+      }
+      next.quotaWarningPercent = Math.round(val);
+    }
+    if (typeof updates.supabaseMigrationTargetDate === "string") {
+      const trimmed = updates.supabaseMigrationTargetDate.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        throw new Error("supabaseMigrationTargetDate must be YYYY-MM-DD format.");
+      }
+      next.supabaseMigrationTargetDate = trimmed;
+    }
+    if (updates.supabaseRecoveryDeadlineVerified !== undefined) {
+      next.supabaseRecoveryDeadlineVerified = Boolean(updates.supabaseRecoveryDeadlineVerified);
+    }
+    if (typeof updates.supabaseDeadlineNote === "string") {
+      next.supabaseDeadlineNote = updates.supabaseDeadlineNote.trim().slice(0, 600);
+    }
+    if (updates.dailyMonitoringEnabled !== undefined) {
+      next.dailyMonitoringEnabled = Boolean(updates.dailyMonitoringEnabled);
+    }
+
+    next.updatedAt = new Date().toISOString();
+    next.updatedBy = adminActor;
+    inMemorySettings = { ...next };
+
+    const db = await this._getDb();
+    if (db) {
+      const { _id, ...toSave } = next;
+      await db.collection(SETTINGS_COLLECTION).updateOne(
+        { key: DEFAULT_SETTINGS.key },
+        { $set: toSave },
+        { upsert: true }
+      );
+    }
+    return next;
+  }
+
+  checkRateLimit(key, maxRequests = 10, windowMs = 60000) {
+    const now = Date.now();
+    const entries = (manualRateLimiter.get(key) || []).filter((ts) => now - ts < windowMs);
+    if (entries.length >= maxRequests) {
+      return { allowed: false, retryAfterSec: Math.ceil((entries[0] + windowMs - now) / 1000) };
+    }
+    entries.push(now);
+    manualRateLimiter.set(key, entries);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  _isTransientFailure(result) {
+    if (!result || result.statusCode === "GREEN" || result.statusCode === "GREY") return false;
+    const msg = String(result.errorCode || result.message || "").toUpperCase();
+    return (
+      msg.includes("ETIMEDOUT") ||
+      msg.includes("ECONNRESET") ||
+      msg.includes("EBUSY") ||
+      msg.includes("ABORT") ||
+      msg.includes("HTTP_502") ||
+      msg.includes("HTTP_503") ||
+      msg.includes("HTTP_504") ||
+      msg.includes("NETWORK") ||
+      msg.includes("FETCH_FAILED")
+    );
+  }
+
+  async _runSingleCheckRaw(providerId, settings) {
+    const def = getProviderDefinitions().find((p) => p.id === providerId);
+    if (!def) throw new Error(`Unknown integration provider: ${providerId}`);
+
+    const nowIso = new Date().toISOString();
+    const envFlags = getEnvVarStatus(def.envVars);
+    const configuredVars = envFlags.filter((e) => e.present).length;
+    const configCompleteness = def.envVars.length > 0 ? Math.round((configuredVars / def.envVars.length) * 100) : 100;
+
+    const base = {
+      id: def.id,
+      name: def.name,
+      category: def.category,
+      environment: def.environment,
+      description: def.description,
+      envVars: envFlags,
+      configCompleteness,
+      checkedAt: nowIso,
+      verificationType: "Read-Only Live Check",
+      statusCode: "GREY",
+      statusLabel: STATUS_LABELS.GREY,
+      latencyMs: null,
+      lastOperation: "Configuration inspection",
+      message: "",
+      errorCode: null,
+      errorTitle: null,
+      suggestedResolution: null,
+      quota: { available: false, label: "Manual Verification Required", usedPercent: null },
+      expiry: { available: false, label: "Manual Verification Required", expiresAt: null, daysRemaining: null },
+      maintenanceWarning: null,
+      requiresDeveloperIntervention: false
+    };
+
+    try {
+      switch (providerId) {
+        case "cloudinary": {
+          if (!cloudinaryService.isConfigured()) {
+            return { ...base, message: "Cloudinary credentials are not configured.", suggestedResolution: "Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET." };
+          }
+          const t0 = Date.now();
+          const usage = await cloudinaryService.getAccountUsage();
+          base.latencyMs = Date.now() - t0;
+          base.lastOperation = "Admin API usage()";
+          if (!usage || usage.error) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "CLOUDINARY_API_ERROR",
+              errorTitle: "Cloudinary Usage Check Failed",
+              message: redactSecrets(usage?.error || "Unable to reach Cloudinary Admin API."),
+              suggestedResolution: "Verify CLOUDINARY_CLOUD_NAME, API Key, and API Secret in server environment.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          const pct = usage.credits?.usedPercent ?? 0;
+          base.quota = {
+            available: true,
+            plan: usage.plan || "Free",
+            used: usage.credits?.usage ?? 0,
+            limit: usage.credits?.limit ?? 25,
+            usedPercent: pct,
+            storageMb: usage.storage?.mb ?? 0,
+            bandwidthMb: usage.bandwidth?.mb ?? 0,
+            label: `${pct}% of ${usage.credits?.limit ?? 25} credits (${usage.storage?.mb ?? 0} MB stored)`
+          };
+          if (pct >= settings.quotaWarningPercent) {
+            return {
+              ...base,
+              statusCode: "YELLOW",
+              statusLabel: STATUS_LABELS.YELLOW,
+              errorCode: "CLOUDINARY_QUOTA_HIGH",
+              errorTitle: "Cloudinary Quota Approaching Limit",
+              message: `Cloudinary credit utilization at ${pct}% (threshold ${settings.quotaWarningPercent}%).`,
+              maintenanceWarning: "Review unused media in Storage Management.",
+              suggestedResolution: "Clean unused assets or review Cloudinary storage allocation."
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Connected (${usage.plan} plan, ${usage.storage?.mb ?? 0} MB storage).`
+          };
+        }
+
+        case "mongodb": {
+          if (!cleanEnv(process.env.MONGODB_URI)) {
+            return { ...base, message: "MONGODB_URI is not configured.", suggestedResolution: "Configure MONGODB_URI in server environment." };
+          }
+          const t0 = Date.now();
+          const client = await getClient();
+          const dbName = cleanEnv(process.env.MONGODB_DB) || "drmedex";
+          await client.db(dbName).command({ ping: 1 });
+          const stats = await client.db(dbName).stats().catch(() => null);
+          base.latencyMs = Date.now() - t0;
+          base.lastOperation = "db.command({ ping: 1 }) + stats()";
+          const dataMb = stats ? Number(((stats.dataSize || 0) / (1024 * 1024)).toFixed(2)) : null;
+          const storageMb = stats ? Number(((stats.storageSize || 0) / (1024 * 1024)).toFixed(2)) : null;
+          base.quota = dataMb !== null
+            ? {
+                available: true,
+                usedPercent: Number(((storageMb / 512) * 100).toFixed(1)),
+                storageMb,
+                dataMb,
+                collections: stats.collections || 0,
+                objects: stats.objects || 0,
+                label: `${storageMb} MB storage / ~512 MB M0 Free reference (${stats.collections || 0} collections)`
+              }
+            : base.quota;
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `MongoDB Atlas responsive (${base.latencyMs} ms, ${stats?.collections ?? "?"} collections).`
+          };
+        }
+
+        case "gemini": {
+          const detectedVar = geminiVisionService.getDetectedEnvVar?.() || (cleanEnv(process.env.GEMINI_API_KEY) ? "GEMINI_API_KEY" : null);
+          const apiKey = detectedVar ? cleanEnv(process.env[detectedVar]) : cleanEnv(process.env.GEMINI_API_KEY);
+          if (!apiKey) {
+            return { ...base, message: "Gemini API key is not configured.", suggestedResolution: "Configure GEMINI_API_KEY in server environment." };
+          }
+          const { response, latencyMs } = await fetchWithTimeout(
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=5",
+            { method: "GET", headers: { "x-goog-api-key": apiKey } },
+            8000
+          );
+          base.latencyMs = latencyMs;
+          base.lastOperation = "GET /v1beta/models (0 tokens)";
+          if (response.status === 429) {
+            return {
+              ...base,
+              statusCode: "YELLOW",
+              statusLabel: STATUS_LABELS.YELLOW,
+              errorCode: "GEMINI_RATE_LIMIT",
+              errorTitle: "Gemini API Rate Limit / Quota Warning",
+              message: "Google Gemini returned HTTP 429 rate-limit response.",
+              suggestedResolution: "Check Google AI Studio quota limits or wait before retrying.",
+              maintenanceWarning: "Rate limit hit on free tier."
+            };
+          }
+          if (!response.ok) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: `GEMINI_HTTP_${response.status}`,
+              errorTitle: "Gemini Authentication / Connectivity Failed",
+              message: `Gemini models endpoint returned HTTP ${response.status}.`,
+              suggestedResolution: "Verify GEMINI_API_KEY validity and Generative Language API enablement.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          const json = await response.json().catch(() => ({}));
+          const modelCount = Array.isArray(json.models) ? json.models.length : 0;
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Gemini API authenticated (${modelCount} models reachable, 0 tokens consumed).`
+          };
+        }
+
+        case "firebase": {
+          const t0 = Date.now();
+          const probe = await authMigrationService.probeFirebaseServices(true);
+          base.latencyMs = Date.now() - t0;
+          base.lastOperation = "Firestore reviews limit(1) + Auth listUsers()";
+          if (!probe.adminInitialized || !probe.firestoreConnected) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "FIREBASE_FIRESTORE_ERROR",
+              errorTitle: "Firebase Firestore Connection Failed",
+              message: redactSecrets(probe.firestoreError || "Unable to connect to Cloud Firestore."),
+              suggestedResolution: "Verify FIREBASE_SERVICE_ACCOUNT_KEY and FIREBASE_PROJECT_ID.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          if (!probe.authEnabled) {
+            return {
+              ...base,
+              statusCode: "BLUE",
+              statusLabel: STATUS_LABELS.BLUE,
+              errorCode: probe.authCode || "auth/configuration-not-found",
+              errorTitle: "Firebase Auth Not Enabled (Pre-Migration)",
+              message: `Firestore reviews active (${probe.firestoreReviewsSample} doc sampled). ${probe.authError || "Enable Email/Password Auth in Firebase Console before 20 Nov 2027 cutover."}`,
+              maintenanceWarning: `Migration target: ${settings.supabaseMigrationTargetDate}`,
+              suggestedResolution: "In Firebase Console → Authentication → Get Started → enable Email/Password sign-in & verify Authorized Domains."
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Firestore reviews active & Firebase Auth enabled (Node ${probe.nodeVersion}).`
+          };
+        }
+
+        case "supabase": {
+          const url = cleanEnv(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL).replace(/\/+$/, "");
+          const anon = cleanEnv(
+            process.env.SUPABASE_PUBLISHABLE_KEY ||
+              process.env.SUPABASE_ANON_KEY ||
+              process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+              process.env.VITE_SUPABASE_ANON_KEY
+          );
+          const sec = cleanEnv(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+          const recoveryMs = Date.parse(`${settings.supabaseOwnerRecoveryDeadline}T00:00:00+05:30`);
+          const migMs = Date.parse(`${settings.supabaseMigrationTargetDate}T00:00:00+05:30`);
+          const recoveryDays = Number.isFinite(recoveryMs) ? Math.ceil((recoveryMs - Date.now()) / 86400000) : null;
+          const migDays = Number.isFinite(migMs) ? Math.ceil((migMs - Date.now()) / 86400000) : null;
+
+          base.expiry = {
+            available: false, // Owner-reported deadline must NOT be represented as API-verified
+            ownerReported: true,
+            verified: Boolean(settings.supabaseRecoveryDeadlineVerified),
+            ownerRecoveryDeadline: settings.supabaseOwnerRecoveryDeadline,
+            migrationTargetDate: settings.supabaseMigrationTargetDate,
+            daysRemaining: recoveryDays,
+            migrationDaysRemaining: migDays,
+            label: settings.supabaseRecoveryDeadlineVerified
+              ? `Verified recovery deadline: ${settings.supabaseOwnerRecoveryDeadline} (${recoveryDays}d)`
+              : `Owner-reported recovery deadline: ${settings.supabaseOwnerRecoveryDeadline} (Manual Verification Required) | Migration reminder: ${settings.supabaseMigrationTargetDate}`
+          };
+
+          let host = "";
+          try {
+            host = url ? new URL(url).hostname : "";
+          } catch {}
+          if (!url || (!anon && !sec)) {
+            return { ...base, message: "Supabase URL or keys not configured." };
+          }
+          if (!host || host === "drmedex.supabase.co" || host === "placeholder.supabase.co") {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "SUPABASE_URL_PLACEHOLDER",
+              errorTitle: "Placeholder Supabase Project URL Configured",
+              message: `SUPABASE_URL points to placeholder host "${host || url}" (DNS does not resolve). Update SUPABASE_URL & VITE_SUPABASE_URL in .env, client/.env, and Vercel to your real https://<project-ref>.supabase.co URL.`,
+              suggestedResolution: "Copy your live Project URL from Supabase Dashboard → Project Settings → Data API and redeploy Vercel Production.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          const headers = { apikey: anon || sec };
+          if (sec) headers.Authorization = `Bearer ${sec}`;
+          const { response: healthRes, latencyMs } = await fetchWithTimeout(`${url}/auth/v1/health`, { headers }, 8000);
+          base.latencyMs = latencyMs;
+          base.lastOperation = "GET /auth/v1/health + /auth/v1/settings";
+
+          if (healthRes.status === 540 || healthRes.status === 404) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "SUPABASE_PROJECT_PAUSED",
+              errorTitle: "Supabase Project Paused or Unavailable",
+              message: `Supabase health returned HTTP ${healthRes.status}. Project appears paused or unavailable.`,
+              suggestedResolution: "Resume the Supabase project in Supabase Dashboard or run authorized Firebase migration if ready.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          if (!healthRes.ok) {
+            return {
+              ...base,
+              statusCode: "YELLOW",
+              statusLabel: STATUS_LABELS.YELLOW,
+              errorCode: `SUPABASE_HTTP_${healthRes.status}`,
+              errorTitle: "Supabase Auth Degraded",
+              message: `Supabase /auth/v1/health returned HTTP ${healthRes.status}.`,
+              suggestedResolution: "Inspect Supabase Auth logs and SMTP/URL allowlist configuration."
+            };
+          }
+          const settingsRes = await fetchWithTimeout(`${url}/auth/v1/settings`, { headers: { apikey: anon || sec } }, 6000).catch(() => null);
+          const settingsJson = settingsRes?.response?.ok ? await settingsRes.response.json().catch(() => null) : null;
+          const emailEnabled = settingsJson?.external?.email !== false;
+          return {
+            ...base,
+            statusCode: emailEnabled ? "GREEN" : "YELLOW",
+            statusLabel: emailEnabled ? STATUS_LABELS.GREEN : STATUS_LABELS.YELLOW,
+            maintenanceWarning: `Migration target: ${settings.supabaseMigrationTargetDate} IST (${migDays}d remaining). Owner-reported recovery window: ${settings.supabaseOwnerRecoveryDeadline}.`,
+            message: emailEnabled
+              ? `Supabase project active (${latencyMs} ms). Email provider enabled. Scheduled migration: ${settings.supabaseMigrationTargetDate}.`
+              : "Supabase reachable, but Email Auth setting appears disabled."
+          };
+        }
+
+        case "cloudflare": {
+          const cf = cloudflareAiService.getStatus();
+          const tlsInfo = await checkTlsCertificate("drmedex.vercel.app");
+          base.lastOperation = "Workers AI token verify + TLS edge check";
+          if (!cf.configured) {
+            return {
+              ...base,
+              statusCode: tlsInfo.ok ? "YELLOW" : "GREY",
+              statusLabel: tlsInfo.ok ? STATUS_LABELS.YELLOW : STATUS_LABELS.GREY,
+              latencyMs: tlsInfo.latencyMs,
+              message: tlsInfo.ok
+                ? "Cloudflare Workers AI credentials missing, edge TLS reachable."
+                : "Cloudflare Workers AI not configured.",
+              suggestedResolution: "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for Workers AI."
+            };
+          }
+          const { response, latencyMs } = await fetchWithTimeout(
+            "https://api.cloudflare.com/client/v4/user/tokens/verify",
+            { headers: { Authorization: `Bearer ${cleanEnv(process.env.CLOUDFLARE_API_TOKEN)}` } },
+            8000
+          );
+          base.latencyMs = latencyMs;
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok || !json?.success) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: `CLOUDFLARE_HTTP_${response.status}`,
+              errorTitle: "Cloudflare API Token Verification Failed",
+              message: redactSecrets(json?.errors?.[0]?.message || `HTTP ${response.status}`),
+              suggestedResolution: "Verify CLOUDFLARE_API_TOKEN permissions and expiry in Cloudflare Dashboard.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Workers AI token active (${cf.model}).`
+          };
+        }
+
+        case "razorpay": {
+          const pub = razorpayService.getPublicConfig();
+          const secret = cleanEnv(process.env.RAZORPAY_KEY_SECRET || process.env.RAZORPAY_SECRET);
+          if (!pub.configured || !secret) {
+            return {
+              ...base,
+              message: "Razorpay key ID or secret missing.",
+              suggestedResolution: "Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET."
+            };
+          }
+          const authHeader = "Basic " + Buffer.from(`${pub.keyId}:${secret}`).toString("base64");
+          const { response, latencyMs } = await fetchWithTimeout(
+            "https://api.razorpay.com/v1/orders?count=1",
+            { headers: { Authorization: authHeader } },
+            8000
+          );
+          base.latencyMs = latencyMs;
+          base.lastOperation = "GET /v1/orders?count=1 (read-only)";
+          const hasWebhook = Boolean(cleanEnv(process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_WEBHOOK_KEY));
+          if (!response.ok) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: `RAZORPAY_HTTP_${response.status}`,
+              errorTitle: "Razorpay API Authentication Failed",
+              message: `Razorpay API returned HTTP ${response.status} in ${pub.mode} mode.`,
+              suggestedResolution: "Verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET for active mode.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          if (!hasWebhook) {
+            return {
+              ...base,
+              statusCode: "YELLOW",
+              statusLabel: STATUS_LABELS.YELLOW,
+              errorCode: "RAZORPAY_WEBHOOK_SECRET_MISSING",
+              errorTitle: "Razorpay Webhook Secret Missing",
+              message: `Razorpay ${pub.mode} API connected (${latencyMs} ms), but RAZORPAY_WEBHOOK_SECRET is unset.`,
+              suggestedResolution: "Configure RAZORPAY_WEBHOOK_SECRET to verify async webhooks."
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Razorpay (${pub.mode} mode) authenticated + webhook secret configured.`
+          };
+        }
+
+        case "paypal": {
+          const clientId = paypalService.getClientId();
+          const clientSecret = paypalService.getClientSecret();
+          const mode = paypalService.getMode();
+          if (!clientId || !clientSecret) {
+            return {
+              ...base,
+              message: `PayPal ${mode} credentials missing.`,
+              suggestedResolution: "Set PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET."
+            };
+          }
+          const t0 = Date.now();
+          const token = await paypalService.getAccessToken(mode);
+          base.latencyMs = Date.now() - t0;
+          base.lastOperation = `OAuth2 token verification (${mode})`;
+          const webhookId = paypalService.getWebhookId(mode);
+          if (!token) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "PAYPAL_AUTH_FAILED",
+              errorTitle: "PayPal OAuth Authentication Failed",
+              message: `Failed to obtain PayPal ${mode} access token.`,
+              suggestedResolution: "Check PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in PayPal Developer Dashboard.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          return {
+            ...base,
+            statusCode: webhookId ? "GREEN" : "YELLOW",
+            statusLabel: webhookId ? STATUS_LABELS.GREEN : STATUS_LABELS.YELLOW,
+            message: `PayPal (${mode}) OAuth2 authenticated (${base.latencyMs} ms). Webhook ID: ${webhookId ? "configured" : "missing"}.`
+          };
+        }
+
+        case "shipglobal": {
+          const baseUrl = cleanEnv(process.env.SHIPGLOBAL_BASE_URL || "https://v1.sandbox.shipglobal.in").replace(/\/+$/, "");
+          const user = cleanEnv(process.env.SHIPGLOBAL_USERNAME);
+          const pass = cleanEnv(process.env.SHIPGLOBAL_PASSWORD);
+          const sgImplementedHere = fs.existsSync(path.join(__dirname, "shipglobalService.js"));
+          if (!user || !pass) {
+            return {
+              ...base,
+              message: "ShipGlobal credentials are not configured.",
+              suggestedResolution: "Configure SHIPGLOBAL_USERNAME, SHIPGLOBAL_PASSWORD, and SHIPGLOBAL_BASE_URL."
+            };
+          }
+          if (!sgImplementedHere) {
+            return {
+              ...base,
+              statusCode: "BLUE",
+              statusLabel: STATUS_LABELS.BLUE,
+              verificationType: "Codebase & Config Inspection",
+              lastOperation: "Environment & branch integration check",
+              message: "ShipGlobal environment variables present; live service module sits on feat/shipglobal-sandbox (not active in current production build).",
+              maintenanceWarning: "Sandbox module staged on separate branch."
+            };
+          }
+          const { response, latencyMs } = await fetchWithTimeout(
+            `${baseUrl}/apiv1/rates/calculate`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+                Username: user,
+                Password: pass
+              },
+              body: JSON.stringify({ package_weight: "0.02", country_iso_code_2: "GB", postcode: "AB32" })
+            },
+            8000
+          );
+          base.latencyMs = latencyMs;
+          base.lastOperation = "POST /apiv1/rates/calculate (probe)";
+          if (response.status === 401 || response.status === 403) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "SHIPGLOBAL_EA_401",
+              errorTitle: "ShipGlobal Authentication Rejected",
+              message: `ShipGlobal returned HTTP ${response.status}.`,
+              suggestedResolution: "Verify sandbox account credentials and API activation with ShipGlobal support.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          return {
+            ...base,
+            statusCode: response.ok ? "GREEN" : "YELLOW",
+            statusLabel: response.ok ? STATUS_LABELS.GREEN : STATUS_LABELS.YELLOW,
+            message: `ShipGlobal rate probe returned HTTP ${response.status}.`
+          };
+        }
+
+        case "shiprocket": {
+          const st = shiprocketService.getStatus();
+          base.verificationType = st.isConfigured ? "Config + Auth Status" : "Static Config Check";
+          base.lastOperation = "shiprocketService.getStatus()";
+          if (!st.isConfigured) {
+            return {
+              ...base,
+              statusCode: "GREY",
+              statusLabel: STATUS_LABELS.GREY,
+              message: "Shiprocket credentials are not configured in server environment.",
+              suggestedResolution: "Set SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD when enabling Shiprocket dispatch."
+            };
+          }
+          return {
+            ...base,
+            statusCode: st.integrationStatus === "AUTH_FAILED" ? "RED" : "GREEN",
+            statusLabel: st.integrationStatus === "AUTH_FAILED" ? STATUS_LABELS.RED : STATUS_LABELS.GREEN,
+            message: `Shiprocket status: ${st.integrationStatus}`
+          };
+        }
+
+        case "dhl": {
+          base.verificationType = "Codebase & Config Inspection";
+          base.lastOperation = "Credentials & SDK discovery";
+          const hasDhl = Boolean(cleanEnv(process.env.DHL_API_KEY) && cleanEnv(process.env.DHL_API_SECRET));
+          return {
+            ...base,
+            statusCode: hasDhl ? "YELLOW" : "GREY",
+            statusLabel: hasDhl ? STATUS_LABELS.YELLOW : STATUS_LABELS.GREY,
+            message: hasDhl
+              ? "DHL credentials set, but MyDHL REST adapter is not wired into runtime routes."
+              : "DHL Express / MyDHL API is not configured or implemented (carrier labels appear in product metadata only).",
+            suggestedResolution: "Obtain MyDHL API credentials before building automated DHL dispatch."
+          };
+        }
+
+        case "email_smtp": {
+          const diag = emailService.getDiagnostics();
+          base.verificationType = "Transport Configuration Check";
+          base.lastOperation = "emailService.getDiagnostics()";
+          if (!diag.configured) {
+            return {
+              ...base,
+              statusCode: "GREY",
+              statusLabel: STATUS_LABELS.GREY,
+              message: "No standalone SMTP/Resend/SendGrid keys configured (customer auth recovery uses Supabase/Firebase Email).",
+              suggestedResolution: "Configure SMTP_HOST/SMTP_USER or RESEND_API_KEY for independent transactional emails."
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Configured email transport: ${diag.provider.toUpperCase()} (${diag.smtpHost || "API"}).`
+          };
+        }
+
+        case "vercel_github": {
+          const tlsInfo = await checkTlsCertificate("drmedex.vercel.app");
+          const liveHealth = await fetchWithTimeout("https://drmedex.vercel.app/api/health", {}, 8000).catch((e) => ({
+            response: null,
+            error: redactSecrets(e.message),
+            latencyMs: null
+          }));
+          const ghRes = await fetchWithTimeout(
+            "https://api.github.com/repos/shivanshnarain/Dr.medex/commits/main",
+            { headers: { Accept: "application/vnd.github+json", "User-Agent": "DR-MEDEX-Monitor" } },
+            8000
+          ).catch(() => null);
+
+          base.latencyMs = liveHealth.latencyMs || tlsInfo.latencyMs;
+          base.lastOperation = "Live /api/health + TLS Cert + GitHub main HEAD";
+
+          if (tlsInfo.ok) {
+            base.expiry = {
+              available: true,
+              expiresAt: tlsInfo.validToIso,
+              daysRemaining: tlsInfo.daysRemaining,
+              issuer: tlsInfo.issuer,
+              label: `SSL valid until ${tlsInfo.validToIso?.slice(0, 10)} (${tlsInfo.daysRemaining}d remaining)`
+            };
+          }
+
+          let remoteSha = null;
+          if (ghRes?.response?.ok) {
+            const ghData = await ghRes.response.json().catch(() => null);
+            remoteSha = ghData?.sha ? ghData.sha.slice(0, 7) : null;
+          }
+          const deployedSha = cleanEnv(process.env.VERCEL_GIT_COMMIT_SHA).slice(0, 7) || null;
+          const liveOk = Boolean(liveHealth?.response?.ok);
+
+          if (!liveOk) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: liveHealth?.response ? `VERCEL_HTTP_${liveHealth.response.status}` : "VERCEL_UNREACHABLE",
+              errorTitle: "Production API Health Endpoint Failed",
+              message: `https://drmedex.vercel.app/api/health returned ${liveHealth?.response?.status || liveHealth?.error || "unreachable"}.`,
+              suggestedResolution: "Check Vercel deployment logs, serverless runtime cold starts, and environment variables.",
+              requiresDeveloperIntervention: true
+            };
+          }
+
+          if (tlsInfo.ok && tlsInfo.daysRemaining !== null && tlsInfo.daysRemaining <= settings.criticalExpiryDays) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "SSL_EXPIRY_CRITICAL",
+              errorTitle: "SSL Certificate Expiring Soon",
+              message: `SSL expires in ${tlsInfo.daysRemaining} days.`,
+              suggestedResolution: "Renew SSL certificate or check Vercel/DNS automatic renewal.",
+              requiresDeveloperIntervention: true
+            };
+          }
+
+          return {
+            ...base,
+            statusCode: tlsInfo.ok && tlsInfo.daysRemaining <= settings.expiryWarningDays ? "YELLOW" : "GREEN",
+            statusLabel: tlsInfo.ok && tlsInfo.daysRemaining <= settings.expiryWarningDays ? STATUS_LABELS.YELLOW : STATUS_LABELS.GREEN,
+            message: `Production API HTTP 200${remoteSha ? ` · GitHub main ${remoteSha}` : ""}${deployedSha ? ` · Deployed ${deployedSha}` : ""}.`
+          };
+        }
+
+        case "web_push": {
+          const vapid = notificationService.initVapidKeys?.();
+          base.verificationType = "Key & Collection Check";
+          base.lastOperation = "notificationService.initVapidKeys()";
+          if (!vapid?.publicKey) {
+            return {
+              ...base,
+              statusCode: "YELLOW",
+              statusLabel: STATUS_LABELS.YELLOW,
+              message: "VAPID public key unavailable.",
+              suggestedResolution: "Configure VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY."
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: "Web Push VAPID keypair active."
+          };
+        }
+
+        default:
+          return base;
+      }
+    } catch (err) {
+      return {
+        ...base,
+        statusCode: "RED",
+        statusLabel: STATUS_LABELS.RED,
+        errorCode: "CHECK_EXCEPTION",
+        errorTitle: `${def.name} Probe Exception`,
+        message: redactSecrets(err.message || err),
+        suggestedResolution: "Inspect server logs and verify provider configuration.",
+        requiresDeveloperIntervention: true
+      };
+    }
+  }
+
+  /**
+   * Run health check with safe bounded exponential-backoff retry for transient errors.
+   */
+  async checkProvider(providerId, { trigger = "manual", triggeredBy = "Admin" } = {}) {
+    const settings = await this.getSettings();
+    let result = await this._runSingleCheckRaw(providerId, settings);
+
+    if (this._isTransientFailure(result)) {
+      const delays = [250, 600];
+      for (let i = 0; i < delays.length; i++) {
+        await new Promise((r) => setTimeout(r, delays[i]));
+        const retryResult = await this._runSingleCheckRaw(providerId, settings);
+        await this._recordRecoveryAttempt({
+          providerId,
+          attempt: i + 1,
+          initialError: result.errorCode || "TRANSIENT",
+          recovered: retryResult.statusCode === "GREEN" || retryResult.statusCode === "BLUE",
+          resultingStatus: retryResult.statusCode,
+          attemptedAt: new Date().toISOString()
+        });
+        result = retryResult;
+        if (!this._isTransientFailure(result)) {
+          result.recoveredAutomatically = true;
+          break;
+        }
+      }
+    }
+
+    await this._persistProviderResult(result, { trigger, triggeredBy });
+    return result;
+  }
+
+  async _recordRecoveryAttempt(entry) {
+    inMemoryRecovery.unshift(entry);
+    if (inMemoryRecovery.length > 100) inMemoryRecovery.length = 100;
+    const db = await this._getDb();
+    if (db) {
+      await db.collection(RECOVERY_COLLECTION).insertOne(entry).catch(() => {});
+    }
+  }
+
+  async _persistProviderResult(result, { trigger, triggeredBy }) {
+    const prev = inMemoryRegistry.get(result.id);
+    const enriched = {
+      ...result,
+      lastSuccessAt: result.statusCode === "GREEN" || result.statusCode === "BLUE" ? result.checkedAt : prev?.lastSuccessAt || null,
+      lastErrorAt: result.statusCode === "RED" || result.statusCode === "YELLOW" ? result.checkedAt : prev?.lastErrorAt || null,
+      trigger,
+      triggeredBy
+    };
+    inMemoryRegistry.set(result.id, enriched);
+
+    const db = await this._getDb();
+    if (db) {
+      const existingDoc = await db.collection(REGISTRY_COLLECTION).findOne({ id: result.id }).catch(() => null);
+      if (result.statusCode === "GREEN" || result.statusCode === "BLUE") {
+        enriched.lastSuccessAt = result.checkedAt;
+        enriched.lastErrorAt = existingDoc?.lastErrorAt || enriched.lastErrorAt;
+      } else if (result.statusCode === "RED" || result.statusCode === "YELLOW") {
+        enriched.lastSuccessAt = existingDoc?.lastSuccessAt || enriched.lastSuccessAt;
+        enriched.lastErrorAt = result.checkedAt;
+      }
+      await db.collection(REGISTRY_COLLECTION).updateOne({ id: result.id }, { $set: enriched }, { upsert: true }).catch(() => {});
+    }
+
+    if (result.statusCode === "RED" || (result.statusCode === "YELLOW" && result.errorCode)) {
+      await this._recordIncident(enriched, db);
+    } else if (result.statusCode === "GREEN" || result.statusCode === "BLUE") {
+      await this._autoResolveProviderIncidents(result.id, db);
+    }
+  }
+
+  async _recordIncident(resItem, db) {
+    const severity = resItem.statusCode === "RED" ? "critical" : "warning";
+    const errorCode = resItem.errorCode || "PROVIDER_ERROR";
+    const incidentKey = `${resItem.id}:${errorCode}`;
+    const now = resItem.checkedAt;
+
+    const existingMem = inMemoryIncidents.get(incidentKey);
+    const baseMem = {
+      incidentId: existingMem?.incidentId || `inc_${crypto.randomBytes(6).toString("hex")}`,
+      providerId: resItem.id,
+      providerName: resItem.name,
+      category: resItem.category,
+      environment: resItem.environment,
+      errorCode,
+      errorTitle: resItem.errorTitle || `${resItem.name} Issue`,
+      message: redactSecrets(resItem.message),
+      affectedOperation: resItem.lastOperation,
+      severity,
+      status: "open",
+      occurrences: (existingMem?.occurrences || 0) + 1,
+      firstSeenAt: existingMem?.firstSeenAt || now,
+      latestOccurrenceAt: now,
+      suggestedResolution: resItem.suggestedResolution || "Review provider dashboard & configuration.",
+      requiresDeveloperIntervention: Boolean(resItem.requiresDeveloperIntervention)
+    };
+    inMemoryIncidents.set(incidentKey, baseMem);
+
+    if (db) {
+      const existing = await db.collection(INCIDENTS_COLLECTION).findOne({
+        providerId: resItem.id,
+        errorCode,
+        status: { $ne: "resolved" }
+      }).catch(() => null);
+
+      if (existing) {
+        await db.collection(INCIDENTS_COLLECTION).updateOne(
+          { _id: existing._id },
+          {
+            $set: {
+              message: baseMem.message,
+              severity,
+              environment: resItem.environment,
+              latestOccurrenceAt: now,
+              requiresDeveloperIntervention: Boolean(resItem.requiresDeveloperIntervention),
+              suggestedResolution: baseMem.suggestedResolution
+            },
+            $inc: { occurrences: 1 }
+          }
+        ).catch(() => {});
+      } else {
+        await db.collection(INCIDENTS_COLLECTION).insertOne(baseMem).catch(() => {});
+      }
+    }
+  }
+
+  async _autoResolveProviderIncidents(providerId, db) {
+    for (const [key, inc] of inMemoryIncidents.entries()) {
+      if (inc.providerId === providerId && inc.status !== "resolved") {
+        inMemoryIncidents.set(key, { ...inc, status: "resolved", resolvedAt: new Date().toISOString() });
+      }
+    }
+    if (db) {
+      await db.collection(INCIDENTS_COLLECTION).updateMany(
+        { providerId, status: { $ne: "resolved" } },
+        { $set: { status: "resolved", resolvedAt: new Date().toISOString(), resolvedBy: "Auto-Recovery" } }
+      ).catch(() => {});
+    }
+  }
+
+  /**
+   * Execute health checks across all 14 discovered providers.
+   */
+  async runAllHealthChecks({ trigger = "manual", triggeredBy = "Admin" } = {}) {
+    const start = Date.now();
+    const defs = getProviderDefinitions();
+    const results = await Promise.all(defs.map((d) => this.checkProvider(d.id, { trigger, triggeredBy })));
+    const durationMs = Date.now() - start;
+
+    const counts = this.summarizeCounts(results);
+    const historyRecord = {
+      runId: `chk_${crypto.randomBytes(6).toString("hex")}`,
+      checkedAt: new Date().toISOString(),
+      trigger,
+      triggeredBy,
+      durationMs,
+      counts,
+      providerStatuses: results.map((r) => ({
+        providerId: r.id,
+        name: r.name,
+        statusCode: r.statusCode,
+        latencyMs: r.latencyMs
+      }))
+    };
+
+    inMemoryHistory.unshift(historyRecord);
+    if (inMemoryHistory.length > 200) inMemoryHistory.length = 200;
+
+    const db = await this._getDb();
+    if (db) {
+      await db.collection(HISTORY_COLLECTION).insertOne(historyRecord).catch(() => {});
+    }
+
+    return { results, historyRecord, counts };
+  }
+
+  /**
+   * Idempotent 24-hour guard used by daily cron / server scheduler.
+   */
+  async runDailyScheduledCheckIfDue({ force = false, trigger = "scheduled_daily_cron", triggeredBy = "Daily Scheduler" } = {}) {
+    if (this._dailyCheckRunning) {
+      return { skipped: true, reason: "already_running" };
+    }
+    const settings = await this.getSettings();
+    if (!force && !settings.dailyMonitoringEnabled) {
+      return { skipped: true, reason: "disabled_in_settings" };
+    }
+    this._dailyCheckRunning = true;
+    try {
+      const history = await this.getHistory({ limit: 1 });
+      const latest = history[0];
+      if (!force && latest?.checkedAt) {
+        const ageMs = Date.now() - Date.parse(latest.checkedAt);
+        if (ageMs < 20 * 3600 * 1000) {
+          return { skipped: true, reason: "already_checked_today", latestRunAt: latest.checkedAt };
+        }
+      }
+      const run = await this.runAllHealthChecks({ trigger, triggeredBy });
+      return {
+        skipped: false,
+        runId: run.historyRecord.runId,
+        checkedAt: run.historyRecord.checkedAt,
+        durationMs: run.historyRecord.durationMs,
+        counts: run.counts
+      };
+    } finally {
+      this._dailyCheckRunning = false;
+    }
+  }
+
+  summarizeCounts(integrations = []) {
+    return {
+      total: integrations.length,
+      operational: integrations.filter((i) => i.statusCode === "GREEN").length,
+      degraded: integrations.filter((i) => i.statusCode === "YELLOW").length,
+      failed: integrations.filter((i) => i.statusCode === "RED").length,
+      notConfigured: integrations.filter((i) => i.statusCode === "GREY").length,
+      maintenance: integrations.filter((i) => i.statusCode === "BLUE").length
+    };
+  }
+
+  async getIntegrationsList() {
+    const defs = getProviderDefinitions();
+    const db = await this._getDb();
+    let dbDocs = [];
+    if (db) {
+      dbDocs = await db.collection(REGISTRY_COLLECTION).find({}).toArray().catch(() => []);
+    }
+    const byId = new Map(dbDocs.map((d) => [d.id, d]));
+
+    // If cold server with no persisted records yet, run an initial safe discovery sweep once
+    if (byId.size === 0 && inMemoryRegistry.size === 0) {
+      const initial = await this.runAllHealthChecks({ trigger: "initial_discovery", triggeredBy: "System Boot" });
+      return initial.results;
+    }
+
+    return defs.map((def) => {
+      const stored = byId.get(def.id) || inMemoryRegistry.get(def.id);
+      if (stored) {
+        const { _id, ...clean } = stored;
+        return clean;
+      }
+      const envFlags = getEnvVarStatus(def.envVars);
+      const presentCount = envFlags.filter((e) => e.present).length;
+      return {
+        id: def.id,
+        name: def.name,
+        category: def.category,
+        environment: def.environment,
+        description: def.description,
+        envVars: envFlags,
+        configCompleteness: def.envVars.length ? Math.round((presentCount / def.envVars.length) * 100) : 100,
+        statusCode: presentCount > 0 ? "YELLOW" : "GREY",
+        statusLabel: presentCount > 0 ? STATUS_LABELS.YELLOW : STATUS_LABELS.GREY,
+        message: "Awaiting health check.",
+        quota: { available: false, label: "Manual Verification Required" },
+        expiry: { available: false, label: "Manual Verification Required" }
+      };
+    });
+  }
+
+  async getHistory({ limit = 30 } = {}) {
+    const cleanLimit = Math.min(100, Math.max(1, Number(limit) || 30));
+    const db = await this._getDb();
+    if (db) {
+      const rows = await db
+        .collection(HISTORY_COLLECTION)
+        .find({})
+        .sort({ checkedAt: -1 })
+        .limit(cleanLimit)
+        .toArray()
+        .catch(() => []);
+      if (rows.length > 0) {
+        return rows.map(({ _id, ...rest }) => rest);
+      }
+    }
+    return inMemoryHistory.slice(0, cleanLimit);
+  }
+
+  async getIncidents({ provider, severity, status, environment, search } = {}) {
+    const db = await this._getDb();
+    let list = Array.from(inMemoryIncidents.values());
+    if (db) {
+      const rows = await db
+        .collection(INCIDENTS_COLLECTION)
+        .find({})
+        .sort({ latestOccurrenceAt: -1 })
+        .limit(200)
+        .toArray()
+        .catch(() => []);
+      if (rows.length > 0 || inMemoryIncidents.size === 0) {
+        list = rows.map(({ _id, ...rest }) => rest);
+      }
+    }
+
+    return list.filter((item) => {
+      if (provider && provider !== "all" && item.providerId !== provider) return false;
+      if (severity && severity !== "all" && item.severity !== severity) return false;
+      if (status && status !== "all" && item.status !== status) return false;
+      if (environment && environment !== "all" && !String(item.environment || "").toLowerCase().includes(environment.toLowerCase())) return false;
+      if (search && search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = `${item.providerName} ${item.errorTitle} ${item.errorCode} ${item.message}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  async updateIncidentStatus(incidentId, status, adminActor = "Admin") {
+    if (!["open", "acknowledged", "resolved"].includes(status)) {
+      throw new Error("Invalid incident status.");
+    }
+    const now = new Date().toISOString();
+    for (const [k, v] of inMemoryIncidents.entries()) {
+      if (v.incidentId === incidentId) {
+        inMemoryIncidents.set(k, { ...v, status, updatedAt: now, updatedBy: adminActor });
+      }
+    }
+    const db = await this._getDb();
+    if (db) {
+      await db.collection(INCIDENTS_COLLECTION).updateOne(
+        { incidentId },
+        { $set: { status, updatedAt: now, updatedBy: adminActor } }
+      );
+    }
+    return { success: true, incidentId, status, updatedAt: now };
+  }
+
+  async getRecoveryAttempts(limit = 30) {
+    const cleanLimit = Math.min(100, Math.max(1, Number(limit) || 30));
+    const db = await this._getDb();
+    if (db) {
+      const rows = await db.collection(RECOVERY_COLLECTION).find({}).sort({ attemptedAt: -1 }).limit(cleanLimit).toArray().catch(() => []);
+      if (rows.length > 0) return rows.map(({ _id, ...rest }) => rest);
+    }
+    return inMemoryRecovery.slice(0, cleanLimit);
+  }
+
+  async getOverview() {
+    const [integrations, history, incidents, settings, recoveryAttempts] = await Promise.all([
+      this.getIntegrationsList(),
+      this.getHistory({ limit: 30 }),
+      this.getIncidents({}),
+      this.getSettings(),
+      this.getRecoveryAttempts(25)
+    ]);
+
+    const counts = this.summarizeCounts(integrations);
+    const openIncidents = incidents.filter((i) => i.status === "open");
+    const developerAlerts = openIncidents.filter((i) => i.requiresDeveloperIntervention || i.severity === "critical");
+
+    // Aggregate genuine expiry & maintenance items (no invented expiry dates!)
+    const maintenanceItems = [];
+    for (const item of integrations) {
+      if (item.expiry?.available && typeof item.expiry.daysRemaining === "number") {
+        let state = "Healthy";
+        if (item.expiry.daysRemaining <= 0) state = "Expired";
+        else if (item.expiry.daysRemaining <= settings.criticalExpiryDays) state = `Expires in ${item.expiry.daysRemaining} days`;
+        else if (item.expiry.daysRemaining <= settings.expiryWarningDays) state = `Expires in ${item.expiry.daysRemaining} days`;
+        maintenanceItems.push({
+          providerId: item.id,
+          providerName: item.name,
+          kind: "SSL / Certificate Expiry",
+          badge: state,
+          verifiedByApi: true,
+          expiresAt: item.expiry.expiresAt,
+          daysRemaining: item.expiry.daysRemaining,
+          detail: item.expiry.label
+        });
+      } else if (item.id === "supabase") {
+        maintenanceItems.push({
+          providerId: "supabase",
+          providerName: "Supabase",
+          kind: "Migration & Owner-Reported Recovery Window",
+          badge: settings.supabaseRecoveryDeadlineVerified ? "Verified Deadline" : "Manual Verification Required",
+          verifiedByApi: Boolean(settings.supabaseRecoveryDeadlineVerified),
+          expiresAt: `${settings.supabaseOwnerRecoveryDeadline}T00:00:00+05:30`,
+          migrationTargetDate: settings.supabaseMigrationTargetDate,
+          daysRemaining: item.expiry?.daysRemaining ?? null,
+          migrationDaysRemaining: item.expiry?.migrationDaysRemaining ?? null,
+          detail: settings.supabaseDeadlineNote
+        });
+      }
+      if (item.quota?.available && typeof item.quota.usedPercent === "number" && item.quota.usedPercent >= settings.quotaWarningPercent) {
+        maintenanceItems.push({
+          providerId: item.id,
+          providerName: item.name,
+          kind: "Quota Approaching Limit",
+          badge: `Quota at ${item.quota.usedPercent}%`,
+          verifiedByApi: true,
+          detail: item.quota.label
+        });
+      }
+    }
+
+    return {
+      success: true,
+      generatedAt: new Date().toISOString(),
+      counts,
+      latestCheckAt: history[0]?.checkedAt || integrations[0]?.checkedAt || null,
+      developerMaintenanceRequired: developerAlerts.length > 0,
+      developerAlerts,
+      integrations,
+      openIncidentsCount: openIncidents.length,
+      incidents,
+      maintenanceItems,
+      history,
+      recoveryAttempts,
+      settings
+    };
+  }
+}
+
+module.exports = new IntegrationMonitorService();

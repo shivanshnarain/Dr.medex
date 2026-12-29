@@ -66,6 +66,7 @@ const AdminSettingsPage = safeLazy(() => import("./pages/AdminSystemPages").then
 const AdminAuditTrailPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminAuditTrailPage })));
 const AdminPayPalHealthPage = safeLazy(() => import("./pages/AdminPayPalHealthPage").then((m) => ({ default: m.AdminPayPalHealthPage })));
 const AdminMigrationPage = safeLazy(() => import("./pages/AdminMigrationPage").then((m) => ({ default: m.AdminMigrationPage })));
+const AdminIntegrationsPage = safeLazy(() => import("./pages/AdminIntegrationsPage").then((m) => ({ default: m.AdminIntegrationsPage })));
 
 function PageLoader() {
   return (
@@ -175,6 +176,7 @@ function AppContent() {
             <Route path="/admin/audit-logs" element={<AdminAuditTrailPage />} />
             <Route path="/admin/paypal-health" element={<AdminPayPalHealthPage />} />
             <Route path="/admin/migration" element={<AdminMigrationPage />} />
+            <Route path="/admin/integrations" element={<AdminIntegrationsPage />} />
 
             {/* 404 Fallback */}
             <Route path="*" element={<HomePage />} />

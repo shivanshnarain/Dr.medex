@@ -20,6 +20,7 @@ const razorpayService = require("../services/razorpayService");
 const paymentEligibilityService = require("../services/paymentEligibilityService");
 const siteSettingsService = require("../services/siteSettingsService");
 const authMigrationService = require("../services/authMigrationService");
+const integrationMonitorService = require("../services/integrationMonitorService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -2221,7 +2222,7 @@ router.post("/auth/record-login", async (req, res) => {
 });
 
 // Vercel Cron / Scheduled 30-Day Activity Cleanup & Daily FX Refresh Endpoint
-router.get("/cron/cleanup-activity", (req, res) => {
+router.get("/cron/cleanup-activity", async (req, res) => {
   // Protect with CRON_SECRET if configured
   const authHeader = req.headers.authorization;
   if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -2232,10 +2233,23 @@ router.get("/cron/cleanup-activity", (req, res) => {
   currencyService.syncLiveRates(true).catch(() => {});
 
   const result = supabaseService.cleanupExpiredActivity(30);
+  let monitorSummary = null;
+  try {
+    const sweep = await integrationMonitorService.runDailyScheduledCheckIfDue({
+      trigger: "scheduled_daily_cron",
+      triggeredBy: "Vercel Cron (00:00 UTC)"
+    });
+    monitorSummary = {
+      executed: !sweep.skipped,
+      counts: sweep.counts || null
+    };
+  } catch {}
+
   res.json({
     success: true,
-    message: "30-day login activity retention cleanup and daily FX sync completed successfully.",
-    ...result
+    message: "30-day login activity retention cleanup, FX sync, and daily integration health sweep completed.",
+    ...result,
+    integrationMonitor: monitorSummary
   });
 });
 

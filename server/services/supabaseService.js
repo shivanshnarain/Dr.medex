@@ -18,6 +18,17 @@ function cleanEnvVal(v, fallback = "") {
   return s;
 }
 
+function getSupabaseAdminConfig() {
+  const url = cleanEnvVal(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL, "").replace(/\/+$/, "");
+  const secretKey = cleanEnvVal(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY, "");
+  let host = "";
+  try {
+    host = url ? new URL(url).hostname : "";
+  } catch {}
+  const isPlaceholder = !host || host === "drmedex.supabase.co" || host === "placeholder.supabase.co";
+  return { url, secretKey, isUsable: Boolean(url && secretKey && !isPlaceholder) };
+}
+
 const SUPABASE_URL = cleanEnvVal(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL, "").replace(/\/+$/, "");
 const SUPABASE_SECRET_KEY = cleanEnvVal(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY, "");
 
@@ -176,16 +187,17 @@ class SupabaseService {
     const searchTerm = (search || "").trim().toLowerCase();
 
     // 1. Attempt live Supabase Auth Admin REST API fetch
-    if (SUPABASE_SECRET_KEY) {
+    const cfg = getSupabaseAdminConfig();
+    if (cfg.isUsable) {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 3500);
 
-        const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users?page=${pageNum}&per_page=${limitNum}`, {
+        const res = await fetch(`${cfg.url}/auth/v1/admin/users?page=${pageNum}&per_page=${limitNum}`, {
           method: "GET",
           headers: {
-            apikey: SUPABASE_SECRET_KEY,
-            Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+            apikey: cfg.secretKey,
+            Authorization: `Bearer ${cfg.secretKey}`,
             "Content-Type": "application/json"
           },
           signal: controller.signal
@@ -268,16 +280,17 @@ class SupabaseService {
   async getCustomerById(customerId) {
     if (!customerId) return null;
 
-    if (SUPABASE_SECRET_KEY) {
+    const cfg = getSupabaseAdminConfig();
+    if (cfg.isUsable) {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 3500);
 
-        const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${customerId}`, {
+        const res = await fetch(`${cfg.url}/auth/v1/admin/users/${customerId}`, {
           method: "GET",
           headers: {
-            apikey: SUPABASE_SECRET_KEY,
-            Authorization: `Bearer ${SUPABASE_SECRET_KEY}`
+            apikey: cfg.secretKey,
+            Authorization: `Bearer ${cfg.secretKey}`
           },
           signal: controller.signal
         });

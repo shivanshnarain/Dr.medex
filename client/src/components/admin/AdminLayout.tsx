@@ -27,7 +27,8 @@ import {
   Database,
   PanelLeftClose,
   PanelLeftOpen,
-  EyeOff
+  EyeOff,
+  AlertTriangle
 } from "lucide-react";
 import { useAdminAuth } from "../../context/AdminAuthContext";
 
@@ -251,6 +252,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [devMaintAlerts, setDevMaintAlerts] = useState<any[]>([]);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const mobileSearchContainerRef = useRef<HTMLDivElement>(null);
 
@@ -270,6 +272,28 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       navigate(`/account/signin?redirect=${returnUrl}`, { state: { from: location }, replace: true });
     }
   }, [isLoading, isAuthenticated, navigate, location]);
+
+  // Persistent Admin Notification Check for Developer Maintenance Required
+  useEffect(() => {
+    if (!isAuthenticated || location.pathname === "/admin/integrations") {
+      if (location.pathname === "/admin/integrations") setDevMaintAlerts([]);
+      return;
+    }
+    let cancelled = false;
+    adminFetch("/api/admin/integrations/overview")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json?.developerMaintenanceRequired && Array.isArray(json.developerAlerts)) {
+          setDevMaintAlerts(json.developerAlerts);
+        } else if (!cancelled) {
+          setDevMaintAlerts([]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, adminFetch, location.pathname]);
 
   // Debounced real-time global admin search
   useEffect(() => {
@@ -809,6 +833,30 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 <ShieldCheck size={16} className={isCurrentRoute("/admin/migration") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
                 <span className={isCollapsed ? "sr-only" : ""}>Auth Migration</span>
               </Link>
+
+              {/* API & Integration Center */}
+              <Link
+                to="/admin/integrations"
+                title="API & Integration Center"
+                onClick={() => setIsMobileSidebarOpen(false)}
+                className={`w-full flex items-center admin-touch-target ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "justify-between px-3 py-2.5"
+                } rounded-lg text-xs font-semibold transition-colors ${
+                  isCurrentRoute("/admin/integrations")
+                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
+                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <Sliders size={16} className={isCurrentRoute("/admin/integrations") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                  <span className={isCollapsed ? "sr-only" : ""}>API & Integration Center</span>
+                </div>
+                {!isCollapsed && devMaintAlerts.length > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-100 text-red-700 font-bold">
+                    {devMaintAlerts.length}
+                  </span>
+                )}
+              </Link>
             </nav>
           </div>
         </div>
@@ -1232,7 +1280,26 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
         {/* Main Page Content Body — Clean Neutral Surface */}
         <main className={`flex-1 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 lg:py-8 ${mainClassName || "bg-[#F8F9FA]"}`}>
-          <div className="max-w-[1600px] mx-auto min-w-0">
+          <div className="max-w-[1600px] mx-auto min-w-0 space-y-4">
+            {devMaintAlerts.length > 0 && (
+              <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+                <div className="flex items-start gap-2 text-red-800">
+                  <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold">Developer Maintenance Required: </span>
+                    <span>
+                      {devMaintAlerts[0]?.providerName} ({devMaintAlerts[0]?.errorTitle}). Contact developer to resolve and restore normal operation.
+                    </span>
+                  </div>
+                </div>
+                <Link
+                  to="/admin/integrations?tab=support"
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold text-[11px]"
+                >
+                  Open Integration Center
+                </Link>
+              </div>
+            )}
             {children}
           </div>
         </main>

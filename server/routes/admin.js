@@ -25,6 +25,7 @@ const paypalTestRunner = require("../services/paypalTestRunner");
 const razorpayService = require("../services/razorpayService");
 const siteSettingsService = require("../services/siteSettingsService");
 const authMigrationService = require("../services/authMigrationService");
+const integrationMonitorService = require("../services/integrationMonitorService");
 
 /**
  * Authentication Middleware
@@ -3703,6 +3704,169 @@ router.put("/auth-migration/maintenance-banner", requireAdmin, async (req, res) 
     res.json(updatedStatus);
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// =========================================================================
+// CENTRALIZED API & INTEGRATION MANAGEMENT CENTER (Protected by requireAdmin)
+// =========================================================================
+
+router.get("/integrations/overview", requireAdmin, async (req, res) => {
+  try {
+    const overview = await integrationMonitorService.getOverview();
+    res.json(overview);
+  } catch (err) {
+    res.status(500).json({ success: false, message: "Failed to load integration overview." });
+  }
+});
+
+router.post("/integrations/test-all", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const limit = integrationMonitorService.checkRateLimit(`test-all:${adminActor}`, 6, 60000);
+    if (!limit.allowed) {
+      return res.status(429).json({
+        success: false,
+        message: `Rate limit reached. Please wait ${limit.retryAfterSec}s before re-running full health checks.`
+      });
+    }
+    const run = await integrationMonitorService.runAllHealthChecks({
+      trigger: "manual_test_all",
+      triggeredBy: adminActor
+    });
+    const overview = await integrationMonitorService.getOverview();
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "TEST_ALL_INTEGRATIONS", null, {
+        runId: run.historyRecord.runId,
+        counts: run.counts
+      });
+    }
+    res.json({ success: true, run: run.historyRecord, overview });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message || "Failed to execute health checks." });
+  }
+});
+
+router.post("/integrations/:providerId/test", requireAdmin, async (req, res) => {
+  try {
+    const providerId = String(req.params.providerId || "").trim().toLowerCase();
+    if (!/^[a-z0-9_]+$/.test(providerId)) {
+      return res.status(400).json({ success: false, message: "Invalid provider identifier." });
+    }
+    const adminActor = req.admin?.email || "Admin";
+    const limit = integrationMonitorService.checkRateLimit(`test:${adminActor}:${providerId}`, 15, 60000);
+    if (!limit.allowed) {
+      return res.status(429).json({
+        success: false,
+        message: `Rate limit reached for ${providerId}. Try again in ${limit.retryAfterSec}s.`
+      });
+    }
+    const result = await integrationMonitorService.checkProvider(providerId, {
+      trigger: "manual_single",
+      triggeredBy: adminActor
+    });
+    const overview = await integrationMonitorService.getOverview();
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "TEST_SINGLE_INTEGRATION", providerId, {
+        statusCode: result.statusCode,
+        latencyMs: result.latencyMs
+      });
+    }
+    res.json({ success: true, result, overview });
+  } catch (err) {
+    const status = String(err.message || "").includes("Unknown integration") ? 404 : 500;
+    res.status(status).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/integrations/history", requireAdmin, async (req, res) => {
+  try {
+    const history = await integrationMonitorService.getHistory({ limit: req.query.limit });
+    res.json({ success: true, history });
+  } catch (err) {
+    res.status(500).json({ success: false, message: "Failed to load health-check history." });
+  }
+});
+
+router.get("/integrations/incidents", requireAdmin, async (req, res) => {
+  try {
+    const incidents = await integrationMonitorService.getIncidents({
+      provider: req.query.provider,
+      severity: req.query.severity,
+      status: req.query.status,
+      environment: req.query.environment,
+      search: req.query.search
+    });
+    res.json({ success: true, incidents });
+  } catch (err) {
+    res.status(500).json({ success: false, message: "Failed to load integration incidents." });
+  }
+});
+
+router.get("/integrations/incidents/export", requireAdmin, async (req, res) => {
+  try {
+    const format = String(req.query.format || "csv").toLowerCase();
+    const incidents = await integrationMonitorService.getIncidents({
+      provider: req.query.provider,
+      severity: req.query.severity,
+      status: req.query.status
+    });
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "EXPORT_INTEGRATION_INCIDENTS", null, {
+        format,
+        count: incidents.length
+      });
+    }
+    if (format === "json") {
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Content-Disposition", `attachment; filename="drmedex-incidents-${new Date().toISOString().slice(0, 10)}.json"`);
+      return res.send(JSON.stringify({ exportedAt: new Date().toISOString(), incidents }, null, 2));
+    }
+    const headers = ["Incident ID", "Provider", "Severity", "Status", "Environment", "Error Code", "Title", "Occurrences", "Latest Occurrence", "Message", "Recommended Action"];
+    const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = incidents.map((i) =>
+      [i.incidentId, i.providerName, i.severity, i.status, i.environment, i.errorCode, i.errorTitle, i.occurrences, i.latestOccurrenceAt, i.message, i.suggestedResolution]
+        .map(escapeCsv)
+        .join(",")
+    );
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="drmedex-incidents-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.send([headers.join(","), ...rows].join("\n"));
+  } catch (err) {
+    res.status(500).json({ success: false, message: "Failed to export error report." });
+  }
+});
+
+router.put("/integrations/incidents/:incidentId", requireAdmin, async (req, res) => {
+  try {
+    const incidentId = String(req.params.incidentId || "").trim();
+    const { status } = req.body || {};
+    const adminActor = req.admin?.email || "Admin";
+    const result = await integrationMonitorService.updateIncidentStatus(incidentId, status, adminActor);
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "UPDATE_INTEGRATION_INCIDENT", incidentId, { status });
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/integrations/settings", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const settings = await integrationMonitorService.updateSettings(req.body || {}, adminActor);
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "UPDATE_INTEGRATION_SETTINGS", null, {
+        expiryWarningDays: settings.expiryWarningDays,
+        quotaWarningPercent: settings.quotaWarningPercent,
+        supabaseMigrationTargetDate: settings.supabaseMigrationTargetDate
+      });
+    }
+    const overview = await integrationMonitorService.getOverview();
+    res.json({ success: true, settings, overview });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
   }
 });
 

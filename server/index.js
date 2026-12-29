@@ -58,10 +58,19 @@ module.exports = app;
 
 // Start Server if executed directly
 if (require.main === module) {
+  const integrationMonitorService = require("./services/integrationMonitorService");
   const server = app.listen(PORT, () => {
     console.log(`[DR.MEDEX Global] REST API Server running on port ${PORT}`);
     console.log(`[DR.MEDEX Global] Base currency: INR | Live FX Multi-currency engine active`);
   });
+
+  // Daily server-side automated health monitoring sweep (idempotent 24h guard)
+  const DAILY_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  setInterval(() => {
+    integrationMonitorService
+      .runDailyScheduledCheckIfDue({ trigger: "scheduled_daily_server", triggeredBy: "Express Daily Scheduler" })
+      .catch(() => {});
+  }, DAILY_CHECK_INTERVAL_MS).unref();
 
   server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {

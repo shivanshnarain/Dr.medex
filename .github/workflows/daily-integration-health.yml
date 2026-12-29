@@ -1,0 +1,45 @@
+name: DR.MEDEX Daily API & Integration Health Check
+
+on:
+  schedule:
+    # Runs once daily at 02:30 UTC (08:00 IST) independently of browser sessions or Vercel plan cron quotas
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  daily-health-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Production Public Health & Auth Provider Readiness
+        run: |
+          set -euo pipefail
+          HEALTH_STATUS=$(curl -sS -o /tmp/health.json -w "%{http_code}" "https://drmedex.vercel.app/api/health")
+          echo "GET /api/health -> HTTP $HEALTH_STATUS"
+          if [ "$HEALTH_STATUS" != "200" ]; then
+            cat /tmp/health.json || true
+            exit 1
+          fi
+
+          CFG_STATUS=$(curl -sS -o /tmp/provider_cfg.json -w "%{http_code}" "https://drmedex.vercel.app/api/auth/provider-config")
+          echo "GET /api/auth/provider-config -> HTTP $CFG_STATUS"
+          if [ "$CFG_STATUS" != "200" ]; then
+            cat /tmp/provider_cfg.json || true
+            exit 1
+          fi
+
+      - name: Trigger Authenticated Daily Server Integration Sweep (if CRON_SECRET set)
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -n "${CRON_SECRET:-}" ]; then
+            CRON_CODE=$(curl -sS -o /tmp/cron.json -w "%{http_code}" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              "https://drmedex.vercel.app/api/cron/cleanup-activity")
+            echo "GET /api/cron/cleanup-activity -> HTTP $CRON_CODE"
+            [ "$CRON_CODE" = "200" ]
+          else
+            echo "CRON_SECRET repository secret not configured; relied on Vercel Cron 00:00 UTC schedule and verified public availability above."
+          fi

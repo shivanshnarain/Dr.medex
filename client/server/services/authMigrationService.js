@@ -11,7 +11,6 @@
 
 const fs = require("fs");
 const path = require("path");
-const { getAuth } = require("firebase-admin/auth");
 const { getClient } = require("./mongoService");
 const firestoreService = require("./firestoreService");
 const supabaseService = require("./supabaseService");
@@ -280,6 +279,39 @@ class AuthMigrationService {
   }
 
   /**
+   * Lazy-load firebase-admin/auth so cold starts never fail on Node CJS/ESM boundaries
+   * (firebase-admin/auth -> jwks-rsa -> jose).
+   */
+  async _getFirebaseAuth() {
+    try {
+      try {
+        firestoreService.getFirestoreDb();
+      } catch {}
+
+      let mod;
+      try {
+        mod = require("firebase-admin/auth");
+      } catch (reqErr) {
+        if (reqErr && reqErr.code === "ERR_REQUIRE_ESM") {
+          mod = await import("firebase-admin/auth");
+        } else {
+          throw reqErr;
+        }
+      }
+
+      if (!mod || typeof mod.getAuth !== "function") {
+        return { auth: null, error: "firebase-admin/auth getAuth helper unavailable." };
+      }
+      return { auth: mod.getAuth(), error: null };
+    } catch (err) {
+      return {
+        auth: null,
+        error: String(err?.message || err || "Failed to initialize Firebase Admin Auth.")
+      };
+    }
+  }
+
+  /**
    * Non-destructive probe of Firebase Admin Auth + Cloud Firestore.
    * Uses existing Firebase project ("drmedex") with zero paid calls.
    */
@@ -290,7 +322,9 @@ class AuthMigrationService {
 
     const result = {
       projectId: cleanString(process.env.FIREBASE_PROJECT_ID, "drmedex"),
+      nodeVersion: process.version,
       adminInitialized: false,
+      authModuleLoaded: false,
       authEnabled: false,
       authCode: null,
       authError: null,
@@ -314,19 +348,27 @@ class AuthMigrationService {
     }
 
     if (result.adminInitialized) {
-      try {
-        const auth = getAuth();
-        const usersList = await auth.listUsers(10);
-        result.authEnabled = true;
-        result.authUserCountSample = Array.isArray(usersList?.users) ? usersList.users.length : 0;
-      } catch (err) {
+      const { auth, error: authLoadError } = await this._getFirebaseAuth();
+      if (!auth) {
+        result.authModuleLoaded = false;
         result.authEnabled = false;
-        result.authCode = err.code || "auth/unknown";
-        if (err.code === "auth/configuration-not-found") {
-          result.authError =
-            "Firebase Authentication is not enabled yet in Firebase Console (Authentication → Get Started → enable Email/Password sign-in provider).";
-        } else {
-          result.authError = String(err.message || err);
+        result.authCode = "auth/sdk-unavailable";
+        result.authError = authLoadError || "Firebase Admin Auth SDK failed to load on current Node runtime.";
+      } else {
+        result.authModuleLoaded = true;
+        try {
+          const usersList = await auth.listUsers(10);
+          result.authEnabled = true;
+          result.authUserCountSample = Array.isArray(usersList?.users) ? usersList.users.length : 0;
+        } catch (err) {
+          result.authEnabled = false;
+          result.authCode = err.code || "auth/unknown";
+          if (err.code === "auth/configuration-not-found") {
+            result.authError =
+              "Firebase Authentication is not enabled yet in Firebase Console (Authentication → Get Started → enable Email/Password sign-in provider).";
+          } else {
+            result.authError = String(err.message || err);
+          }
         }
       }
     }
@@ -593,10 +635,11 @@ class AuthMigrationService {
         id: "firebase_token_verification",
         label: "Backend Firebase ID Token Verification",
         critical: true,
-        passed: Boolean(probe.adminInitialized && typeof getAuth === "function"),
-        detail: probe.adminInitialized
-          ? "Firebase Admin verifyIdToken() ready for /api/auth/firebase-sync."
-          : "Requires initialized Firebase Admin SDK."
+        passed: Boolean(probe.adminInitialized && probe.authModuleLoaded),
+        detail:
+          probe.adminInitialized && probe.authModuleLoaded
+            ? `Firebase Admin verifyIdToken() ready for /api/auth/firebase-sync (Node ${probe.nodeVersion}).`
+            : probe.authError || "Requires initialized Firebase Admin SDK."
       },
       {
         id: "customer_uid_mappings",
@@ -765,12 +808,12 @@ class AuthMigrationService {
       let errorMsg = null;
 
       if (!dryRun && provisionInFirebase) {
-        if (!probe.authEnabled) {
+        const { auth, error: authLoadError } = await this._getFirebaseAuth();
+        if (!probe.authEnabled || !auth) {
           status = "failed";
-          errorMsg = probe.authError || "Firebase Authentication is not enabled in Firebase Console.";
+          errorMsg = probe.authError || authLoadError || "Firebase Authentication is not enabled in Firebase Console.";
         } else {
           try {
-            const auth = getAuth();
             let fbUser = null;
             try {
               fbUser = await auth.getUserByEmail(cand.email);
@@ -851,7 +894,11 @@ class AuthMigrationService {
 
     let decoded;
     try {
-      decoded = await getAuth().verifyIdToken(idToken);
+      const { auth, error: authLoadError } = await this._getFirebaseAuth();
+      if (!auth) {
+        throw new Error(authLoadError || "Firebase Admin Auth SDK is unavailable.");
+      }
+      decoded = await auth.verifyIdToken(idToken);
     } catch (err) {
       throw new Error(err.message || "Invalid or expired Firebase ID token.");
     }
@@ -943,12 +990,12 @@ class AuthMigrationService {
       detail: ""
     };
 
-    if (!probe.authEnabled) {
-      const msg = probe.authError || "Firebase Authentication is not enabled in Firebase Console.";
+    const { auth, error: authLoadError } = await this._getFirebaseAuth();
+    if (!probe.authEnabled || !auth) {
+      const msg = probe.authError || authLoadError || "Firebase Authentication is not enabled in Firebase Console.";
       resetResult.detail = msg;
       verifyResult.detail = msg;
     } else {
-      const auth = getAuth();
       try {
         await auth.getUserByEmail(cleanEmail).catch(async (err) => {
           if (err.code === "auth/user-not-found") {
