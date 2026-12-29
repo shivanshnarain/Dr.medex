@@ -502,7 +502,8 @@ export const supabase = {
         // 1. Direct Supabase Auth Password Recovery (only when project URL is a real Supabase endpoint)
         if (isUsableLiveSupabaseConfig()) {
           try {
-            const res = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
+            const recoverUrl = `${SUPABASE_URL}/auth/v1/recover?redirect_to=${encodeURIComponent(targetRedirect)}`;
+            const res = await fetch(recoverUrl, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -653,46 +654,52 @@ export const supabase = {
           body.email = cleanEmail;
         }
 
-        try {
-          const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              apikey: SUPABASE_ANON_KEY,
-              Authorization: `Bearer ${session.access_token}`
-            },
-            body: JSON.stringify(body)
-          });
+        if (isUsableLiveSupabaseConfig()) {
+          try {
+            const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                apikey: SUPABASE_ANON_KEY,
+                Authorization: `Bearer ${session.access_token}`
+              },
+              body: JSON.stringify(body)
+            });
 
-          const resData = await res.json().catch(() => ({}));
-          if (res.ok) {
-            const updatedUser: SupabaseUser = {
-              ...session.user,
-              ...resData,
-              email: resData.email || (resData.new_email ? session.user.email : cleanEmail || session.user.email),
-              new_email: resData.new_email || undefined,
-              user_metadata: {
-                ...session.user.user_metadata,
-                ...(data || {})
-              }
-            };
+            const resData = await res.json().catch(() => ({}));
+            if (res.ok) {
+              const updatedUser: SupabaseUser = {
+                ...session.user,
+                ...resData,
+                email: resData.email || (resData.new_email ? session.user.email : cleanEmail || session.user.email),
+                new_email: resData.new_email || undefined,
+                user_metadata: {
+                  ...session.user.user_metadata,
+                  ...(data || {})
+                }
+              };
 
-            const updatedSession: SupabaseSession = {
-              ...session,
-              user: updatedUser
-            };
+              const updatedSession: SupabaseSession = {
+                ...session,
+                user: updatedUser
+              };
 
-            setStoredSession(updatedSession);
-            notifyListeners("USER_UPDATED", updatedSession);
-            return { data: { user: updatedUser }, error: null };
-          } else {
-            const msg = resData.error_description || resData.msg || resData.message;
-            if (msg) {
-              return { data: null, error: { message: msg, status: res.status } };
+              setStoredSession(updatedSession);
+              notifyListeners("USER_UPDATED", updatedSession);
+              return { data: { user: updatedUser }, error: null };
+            }
+
+            const msg = resData.error_description || resData.msg || resData.message || `Failed to update user (HTTP ${res.status}).`;
+            return { data: null, error: { message: msg, status: res.status } };
+          } catch (fetchErr: any) {
+            console.warn("[Supabase] Direct updateUser connection issue:", fetchErr.message);
+            if (password && !cleanEmail && !data) {
+              return {
+                data: null,
+                error: { message: `Unable to reach Supabase Auth to update password: ${fetchErr.message || "network error"}` }
+              };
             }
           }
-        } catch (fetchErr: any) {
-          console.warn("[Supabase] Direct updateUser connection issue:", fetchErr.message);
         }
 
         // Local development / simulated environment

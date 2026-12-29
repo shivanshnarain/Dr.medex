@@ -303,9 +303,11 @@ class PasswordRecoveryService {
     let supabaseFailure = null;
     if (supaCfg.url && supaCfg.urlValid && !supaCfg.isPlaceholderHost && (supaCfg.publicKey || supaCfg.secretKey)) {
       try {
+        const targetRedirect = `${baseOrigin}${safeRedirectPath}`;
+        const recoverUrl = `${supaCfg.url}/auth/v1/recover?redirect_to=${encodeURIComponent(targetRedirect)}`;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 8000);
-        const res = await fetch(`${supaCfg.url}/auth/v1/recover`, {
+        const res = await fetch(recoverUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -313,7 +315,7 @@ class PasswordRecoveryService {
           },
           body: JSON.stringify({
             email: cleanEmail,
-            redirect_to: `${baseOrigin}${safeRedirectPath}`
+            redirect_to: targetRedirect
           }),
           signal: controller.signal
         });
