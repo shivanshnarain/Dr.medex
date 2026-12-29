@@ -27,8 +27,7 @@ import {
   Database,
   PanelLeftClose,
   PanelLeftOpen,
-  EyeOff,
-  AlertTriangle
+  EyeOff
 } from "lucide-react";
 import { useAdminAuth } from "../../context/AdminAuthContext";
 
@@ -218,19 +217,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     setIsMobileSidebarOpen(false);
   }, [location.pathname, location.search]);
 
-  // Prevent background scrolling when mobile drawer is open and support Escape key
   useEffect(() => {
     if (!isMobileSidebarOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setIsMobileSidebarOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [isMobileSidebarOpen]);
 
   // Products submenu state (expanded by default if on a products page)
@@ -250,20 +243,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [devMaintAlerts, setDevMaintAlerts] = useState<any[]>([]);
   const searchContainerRef = useRef<HTMLDivElement>(null);
-  const mobileSearchContainerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!isAuditModalOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsAuditModalOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isAuditModalOpen]);
 
   // Protected route check: redirect unauthenticated access to standard customer sign-in with safe return URL
   useEffect(() => {
@@ -272,28 +253,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       navigate(`/account/signin?redirect=${returnUrl}`, { state: { from: location }, replace: true });
     }
   }, [isLoading, isAuthenticated, navigate, location]);
-
-  // Persistent Admin Notification Check for Developer Maintenance Required
-  useEffect(() => {
-    if (!isAuthenticated || location.pathname === "/admin/integrations") {
-      if (location.pathname === "/admin/integrations") setDevMaintAlerts([]);
-      return;
-    }
-    let cancelled = false;
-    adminFetch("/api/admin/integrations/overview")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (!cancelled && json?.developerMaintenanceRequired && Array.isArray(json.developerAlerts)) {
-          setDevMaintAlerts(json.developerAlerts);
-        } else if (!cancelled) {
-          setDevMaintAlerts([]);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated, adminFetch, location.pathname]);
 
   // Debounced real-time global admin search
   useEffect(() => {
@@ -327,10 +286,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   // Click outside listener for search dropdown
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const inDesktopSearch = searchContainerRef.current?.contains(target);
-      const inMobileSearch = mobileSearchContainerRef.current?.contains(target);
-      if (!inDesktopSearch && !inMobileSearch) {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
         setIsSearchOpen(false);
       }
     };
@@ -421,20 +377,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const activeMainPadding = sidebarMode === "hidden" ? 0 : activeSidebarWidth;
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-neutral-900 flex antialiased overflow-x-clip">
+    <div className="min-h-screen bg-neutral-100 text-neutral-900 flex antialiased overflow-x-hidden">
       {/* ============================================================ */}
-      {/* 1. CLEAN WHITE & MOSS GREEN COLLAPSIBLE / MOBILE SIDEBAR     */}
+      {/* 1. MINIMAL WHITE COLLAPSIBLE, HIDEABLE & RESIZABLE SIDEBAR   */}
       {/* ============================================================ */}
       <aside
         aria-label="Admin Navigation Sidebar"
         data-sidebar-mode={sidebarMode}
         data-sidebar-width={isDesktopViewport ? activeSidebarWidth : undefined}
         style={isDesktopViewport ? { width: `${activeSidebarWidth}px` } : undefined}
-        className={`fixed inset-y-0 left-0 z-50 w-[min(85vw,18rem)] lg:w-64 bg-white border-r border-neutral-200 flex flex-col justify-between admin-safe-top admin-safe-bottom ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-neutral-300 flex flex-col justify-between ${
           isResizing ? "transition-none" : "transition-all duration-200"
         } ${
           sidebarMode === "hidden" ? "lg:-translate-x-full" : "lg:translate-x-0"
-        } text-neutral-900 shadow-sm ${
+        } text-neutral-900 shadow-xs ${
           isMobileSidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -450,18 +406,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               onClick={() => updateSidebarMode("expanded")}
               title="Expand sidebar"
               aria-label="Expand sidebar"
-              className="w-10 h-10 rounded-lg bg-[#F2F7EE] border border-[#7AA05A]/50 text-[#2D5A4A] flex flex-col items-center justify-center shadow-2xs hover:bg-[#7AA05A] hover:text-white transition-all cursor-pointer"
+              className="w-10 h-10 rounded-lg bg-[#FFD400] text-black flex flex-col items-center justify-center shadow-xs hover:brightness-95 transition-all cursor-pointer"
             >
               <PanelLeftOpen size={17} />
             </button>
           ) : (
             <Link to="/admin" className="flex flex-col items-start justify-center min-w-0">
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-black uppercase tracking-wider bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/50 leading-none">
-                ADMIN CONSOLE
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-black uppercase tracking-wider bg-[#FFD400] text-black shadow-xs leading-none">
+                ADMIN
               </span>
-              <span className="text-base font-black tracking-widest uppercase leading-none mt-1 truncate">
-                <span className="text-[#2D5A4A]">DR.</span>
-                <span className="text-[#7AA05A]">MEDEX</span>
+              <span className="text-base font-black tracking-widest text-neutral-900 uppercase leading-none mt-1 truncate">
+                DR.MEDEX
               </span>
             </Link>
           )}
@@ -474,7 +429,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 onClick={() => updateSidebarMode("collapsed")}
                 title="Collapse sidebar to icons"
                 aria-label="Collapse sidebar"
-                className="p-1.5 text-neutral-500 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-md transition-colors cursor-pointer"
+                className="p-1.5 text-neutral-500 hover:text-black hover:bg-neutral-100 rounded-md transition-colors cursor-pointer"
               >
                 <PanelLeftClose size={16} />
               </button>
@@ -483,26 +438,26 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 onClick={() => updateSidebarMode("hidden")}
                 title="Hide sidebar"
                 aria-label="Hide sidebar"
-                className="p-1.5 text-neutral-500 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-md transition-colors cursor-pointer"
+                className="p-1.5 text-neutral-500 hover:text-black hover:bg-neutral-100 rounded-md transition-colors cursor-pointer"
               >
                 <EyeOff size={15} />
               </button>
             </div>
           )}
 
-          {/* Mobile Drawer Close Button (44px touch target) */}
+          {/* Mobile Drawer Close Button */}
           <button
             type="button"
             onClick={() => setIsMobileSidebarOpen(false)}
             aria-label="Close navigation drawer"
-            className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-neutral-600 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-lg transition-colors cursor-pointer"
+            className="lg:hidden p-1.5 text-neutral-500 hover:text-black rounded-md transition-colors cursor-pointer"
           >
-            <X size={20} />
+            <X size={18} />
           </button>
         </div>
 
         {/* Navigation Items (Scrollable) */}
-        <div className={`flex-1 overflow-y-auto py-4 sm:py-5 space-y-5 bg-white ${isCollapsed ? "px-2" : "px-3.5"}`}>
+        <div className={`flex-1 overflow-y-auto py-5 space-y-6 bg-white ${isCollapsed ? "px-2" : "px-4"}`}>
           {/* Main Group */}
           <div>
             {!isCollapsed && (
@@ -516,13 +471,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin"
                 title="Dashboard"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`flex items-center admin-touch-target ${isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"} rounded-lg text-xs font-semibold transition-colors ${
+                className={`flex items-center ${isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"} rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <LayoutDashboard size={16} className={isCurrentRoute("/admin") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <LayoutDashboard size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Dashboard</span>
               </Link>
 
@@ -532,20 +487,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                   type="button"
                   title="Products Menu"
                   onClick={() => setIsProductsExpanded(!isProductsExpanded)}
-                  className={`w-full flex items-center admin-touch-target ${
-                    isCollapsed ? "justify-center px-2 py-2.5" : "justify-between px-3 py-2.5"
+                  className={`w-full flex items-center ${
+                    isCollapsed ? "justify-center px-2 py-2.5" : "justify-between px-3 py-2"
                   } rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     isProductsActive
-                      ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold"
-                      : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                      ? "bg-neutral-100 text-black font-bold"
+                      : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <Package size={16} className={isProductsActive ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                    <Package size={16} className="text-neutral-700 shrink-0" />
                     <span className={isCollapsed ? "sr-only" : ""}>Products</span>
                   </div>
                   {!isCollapsed && (
-                    isProductsExpanded ? <ChevronDown size={14} className="text-neutral-600" /> : <ChevronRight size={14} className="text-neutral-600" />
+                    isProductsExpanded ? <ChevronDown size={14} className="text-neutral-700" /> : <ChevronRight size={14} className="text-neutral-700" />
                   )}
                 </button>
 
@@ -555,7 +510,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                     className={
                       isCollapsed
                         ? "mt-1 pt-1 border-t border-neutral-200 space-y-1 flex flex-col items-center"
-                        : "mt-1 ml-4 pl-3 border-l border-[#7AA05A]/30 space-y-1"
+                        : "mt-1 ml-5 pl-3 border-l border-neutral-200 space-y-1"
                     }
                   >
                     <Link
@@ -563,11 +518,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                       title="All Products"
                       onClick={() => setIsMobileSidebarOpen(false)}
                       className={`${
-                        isCollapsed ? "p-2 flex items-center justify-center" : "flex items-center px-3 py-2 admin-touch-target"
+                        isCollapsed ? "p-2 flex items-center justify-center" : "block px-3 py-1.5"
                       } rounded-md text-xs font-medium transition-colors ${
                         isAllProductsRoute
-                          ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-2 border-[#7AA05A]"
-                          : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                          ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                          : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                       }`}
                     >
                       {isCollapsed ? <Package size={14} className="shrink-0" /> : null}
@@ -579,15 +534,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                       title="Add Product"
                       onClick={() => setIsMobileSidebarOpen(false)}
                       className={`flex items-center ${
-                        isCollapsed ? "justify-center p-2" : "justify-between px-3 py-2 admin-touch-target"
+                        isCollapsed ? "justify-center p-2" : "justify-between px-3 py-1.5"
                       } rounded-md text-xs font-medium transition-colors ${
                         location.pathname === "/admin/products/new"
-                          ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-2 border-[#7AA05A]"
-                          : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                          ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                          : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                       }`}
                     >
                       <span className={isCollapsed ? "sr-only" : ""}>Add Product</span>
-                      <Plus size={isCollapsed ? 14 : 13} className="text-[#C62828] shrink-0" />
+                      <Plus size={isCollapsed ? 14 : 12} className="text-[#C62828] shrink-0" />
                     </Link>
 
                     <Link
@@ -595,17 +550,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                       title="Categories & Taxonomy"
                       onClick={() => setIsMobileSidebarOpen(false)}
                       className={`flex items-center ${
-                        isCollapsed ? "justify-center p-2" : "justify-between px-3 py-2 admin-touch-target"
+                        isCollapsed ? "justify-center p-2" : "justify-between px-3 py-1.5"
                       } rounded-md text-xs font-medium transition-colors ${
                         location.pathname === "/admin/categories"
-                          ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-2 border-[#7AA05A]"
-                          : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                          ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                          : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                       }`}
                     >
                       {isCollapsed ? <Layers size={14} className="shrink-0" /> : null}
                       <span className={isCollapsed ? "sr-only" : ""}>Categories</span>
                       {!isCollapsed && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40 rounded font-bold">
+                        <span className="text-[10px] font-mono px-1.5 py-0.2 bg-[#FFD400] text-black border border-neutral-300 rounded font-bold">
                           Taxonomy
                         </span>
                       )}
@@ -616,11 +571,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                       title="Product Configuration"
                       onClick={() => setIsMobileSidebarOpen(false)}
                       className={`flex items-center ${
-                        isCollapsed ? "justify-center p-2" : "gap-2 px-3 py-2 admin-touch-target"
+                        isCollapsed ? "justify-center p-2" : "gap-2 px-3 py-1.5"
                       } rounded-md text-xs font-medium transition-colors ${
                         isCurrentRoute("/admin/product-configuration")
-                          ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-2 border-[#7AA05A]"
-                          : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                          ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                          : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                       }`}
                     >
                       {isCollapsed ? <Sliders size={14} className="shrink-0" /> : null}
@@ -635,20 +590,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/orders"
                 title="All Orders"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "justify-between px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "justify-between px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   location.pathname.startsWith("/admin/orders")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <ShoppingCart size={16} className={location.pathname.startsWith("/admin/orders") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                  <ShoppingCart size={16} className="text-neutral-700 shrink-0" />
                   <span className={isCollapsed ? "sr-only" : ""}>All Orders</span>
                 </div>
                 {!isCollapsed && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 bg-[#F2F7EE] text-[#2D5A4A] border border-[#7AA05A]/40 rounded font-bold">
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 bg-[#FFD400] text-black border border-neutral-300 rounded font-bold">
                     Live
                   </span>
                 )}
@@ -659,15 +614,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/customers"
                 title="Customers"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/customers")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <Users size={16} className={isCurrentRoute("/admin/customers") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <Users size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Customers</span>
               </Link>
 
@@ -676,15 +631,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/media"
                 title="Media Library"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/media")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <ImageIcon size={16} className={isCurrentRoute("/admin/media") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <ImageIcon size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Media Library</span>
               </Link>
 
@@ -693,15 +648,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/reviews"
                 title="Reviews"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/reviews")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <Star size={16} className={isCurrentRoute("/admin/reviews") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <Star size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Reviews</span>
               </Link>
 
@@ -710,15 +665,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/notifications"
                 title="Notifications"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/notifications")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <Bell size={16} className={isCurrentRoute("/admin/notifications") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <Bell size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Notifications</span>
               </Link>
             </nav>
@@ -737,12 +692,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/storage"
                 title="Storage Management"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/storage")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#7AA05A]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
                 <Database size={16} className="text-[#2D5A4A] shrink-0" />
@@ -754,15 +709,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/website-content"
                 title="Website Content"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/website-content")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <FileText size={16} className={isCurrentRoute("/admin/website-content") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <FileText size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Website Content</span>
               </Link>
 
@@ -771,15 +726,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/settings"
                 title="Settings"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/settings")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <Settings size={16} className={isCurrentRoute("/admin/settings") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <Settings size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Settings</span>
               </Link>
 
@@ -788,15 +743,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/audit-logs"
                 title="Audit Trail"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/audit-logs")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <Clock size={16} className={isCurrentRoute("/admin/audit-logs") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <Clock size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Audit Trail</span>
               </Link>
 
@@ -805,15 +760,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/paypal-health"
                 title="PayPal Health & Diagnostics"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/paypal-health")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <Activity size={16} className={isCurrentRoute("/admin/paypal-health") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <Activity size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>PayPal Health</span>
               </Link>
 
@@ -822,15 +777,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/migration"
                 title="Auth Migration"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/migration")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <ShieldCheck size={16} className={isCurrentRoute("/admin/migration") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
+                <ShieldCheck size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>Auth Migration</span>
               </Link>
 
@@ -839,23 +794,16 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 to="/admin/integrations"
                 title="API & Integration Center"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center admin-touch-target ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "justify-between px-3 py-2.5"
+                className={`w-full flex items-center ${
+                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
                 } rounded-lg text-xs font-semibold transition-colors ${
                   isCurrentRoute("/admin/integrations")
-                    ? "bg-[#F2F7EE] text-[#2D5A4A] font-bold border-l-[3px] border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-[#2D5A4A] hover:bg-neutral-100"
+                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
+                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <Sliders size={16} className={isCurrentRoute("/admin/integrations") ? "text-[#2D5A4A] shrink-0" : "text-neutral-600 shrink-0"} />
-                  <span className={isCollapsed ? "sr-only" : ""}>API & Integration Center</span>
-                </div>
-                {!isCollapsed && devMaintAlerts.length > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-100 text-red-700 font-bold">
-                    {devMaintAlerts.length}
-                  </span>
-                )}
+                <Sliders size={16} className="text-neutral-700 shrink-0" />
+                <span className={isCollapsed ? "sr-only" : ""}>API & Integration Center</span>
               </Link>
             </nav>
           </div>
@@ -979,349 +927,230 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           isResizing ? "transition-none" : "transition-[padding] duration-200"
         }`}
       >
-        {/* Top Header Bar — Clean White with Moss Green Accent */}
-        <header className="min-h-[4rem] bg-white border-b border-neutral-200 sticky top-0 z-30 text-neutral-900 shadow-2xs admin-safe-top">
-          <div className="h-16 flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-              {/* Mobile Hamburger Drawer Button (44px touch target) */}
+        {/* Top Header Bar — Minimal White with Black Text & Outlines */}
+        <header className="h-16 bg-white border-b border-neutral-300 sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 lg:px-8 text-neutral-900 shadow-xs">
+          <div className="flex items-center gap-3 min-w-0">
+            {/* Mobile Hamburger Drawer Button */}
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-2 text-neutral-600 hover:text-black hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer shrink-0"
+            >
+              <Menu size={20} className="text-neutral-800" />
+            </button>
+
+            {/* Desktop Reopen / Cycle Sidebar Toggle */}
+            {sidebarMode === "hidden" ? (
               <button
                 type="button"
-                onClick={() => setIsMobileSidebarOpen(true)}
-                aria-label="Open navigation menu"
-                aria-expanded={isMobileSidebarOpen}
-                className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-neutral-700 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-lg transition-colors cursor-pointer shrink-0"
+                onClick={restorePreviousSidebarMode}
+                aria-label="Show Sidebar"
+                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FFD400] hover:brightness-95 text-black text-xs font-bold shadow-2xs transition-all cursor-pointer shrink-0"
               >
-                <Menu size={20} />
+                <PanelLeftOpen size={15} />
+                <span>Show Sidebar</span>
               </button>
-
-              {/* Desktop Reopen / Cycle Sidebar Toggle */}
-              {sidebarMode === "hidden" ? (
-                <button
-                  type="button"
-                  onClick={restorePreviousSidebarMode}
-                  aria-label="Show Sidebar"
-                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2D5A4A] hover:bg-[#23463a] text-white text-xs font-bold shadow-2xs transition-all cursor-pointer shrink-0"
-                >
-                  <PanelLeftOpen size={15} />
-                  <span>Show Sidebar</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => updateSidebarMode(sidebarMode === "expanded" ? "collapsed" : "expanded")}
-                  title={sidebarMode === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
-                  aria-label={sidebarMode === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
-                  className="hidden lg:inline-flex p-1.5 text-neutral-600 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-lg transition-colors cursor-pointer shrink-0"
-                >
-                  {sidebarMode === "expanded" ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-                </button>
-              )}
-
-              {/* Breadcrumb Navigation */}
-              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 sm:gap-2 text-xs text-neutral-500 font-medium min-w-0 truncate">
-                <Link to="/admin" className="hover:text-[#2D5A4A] text-neutral-600 transition-colors shrink-0">Admin</Link>
-                <span className="text-neutral-300 shrink-0">/</span>
-                {breadcrumbs && breadcrumbs.length > 0 ? (
-                  breadcrumbs.map((b, i) => (
-                    <React.Fragment key={i}>
-                      {b.href ? (
-                        <Link to={b.href} className="hover:text-[#2D5A4A] text-neutral-600 transition-colors truncate">{b.label}</Link>
-                      ) : (
-                        <span className="text-neutral-900 font-semibold truncate">{b.label}</span>
-                      )}
-                      {i < breadcrumbs.length - 1 && <span className="text-neutral-300 shrink-0">/</span>}
-                    </React.Fragment>
-                  ))
-                ) : (
-                  <span className="text-neutral-900 font-semibold truncate">{title}</span>
-                )}
-              </nav>
-            </div>
-
-            {/* Right Header Actions: Mobile Search Toggle, Desktop Global Search, Storefront, Audit Log, Admin Profile */}
-            <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-              {/* Mobile Search Trigger (44px touch target) */}
+            ) : (
               <button
                 type="button"
-                onClick={() => {
-                  setIsMobileSearchOpen((v) => !v);
-                  setIsSearchOpen(true);
-                }}
-                aria-label="Toggle admin search"
-                aria-expanded={isMobileSearchOpen}
-                className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-neutral-600 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-lg transition-colors cursor-pointer"
+                onClick={() => updateSidebarMode(sidebarMode === "expanded" ? "collapsed" : "expanded")}
+                title={sidebarMode === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
+                aria-label={sidebarMode === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
+                className="hidden lg:inline-flex p-1.5 text-neutral-600 hover:text-black hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer shrink-0"
               >
-                <Search size={18} />
+                {sidebarMode === "expanded" ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
               </button>
+            )}
 
-              {/* Desktop Functional Global Admin Search */}
-              <div ref={searchContainerRef} className="hidden md:flex items-center relative">
-                <Search size={14} className="absolute left-3 text-neutral-400 z-10" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setIsSearchOpen(true);
-                  }}
-                  onFocus={() => {
-                    if (searchQuery.trim()) setIsSearchOpen(true);
-                  }}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="Global admin search..."
-                  aria-label="Global admin search"
-                  className="pl-9 pr-8 py-1.5 bg-neutral-100 border border-neutral-300 rounded-lg text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-[#7AA05A] focus:ring-1 focus:ring-[#7AA05A] focus:bg-white w-48 lg:w-64 xl:w-72 transition-all"
-                />
-                {isSearching && (
-                  <div className="absolute right-3 w-3 h-3 border-2 border-[#7AA05A] border-t-transparent rounded-full animate-spin" />
-                )}
-                {searchQuery && !isSearching && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setSearchResults([]);
-                      setIsSearchOpen(false);
-                    }}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 text-neutral-400 hover:text-black p-0.5 cursor-pointer"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-
-                {/* Search Results Dropdown */}
-                {isSearchOpen && searchQuery.trim() && (
-                  <div className="absolute top-full right-0 w-80 lg:w-96 mt-2 bg-white border border-neutral-200 rounded-xl shadow-xl overflow-hidden z-50 max-h-96 overflow-y-auto divide-y divide-neutral-100 text-neutral-900">
-                    {isSearching && searchResults.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
-                        <div className="w-3 h-3 border-2 border-[#7AA05A] border-t-transparent rounded-full animate-spin" />
-                        <span>Searching catalogue &amp; system...</span>
-                      </div>
-                    ) : searchResults.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-neutral-500">
-                        No admin records found matching &ldquo;{searchQuery}&rdquo;
-                      </div>
+            {/* Breadcrumb Navigation */}
+            <div className="flex items-center gap-2 text-xs text-neutral-500 font-medium min-w-0 truncate">
+              <Link to="/admin" className="hover:text-black text-neutral-600 transition-colors">Admin</Link>
+              <span className="text-neutral-400">/</span>
+              {breadcrumbs && breadcrumbs.length > 0 ? (
+                breadcrumbs.map((b, i) => (
+                  <React.Fragment key={i}>
+                    {b.href ? (
+                      <Link to={b.href} className="hover:text-black text-neutral-600 transition-colors">{b.label}</Link>
                     ) : (
-                      searchResults.map((item, idx) => {
-                        const isSelected = idx === selectedIndex;
-                        return (
-                          <div
-                            key={`${item.type}-${item.id}-${idx}`}
-                            onClick={() => {
-                              setIsSearchOpen(false);
-                              setSearchQuery("");
-                              navigate(item.url);
-                            }}
-                            onMouseEnter={() => setSelectedIndex(idx)}
-                            className={`px-4 py-3 flex items-start gap-3 cursor-pointer transition-colors ${
-                              isSelected ? "bg-[#F2F7EE] border-l-4 border-[#7AA05A]" : "hover:bg-neutral-50"
-                            }`}
-                          >
-                            <div className="mt-0.5 text-neutral-600 shrink-0">
-                              {item.type === "product" && <Package size={14} className="text-[#7AA05A]" />}
-                              {(item.type === "category" || item.type === "subcategory" || item.type === "equipment-type") && (
-                                <Layers size={14} className="text-[#2D5A4A]" />
-                              )}
-                              {item.type === "order" && <ShoppingCart size={14} className="text-[#7AA05A]" />}
-                              {item.type === "customer" && <Users size={14} className="text-[#2D5A4A]" />}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-neutral-900 truncate">{item.title}</span>
-                                <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 shrink-0">
-                                  {item.type}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-neutral-500 truncate mt-0.5">{item.subtitle}</div>
-                            </div>
-                          </div>
-                        );
-                      })
+                      <span className="text-neutral-900 font-semibold">{b.label}</span>
                     )}
-                  </div>
-                )}
-              </div>
-
-              {/* Storefront Button */}
-              <a
-                href="https://dr-medex.vercel.app"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-neutral-800 bg-neutral-50 border border-neutral-300 hover:border-[#7AA05A] hover:text-[#2D5A4A] transition-colors"
-              >
-                <span>Storefront</span>
-                <ExternalLink size={12} className="text-[#7AA05A]" />
-              </a>
-
-              {/* Notifications / Audit Log (44px mobile touch target) */}
-              <button
-                type="button"
-                onClick={loadAuditLogs}
-                className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center p-2 text-neutral-600 hover:text-[#2D5A4A] hover:bg-[#F2F7EE] rounded-lg transition-colors relative cursor-pointer"
-                title="Audit Log & Notifications"
-                aria-label="Open Audit Log & Notifications"
-              >
-                <Clock size={17} />
-                <span className="absolute top-2.5 right-2.5 lg:top-1.5 lg:right-1.5 w-2 h-2 bg-[#7AA05A] rounded-full ring-2 ring-white" />
-              </button>
-
-              {/* Administrator Profile */}
-              <div className="flex items-center gap-1.5 sm:gap-2 pl-2 sm:pl-3 border-l border-neutral-200">
-                <div className="w-8 h-8 rounded-full bg-[#2D5A4A] border border-[#7AA05A]/40 flex items-center justify-center font-bold text-xs text-white shadow-2xs shrink-0">
-                  {adminUser?.name ? adminUser.name.charAt(0).toUpperCase() : "R"}
-                </div>
-                <div className="hidden xl:block text-left">
-                  <div className="text-xs font-bold text-neutral-900 leading-none">{adminUser?.name || "Roshan"}</div>
-                  <div className="text-[10px] text-neutral-500 font-mono leading-tight mt-0.5">{adminUser?.role || "DR.MEDEX Super Admin"}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title="Sign Out"
-                  aria-label="Sign out of Admin Console"
-                  className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center p-1.5 text-neutral-500 hover:text-[#C62828] hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                >
-                  <LogOut size={15} />
-                </button>
-              </div>
+                    {i < breadcrumbs.length - 1 && <span className="text-neutral-400">/</span>}
+                  </React.Fragment>
+                ))
+              ) : (
+                <span className="text-neutral-900 font-semibold">{title}</span>
+              )}
             </div>
           </div>
 
-          {/* Expandable Mobile Global Search Bar (< md) */}
-          {isMobileSearchOpen && (
-            <div ref={mobileSearchContainerRef} className="md:hidden px-3 pb-3 pt-1 border-t border-neutral-100 bg-white relative">
-              <div className="relative">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  type="search"
-                  autoFocus
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setIsSearchOpen(true);
+          {/* Right Header Actions: Functional Global Search, Storefront, Audit Log, Admin Profile */}
+          <div className="flex items-center gap-3">
+            {/* Functional Global Admin Search */}
+            <div ref={searchContainerRef} className="hidden md:flex items-center relative">
+              <Search size={14} className="absolute left-3 text-neutral-400 z-10" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchOpen(true);
+                }}
+                onFocus={() => {
+                  if (searchQuery.trim()) setIsSearchOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Global admin search..."
+                className="pl-9 pr-8 py-1.5 bg-neutral-100 border border-neutral-300 rounded-lg text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-black focus:bg-white w-52 lg:w-72 transition-all"
+              />
+              {isSearching && (
+                <div className="absolute right-3 w-3 h-3 border-2 border-neutral-600 border-t-transparent rounded-full animate-spin" />
+              )}
+              {searchQuery && !isSearching && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchResults([]);
+                    setIsSearchOpen(false);
                   }}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="Search products, orders, customers..."
-                  aria-label="Mobile global admin search"
-                  className="w-full pl-9 pr-9 py-2.5 bg-neutral-100 border border-neutral-300 rounded-xl text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-[#7AA05A] focus:bg-white"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setSearchResults([]);
-                    }}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-black"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
+                  className="absolute right-2.5 text-neutral-400 hover:text-black p-0.5 cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              )}
 
+              {/* Search Results Dropdown */}
               {isSearchOpen && searchQuery.trim() && (
-                <div className="mt-2 bg-white border border-neutral-200 rounded-xl shadow-lg max-h-72 overflow-y-auto divide-y divide-neutral-100">
+                <div className="absolute top-full left-0 right-0 mt-2 bg-white border border-neutral-300 rounded-xl shadow-2xl overflow-hidden z-50 max-h-96 overflow-y-auto divide-y divide-neutral-100 text-neutral-900">
                   {isSearching && searchResults.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-neutral-500">Searching...</div>
+                    <div className="p-4 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
+                      <div className="w-3 h-3 border-2 border-[#FFD400] border-t-transparent rounded-full animate-spin" />
+                      <span>Searching catalogue &amp; system...</span>
+                    </div>
                   ) : searchResults.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-neutral-500">
-                      No matching records for &ldquo;{searchQuery}&rdquo;
+                    <div className="p-4 text-center text-xs text-neutral-500">
+                      No admin records found matching &ldquo;{searchQuery}&rdquo;
                     </div>
                   ) : (
-                    searchResults.map((item, idx) => (
-                      <button
-                        type="button"
-                        key={`mob-${item.type}-${item.id}-${idx}`}
-                        onClick={() => {
-                          setIsSearchOpen(false);
-                          setIsMobileSearchOpen(false);
-                          setSearchQuery("");
-                          navigate(item.url);
-                        }}
-                        className="w-full text-left px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-[#F2F7EE]"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-neutral-900 truncate">{item.title}</span>
-                            <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 shrink-0">
-                              {item.type}
-                            </span>
+                    searchResults.map((item, idx) => {
+                      const isSelected = idx === selectedIndex;
+                      return (
+                        <div
+                          key={`${item.type}-${item.id}-${idx}`}
+                          onClick={() => {
+                            setIsSearchOpen(false);
+                            setSearchQuery("");
+                            navigate(item.url);
+                          }}
+                          onMouseEnter={() => setSelectedIndex(idx)}
+                          className={`px-4 py-3 flex items-start gap-3 cursor-pointer transition-colors ${
+                            isSelected ? "bg-neutral-100 border-l-4 border-[#FFD400]" : "hover:bg-neutral-50"
+                          }`}
+                        >
+                          <div className="mt-0.5 text-neutral-600 shrink-0">
+                            {item.type === "product" && <Package size={14} className="text-[#FFD400]" />}
+                            {(item.type === "category" || item.type === "subcategory" || item.type === "equipment-type") && (
+                              <Layers size={14} className="text-emerald-600" />
+                            )}
+                            {item.type === "order" && <ShoppingCart size={14} className="text-amber-600" />}
+                            {item.type === "customer" && <Users size={14} className="text-purple-600" />}
                           </div>
-                          <div className="text-[11px] text-neutral-500 truncate mt-0.5">{item.subtitle}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-neutral-900 truncate">{item.title}</span>
+                              <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-300 shrink-0">
+                                {item.type}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-neutral-500 truncate mt-0.5">{item.subtitle}</div>
+                          </div>
                         </div>
-                      </button>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
             </div>
-          )}
+
+            {/* Storefront Button */}
+            <a
+              href="https://dr-medex.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-neutral-800 bg-neutral-50 border border-neutral-300 hover:bg-neutral-100 transition-colors"
+            >
+              <span>Storefront</span>
+              <ExternalLink size={12} className="text-neutral-600" />
+            </a>
+
+            {/* Notifications / Audit Log */}
+            <button
+              type="button"
+              onClick={loadAuditLogs}
+              className="p-2 text-neutral-600 hover:text-black hover:bg-neutral-100 rounded-lg transition-colors relative cursor-pointer"
+              title="Audit Log & Notifications"
+            >
+              <Clock size={16} className="text-neutral-700" />
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#FFD400] rounded-full ring-2 ring-white" />
+            </button>
+
+            {/* Administrator Profile */}
+            <div className="flex items-center gap-2 pl-3 border-l border-neutral-200">
+              <div className="w-8 h-8 rounded-full bg-neutral-900 border border-neutral-300 flex items-center justify-center font-bold text-xs text-white shadow-2xs">
+                {adminUser?.name ? adminUser.name.charAt(0).toUpperCase() : "R"}
+              </div>
+              <div className="hidden xl:block text-left">
+                <div className="text-xs font-bold text-neutral-900 leading-none">{adminUser?.name || "Roshan"}</div>
+                <div className="text-[10px] text-neutral-500 font-mono leading-tight mt-0.5">{adminUser?.role || "DR.MEDEX Super Admin"}</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Sign Out"
+                className="p-1.5 text-neutral-500 hover:text-black hover:bg-neutral-100 rounded-lg transition-colors ml-1 cursor-pointer"
+              >
+                <LogOut size={14} className="text-neutral-700" />
+              </button>
+            </div>
+          </div>
         </header>
 
-        {/* Page Heading & Actions Strip — Clean White */}
-        <div className={`border-b border-neutral-200 px-3.5 sm:px-6 lg:px-8 py-4 sm:py-5 ${headerClassName || "bg-white text-neutral-900"}`}>
-          <div className="max-w-[1600px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-            <div className="min-w-0">
-              <h1 className={`text-lg sm:text-2xl font-black tracking-tight break-words ${titleClassName || "text-neutral-900"}`}>
+        {/* Page Heading & Actions Strip — Minimal White with Black Text */}
+        <div className={`border-b border-neutral-200 px-6 lg:px-8 py-5 ${headerClassName || "bg-white text-neutral-900"}`}>
+          <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h1 className={`text-xl sm:text-2xl font-black tracking-tight ${titleClassName || "text-neutral-900"}`}>
                 {title}
               </h1>
               {subtitle && (
-                <p className={`text-xs mt-1 leading-relaxed ${subtitleClassName || "text-neutral-500"}`}>
+                <p className={`text-xs mt-1 ${subtitleClassName || "text-neutral-500"}`}>
                   {subtitle}
                 </p>
               )}
             </div>
 
-            {actions && <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">{actions}</div>}
+            {actions && <div className="flex items-center gap-3 shrink-0">{actions}</div>}
           </div>
         </div>
 
-        {/* Main Page Content Body — Clean Neutral Surface */}
-        <main className={`flex-1 px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 lg:py-8 ${mainClassName || "bg-[#F8F9FA]"}`}>
-          <div className="max-w-[1600px] mx-auto min-w-0 space-y-4">
-            {devMaintAlerts.length > 0 && (
-              <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-                <div className="flex items-start gap-2 text-red-800">
-                  <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold">Developer Maintenance Required: </span>
-                    <span>
-                      {devMaintAlerts[0]?.providerName} ({devMaintAlerts[0]?.errorTitle}). Contact developer to resolve and restore normal operation.
-                    </span>
-                  </div>
-                </div>
-                <Link
-                  to="/admin/integrations?tab=support"
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold text-[11px]"
-                >
-                  Open Integration Center
-                </Link>
-              </div>
-            )}
+        {/* Main Page Content Body — Neutral Background */}
+        <main className={`flex-1 px-6 lg:px-8 py-8 ${mainClassName || "bg-neutral-100"}`}>
+          <div className="max-w-7xl mx-auto">
             {children}
           </div>
         </main>
       </div>
 
       {/* ============================================================ */}
-      {/* 3. AUDIT TRAIL MODAL (RESPONSIVE SHEET ON MOBILE)            */}
+      {/* 3. AUDIT TRAIL MODAL (MINIMAL WHITE THEME)                   */}
       {/* ============================================================ */}
       {isAuditModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Administrative Audit Trail"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsAuditModalOpen(false);
-          }}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div className="bg-white text-neutral-900 rounded-t-2xl sm:rounded-2xl max-w-2xl w-full border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] sm:max-h-[85vh] admin-safe-bottom">
-            <div className="px-4 sm:px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
+          <div className="bg-white text-neutral-900 rounded-2xl max-w-2xl w-full border border-neutral-300 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
               <div className="flex items-center gap-2">
-                <Clock size={16} className="text-[#2D5A4A]" />
+                <Clock size={16} className="text-neutral-900" />
                 <h3 className="font-bold text-sm uppercase tracking-wider font-mono text-neutral-900">
                   Administrative Audit Trail
                 </h3>
@@ -1329,24 +1158,23 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               <button
                 type="button"
                 onClick={() => setIsAuditModalOpen(false)}
-                aria-label="Close audit trail modal"
-                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center text-neutral-500 hover:text-black p-1 rounded-lg cursor-pointer"
+                className="text-neutral-400 hover:text-black p-1 rounded cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="p-4 sm:p-6 overflow-y-auto flex-1 divide-y divide-neutral-100">
+            <div className="p-6 overflow-y-auto flex-1 divide-y divide-neutral-100">
               {isLoadingLogs ? (
                 <div className="py-12 text-center text-xs text-neutral-500">Loading audit records...</div>
               ) : auditLogs.length === 0 ? (
                 <div className="py-12 text-center text-xs text-neutral-500">No actions recorded in audit session yet.</div>
               ) : (
                 auditLogs.map((log: any, idx: number) => (
-                  <div key={idx} className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-1 sm:gap-4 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-bold text-neutral-900 font-mono break-words">{log.action}</div>
-                      <div className="text-[11px] text-neutral-500 mt-0.5 break-all">
+                  <div key={idx} className="py-3 flex items-start justify-between gap-4 text-xs">
+                    <div>
+                      <div className="font-bold text-neutral-900 font-mono">{log.action}</div>
+                      <div className="text-[11px] text-neutral-500 mt-0.5">
                         By {log.adminEmail} • Target: {log.targetId || "System"}
                       </div>
                     </div>
@@ -1358,11 +1186,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               )}
             </div>
 
-            <div className="px-4 sm:px-6 py-3 border-t border-neutral-200 bg-neutral-50 flex justify-end">
+            <div className="px-6 py-3 border-t border-neutral-200 bg-neutral-50 flex justify-end">
               <button
                 type="button"
                 onClick={() => setIsAuditModalOpen(false)}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 bg-[#2D5A4A] hover:bg-[#23463a] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
               >
                 Close Audit Log
               </button>

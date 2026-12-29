@@ -36,23 +36,20 @@
     --color-accent-green-light: #F4F1EB;
     --color-accent-green-dark: #0D4C3C;
 
-    /* DR.MEDEX Admin Panel — Clean White, Moss Green (#7AA05A) & Slate Green (#2D5A4A) Tokens */
+    /* DR.MEDEX Admin Panel — Premium White, Black & Yellow Design Tokens */
     --admin-white: #FFFFFF;
-    --admin-surface: #F8F9FA;
-    --admin-black: #111111;
-    --admin-moss: #7AA05A;
-    --admin-moss-hover: #688D4A;
-    --admin-moss-light: #F2F7EE;
-    --admin-slate-green: #2D5A4A;
-    --admin-border-gray: #E5E7EB;
-    --admin-secondary-text: #52525B;
+    --admin-black: #000000;
+    --admin-yellow: #F2C94C;
+    --admin-yellow-light: #FFF8DB;
+    --admin-border-gray: #E5E5E5;
+    --admin-secondary-text: #666666;
     --admin-status-correct-text: #15803D;
     --admin-status-correct-bg: #DCFCE7;
     --admin-status-correct-border: #86EFAC;
     --admin-status-editing-text: #B91C1C;
     --admin-status-editing-bg: #FEE2E2;
     --admin-status-editing-border: #FCA5A5;
-    --admin-status-unreviewed-text: #52525B;
+    --admin-status-unreviewed-text: #666666;
     --admin-status-unreviewed-bg: #F5F5F5;
     --admin-status-unreviewed-border: #E5E5E5;
   }
