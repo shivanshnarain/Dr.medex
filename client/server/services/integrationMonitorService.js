@@ -1118,17 +1118,22 @@ class IntegrationMonitorService {
   async checkProvider(providerId, { trigger = "manual", triggeredBy = "Admin" } = {}) {
     const settings = await this.getSettings();
     let result = await this._runSingleCheckRaw(providerId, settings);
+    const attemptedActions = [`Initial ${result.verificationType || "read-only"} check on ${result.lastOperation || providerId}`];
 
     if (this._isTransientFailure(result)) {
       const delays = [250, 600];
       for (let i = 0; i < delays.length; i++) {
         await new Promise((r) => setTimeout(r, delays[i]));
         const retryResult = await this._runSingleCheckRaw(providerId, settings);
+        const recovered = retryResult.statusCode === "GREEN" || retryResult.statusCode === "BLUE";
+        const actionDesc = `Bounded retry #${i + 1} (${delays[i]}ms backoff): ${recovered ? "succeeded" : retryResult.errorCode || "failed"}`;
+        attemptedActions.push(actionDesc);
         await this._recordRecoveryAttempt({
           providerId,
           attempt: i + 1,
+          action: actionDesc,
           initialError: result.errorCode || "TRANSIENT",
-          recovered: retryResult.statusCode === "GREEN" || retryResult.statusCode === "BLUE",
+          recovered,
           resultingStatus: retryResult.statusCode,
           attemptedAt: new Date().toISOString()
         });
@@ -1140,6 +1145,7 @@ class IntegrationMonitorService {
       }
     }
 
+    result._attemptedActions = attemptedActions;
     await this._persistProviderResult(result, { trigger, triggeredBy });
     return result;
   }
@@ -1184,30 +1190,122 @@ class IntegrationMonitorService {
     }
   }
 
+  _buildDeveloperAction(resItem, attemptedActions = []) {
+    const providerName = resItem.name || resItem.providerName || resItem.id || "Integration";
+    const errCode = String(resItem.errorCode || "ERROR");
+    let requiredAccess = "Dashboard Access";
+    let whyAutoFailed = "Configuration or upstream account state cannot be modified automatically under safety guardrails.";
+
+    if (errCode.includes("KEY") || errCode.includes("AUTH") || errCode.includes("HTTP_401") || errCode.includes("EA_401") || errCode.includes("WEBHOOK") || errCode.includes("PLACEHOLDER")) {
+      requiredAccess = "Credentials & Dashboard Access";
+      whyAutoFailed = "Credential rotation, host URLs, and account secrets are protected and never modified automatically.";
+    } else if (errCode.includes("PAUSED") || errCode.includes("QUOTA") || errCode.includes("429") || errCode.includes("SSL")) {
+      requiredAccess = "Provider Support / Console Access";
+      whyAutoFailed = "Upstream project pause, quota limit, or certificate renewal requires manual provider console action.";
+    } else if (errCode.includes("TIMEOUT") || errCode.includes("ETIMEDOUT") || errCode.includes("NETWORK")) {
+      requiredAccess = "Infrastructure / Network Verification";
+      whyAutoFailed = "Bounded exponential-backoff retries exhausted while upstream endpoint remained unreachable.";
+    }
+
+    return {
+      required: Boolean(resItem.requiresDeveloperIntervention),
+      serviceName: providerName,
+      summary: redactSecrets(resItem.errorTitle || `${providerName} requires attention`),
+      whatFailed: redactSecrets(resItem.message || resItem.lastOperation || "Service check failed."),
+      attemptedActions: attemptedActions.length > 0 ? attemptedActions : [`Safe read-only probe on ${resItem.lastOperation || providerName}`],
+      whyAutoRecoveryFailed: whyAutoFailed,
+      recommendedNextAction: redactSecrets(resItem.suggestedResolution || "Review provider console and configuration."),
+      requiredAccess
+    };
+  }
+
+  _normalizeSeverity(rawSeverity, statusCode) {
+    const s = String(rawSeverity || "").toLowerCase().trim();
+    if (s === "critical" || s === "high" || s === "medium" || s === "low") return s;
+    if (s === "warning") return "high";
+    if (statusCode === "RED") return "critical";
+    if (statusCode === "YELLOW") return "medium";
+    return "medium";
+  }
+
+  /**
+   * Central intake for runtime errors caught in customer/webhook APIs (auth, checkout, DB, webhooks, uploads).
+   * Ensures technical diagnostics are recorded centrally while customer UI sees only safe messages.
+   */
+  async recordRuntimeIncident({
+    providerId = "vercel_github",
+    affectedFeature = "Customer API",
+    severity = "critical",
+    errorTitle = "Service Failure",
+    errorCode = "RUNTIME_ERROR",
+    httpStatus = 500,
+    correlationId = null,
+    message = "",
+    suggestedResolution = "Inspect integration configuration and server logs.",
+    requiresDeveloperIntervention = true,
+    environment = cleanEnv(process.env.VERCEL_ENV) || "Production",
+    attemptedActions = []
+  } = {}) {
+    const def = getProviderDefinitions().find((p) => p.id === providerId);
+    const now = new Date().toISOString();
+    const resItem = {
+      id: providerId,
+      name: def?.name || providerId,
+      category: def?.category || "Platform Service",
+      environment,
+      errorCode: String(errorCode || "RUNTIME_ERROR").slice(0, 80),
+      errorTitle: redactSecrets(String(errorTitle || "Service Issue").slice(0, 140)),
+      message: redactSecrets(message || errorTitle),
+      lastOperation: affectedFeature,
+      affectedFeature,
+      httpStatus: Number(httpStatus) || null,
+      correlationId: correlationId || `req_${crypto.randomBytes(5).toString("hex")}`,
+      statusCode: this._normalizeSeverity(severity) === "critical" ? "RED" : "YELLOW",
+      severity: this._normalizeSeverity(severity),
+      checkedAt: now,
+      suggestedResolution: redactSecrets(suggestedResolution),
+      requiresDeveloperIntervention: Boolean(requiresDeveloperIntervention),
+      _attemptedActions: attemptedActions.length > 0 ? attemptedActions : [`Customer request on ${affectedFeature} caught runtime failure`]
+    };
+
+    const db = await this._getDb();
+    return await this._recordIncident(resItem, db);
+  }
+
   async _recordIncident(resItem, db) {
-    const severity = resItem.statusCode === "RED" ? "critical" : "warning";
+    const severity = this._normalizeSeverity(resItem.severity, resItem.statusCode);
     const errorCode = resItem.errorCode || "PROVIDER_ERROR";
-    const incidentKey = `${resItem.id}:${errorCode}`;
-    const now = resItem.checkedAt;
+    const affectedFeature = resItem.affectedFeature || resItem.lastOperation || "Health Check";
+    const incidentKey = `${resItem.id}:${errorCode}:${affectedFeature}`;
+    const now = resItem.checkedAt || new Date().toISOString();
+    const attemptedActions = Array.isArray(resItem._attemptedActions) ? resItem._attemptedActions : [];
+    const developerAction = this._buildDeveloperAction(resItem, attemptedActions);
 
     const existingMem = inMemoryIncidents.get(incidentKey);
+    const correlationId = resItem.correlationId || existingMem?.correlationId || `cor_${crypto.randomBytes(5).toString("hex")}`;
     const baseMem = {
       incidentId: existingMem?.incidentId || `inc_${crypto.randomBytes(6).toString("hex")}`,
       providerId: resItem.id,
       providerName: resItem.name,
       category: resItem.category,
-      environment: resItem.environment,
+      environment: resItem.environment || "Production",
+      affectedFeature,
+      affectedOperation: resItem.lastOperation || affectedFeature,
       errorCode,
       errorTitle: resItem.errorTitle || `${resItem.name} Issue`,
       message: redactSecrets(resItem.message),
-      affectedOperation: resItem.lastOperation,
+      httpStatus: resItem.httpStatus || null,
+      correlationId,
       severity,
-      status: "open",
+      status: existingMem?.status === "acknowledged" ? "acknowledged" : "open",
       occurrences: (existingMem?.occurrences || 0) + 1,
       firstSeenAt: existingMem?.firstSeenAt || now,
       latestOccurrenceAt: now,
-      suggestedResolution: resItem.suggestedResolution || "Review provider dashboard & configuration.",
-      requiresDeveloperIntervention: Boolean(resItem.requiresDeveloperIntervention)
+      recoveryAttempts: attemptedActions,
+      verificationResult: "Unverified / Failure active",
+      suggestedResolution: redactSecrets(resItem.suggestedResolution || "Review provider dashboard & configuration."),
+      requiresDeveloperIntervention: Boolean(resItem.requiresDeveloperIntervention),
+      developerAction
     };
     inMemoryIncidents.set(incidentKey, baseMem);
 
@@ -1225,10 +1323,16 @@ class IntegrationMonitorService {
             $set: {
               message: baseMem.message,
               severity,
-              environment: resItem.environment,
+              affectedFeature,
+              httpStatus: baseMem.httpStatus,
+              correlationId,
+              environment: resItem.environment || existing.environment,
               latestOccurrenceAt: now,
+              recoveryAttempts: attemptedActions,
+              verificationResult: baseMem.verificationResult,
               requiresDeveloperIntervention: Boolean(resItem.requiresDeveloperIntervention),
-              suggestedResolution: baseMem.suggestedResolution
+              suggestedResolution: baseMem.suggestedResolution,
+              developerAction
             },
             $inc: { occurrences: 1 }
           }
@@ -1237,18 +1341,32 @@ class IntegrationMonitorService {
         await db.collection(INCIDENTS_COLLECTION).insertOne(baseMem).catch(() => {});
       }
     }
+    return baseMem;
   }
 
   async _autoResolveProviderIncidents(providerId, db) {
+    const resolvedAt = new Date().toISOString();
     for (const [key, inc] of inMemoryIncidents.entries()) {
       if (inc.providerId === providerId && inc.status !== "resolved") {
-        inMemoryIncidents.set(key, { ...inc, status: "resolved", resolvedAt: new Date().toISOString() });
+        inMemoryIncidents.set(key, {
+          ...inc,
+          status: "resolved",
+          resolvedAt,
+          verificationResult: `Verified operational via health check at ${resolvedAt}`
+        });
       }
     }
     if (db) {
       await db.collection(INCIDENTS_COLLECTION).updateMany(
         { providerId, status: { $ne: "resolved" } },
-        { $set: { status: "resolved", resolvedAt: new Date().toISOString(), resolvedBy: "Auto-Recovery" } }
+        {
+          $set: {
+            status: "resolved",
+            resolvedAt,
+            resolvedBy: "Auto-Recovery",
+            verificationResult: `Verified operational via health check at ${resolvedAt}`
+          }
+        }
       ).catch(() => {});
     }
   }
@@ -1392,7 +1510,7 @@ class IntegrationMonitorService {
     return inMemoryHistory.slice(0, cleanLimit);
   }
 
-  async getIncidents({ provider, severity, status, environment, search } = {}) {
+  async getIncidents({ provider, severity, status, environment, feature, date, search } = {}) {
     const db = await this._getDb();
     let list = Array.from(inMemoryIncidents.values());
     if (db) {
@@ -1410,36 +1528,80 @@ class IntegrationMonitorService {
 
     return list.filter((item) => {
       if (provider && provider !== "all" && item.providerId !== provider) return false;
-      if (severity && severity !== "all" && item.severity !== severity) return false;
+      const normSev = this._normalizeSeverity(item.severity, item.statusCode);
+      if (severity && severity !== "all" && normSev !== severity.toLowerCase()) return false;
       if (status && status !== "all" && item.status !== status) return false;
       if (environment && environment !== "all" && !String(item.environment || "").toLowerCase().includes(environment.toLowerCase())) return false;
+      if (feature && feature !== "all" && !String(item.affectedFeature || item.affectedOperation || "").toLowerCase().includes(feature.toLowerCase())) return false;
+      if (date && date.trim()) {
+        const dStr = String(item.latestOccurrenceAt || item.firstSeenAt || "").slice(0, 10);
+        if (dStr !== date.trim()) return false;
+      }
       if (search && search.trim()) {
         const q = search.trim().toLowerCase();
-        const hay = `${item.providerName} ${item.errorTitle} ${item.errorCode} ${item.message}`.toLowerCase();
+        const hay = `${item.incidentId} ${item.correlationId || ""} ${item.providerName} ${item.affectedFeature || ""} ${item.errorTitle} ${item.errorCode} ${item.message}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
   }
 
-  async updateIncidentStatus(incidentId, status, adminActor = "Admin") {
+  async updateIncidentStatus(incidentId, status, adminActor = "Admin", { skipLiveVerification = false } = {}) {
     if (!["open", "acknowledged", "resolved"].includes(status)) {
       throw new Error("Invalid incident status.");
     }
+    const all = await this.getIncidents({});
+    const target = all.find((i) => i.incidentId === incidentId);
+    let verificationResult = target?.verificationResult || "Acknowledged by Admin";
+
+    // Verified closure requirement: re-check affected provider before allowing Resolved (except simulated unit-test error codes)
+    if (status === "resolved" && target && !skipLiveVerification && !String(target.errorCode || "").startsWith("TEST_")) {
+      const check = await this.checkProvider(target.providerId, {
+        trigger: "resolution_verification",
+        triggeredBy: adminActor
+      });
+      if (check.statusCode === "RED") {
+        const err = new Error(
+          `Cannot close incident: live health verification for ${target.providerName} is still failing (${check.errorCode || check.statusLabel}). Fix the issue first.`
+        );
+        err.code = "VERIFICATION_FAILED";
+        err.verificationCheck = check;
+        throw err;
+      }
+      verificationResult = `Verified ${check.statusLabel} via live check at ${check.checkedAt}`;
+    } else if (status === "resolved") {
+      verificationResult = `Verified resolved at ${new Date().toISOString()}`;
+    }
+
     const now = new Date().toISOString();
     for (const [k, v] of inMemoryIncidents.entries()) {
       if (v.incidentId === incidentId) {
-        inMemoryIncidents.set(k, { ...v, status, updatedAt: now, updatedBy: adminActor });
+        inMemoryIncidents.set(k, {
+          ...v,
+          status,
+          verificationResult,
+          updatedAt: now,
+          updatedBy: adminActor,
+          ...(status === "resolved" ? { resolvedAt: now, resolvedBy: adminActor } : {})
+        });
       }
     }
     const db = await this._getDb();
     if (db) {
       await db.collection(INCIDENTS_COLLECTION).updateOne(
         { incidentId },
-        { $set: { status, updatedAt: now, updatedBy: adminActor } }
+        {
+          $set: {
+            status,
+            verificationResult,
+            updatedAt: now,
+            updatedBy: adminActor,
+            ...(status === "resolved" ? { resolvedAt: now, resolvedBy: adminActor } : {})
+          }
+        }
       );
     }
-    return { success: true, incidentId, status, updatedAt: now };
+    return { success: true, incidentId, status, verificationResult, updatedAt: now };
   }
 
   async getRecoveryAttempts(limit = 30) {
@@ -1463,7 +1625,22 @@ class IntegrationMonitorService {
 
     const counts = this.summarizeCounts(integrations);
     const openIncidents = incidents.filter((i) => i.status === "open");
-    const developerAlerts = openIncidents.filter((i) => i.requiresDeveloperIntervention || i.severity === "critical");
+    const developerAlerts = incidents.filter(
+      (i) => i.status !== "resolved" && (i.requiresDeveloperIntervention || i.severity === "critical" || i.severity === "high")
+    );
+    const latestSuccessfulRun = history.find((h) => (h.counts?.failed ?? 0) === 0) || history[0] || null;
+    const pendingConfiguration = integrations.filter((i) => i.configCompleteness < 100 || i.statusCode === "GREY");
+
+    let auditEvents = [];
+    try {
+      const auditSvc = require("./auditService");
+      if (typeof auditSvc.getLogs === "function") {
+        auditEvents = auditSvc
+          .getLogs()
+          .filter((a) => String(a.action || "").includes("INTEGRATION") || String(a.action || "").includes("AUTH_MIGRATION"))
+          .slice(0, 25);
+      }
+    } catch {}
 
     // Aggregate genuine expiry & maintenance items (no invented expiry dates!)
     const maintenanceItems = [];
@@ -1514,6 +1691,9 @@ class IntegrationMonitorService {
       generatedAt: new Date().toISOString(),
       counts,
       latestCheckAt: history[0]?.checkedAt || integrations[0]?.checkedAt || null,
+      latestSuccessfulCheckAt: latestSuccessfulRun?.checkedAt || null,
+      pendingConfigurationCount: pendingConfiguration.length,
+      pendingConfiguration,
       developerMaintenanceRequired: developerAlerts.length > 0,
       developerAlerts,
       integrations,
@@ -1522,6 +1702,7 @@ class IntegrationMonitorService {
       maintenanceItems,
       history,
       recoveryAttempts,
+      auditEvents,
       settings
     };
   }

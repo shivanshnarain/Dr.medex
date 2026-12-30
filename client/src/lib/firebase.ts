@@ -99,19 +99,15 @@ export function mapFirebaseAuthError(err: any): { code: string; message: string 
         message: "Too many authentication attempts. Please wait a few minutes before retrying."
       };
     case "auth/unauthorized-domain":
-      return {
-        code,
-        message: "This domain is not authorized in Firebase Authentication settings (add drmedex.vercel.app under Authorized Domains)."
-      };
     case "auth/network-request-failed":
       return {
         code,
-        message: "Network error communicating with Firebase Authentication. Check your internet connection."
+        message: "This service is temporarily unavailable. Please try again shortly."
       };
     default:
       return {
         code: code || "auth/error",
-        message: String(err?.message || "Authentication request failed. Please try again.")
+        message: "Unable to complete your request right now. Please try again."
       };
   }
 }

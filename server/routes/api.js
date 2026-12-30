@@ -24,6 +24,39 @@ const integrationMonitorService = require("../services/integrationMonitorService
 
 const processedRzpWebhookEvents = new Set();
 
+function recordAndSendSanitizedError(res, err, opts = {}) {
+  const {
+    providerId = "mongodb",
+    affectedFeature = "Customer API Request",
+    severity = "high",
+    errorTitle = "Service Request Failure",
+    errorCode = err?.code || "API_REQUEST_ERROR",
+    httpStatus = 500,
+    customerMessage = "This service is temporarily unavailable. Please try again shortly.",
+    suggestedResolution = "Inspect diagnostic logs in Admin Panel > API & Integration Center.",
+    req = null
+  } = opts;
+
+  integrationMonitorService
+    .recordRuntimeIncident({
+      providerId,
+      affectedFeature,
+      severity,
+      errorTitle,
+      errorCode,
+      httpStatus,
+      correlationId: req?.headers?.["x-correlation-id"] || req?.headers?.["x-request-id"] || undefined,
+      message: err?.message || errorTitle,
+      suggestedResolution
+    })
+    .catch(() => {});
+
+  return res.status(httpStatus).json({
+    success: false,
+    message: customerMessage
+  });
+}
+
 // HEALTH
 router.get("/health", (req, res) => {
   res.json({ status: "ok", service: "DR.MEDEX Global API Server", time: new Date().toISOString() });
@@ -610,7 +643,13 @@ router.get("/shipping/config", async (req, res) => {
     const config = await orderService.getDeliveryChargeConfig();
     res.json({ success: true, config });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "mongodb",
+      affectedFeature: "Checkout — Shipping Configuration",
+      errorTitle: "Delivery Charge Config Read Error",
+      customerMessage: "This service is temporarily unavailable. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -879,7 +918,20 @@ router.post("/payment/paypal/create-order", async (req, res) => {
         : err.code === "PAYMENT_SESSION_EXPIRED"
         ? 410
         : 400;
-    res.status(statusCode).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "paypal",
+      affectedFeature: "Checkout — PayPal Order Creation",
+      severity: statusCode === 503 ? "critical" : statusCode === 410 ? "medium" : "high",
+      errorTitle: "PayPal Order Creation Failed",
+      errorCode: err.code || "PAYPAL_CREATE_ERROR",
+      httpStatus: statusCode,
+      customerMessage:
+        statusCode === 410
+          ? "Your payment session has expired. Please restart checkout."
+          : "We couldn't complete your request. Please try again or select another payment method.",
+      suggestedResolution: "Check PayPal client credentials, mode (sandbox/live), and order currency configuration.",
+      req
+    });
   }
 });
 
@@ -936,7 +988,7 @@ router.post("/payment/paypal/capture-order", async (req, res) => {
         success: false,
         pending: true,
         status: "PENDING",
-        message: "PayPal payment is pending verification. Your order will be confirmed automatically once funds settle.",
+        message: "Your payment is pending confirmation. Your order will be updated automatically once settled.",
         orderNumber: resolvedOrderNumber || null
       });
     }
@@ -945,10 +997,22 @@ router.post("/payment/paypal/capture-order", async (req, res) => {
       if (resolvedOrderNumber) {
         await orderService.markOrderAsFailed(resolvedOrderNumber, `PayPal Status: ${captureStatus}`);
       }
+      integrationMonitorService
+        .recordRuntimeIncident({
+          providerId: "paypal",
+          affectedFeature: "Checkout — PayPal Capture",
+          severity: "high",
+          errorTitle: "PayPal Capture Not Completed",
+          errorCode: "PAYPAL_CAPTURE_INCOMPLETE",
+          httpStatus: 400,
+          message: `PayPal capture status returned ${captureStatus} for order ${resolvedOrderNumber || cleanOrderId}`,
+          suggestedResolution: "Inspect PayPal transaction status and settlement webhooks in API & Integration Center."
+        })
+        .catch(() => {});
       return res.status(400).json({
         success: false,
         status: captureStatus,
-        message: `PayPal payment not completed. Status: ${captureStatus}`
+        message: "Payment could not be completed. Please try again or select another payment method."
       });
     }
 
@@ -1006,7 +1070,16 @@ router.post("/payment/paypal/capture-order", async (req, res) => {
       await orderService.markOrderAsFailed(orderNumber, err.message).catch(() => {});
     }
     const statusCode = err.httpStatus && err.httpStatus >= 400 && err.httpStatus < 500 ? 400 : 500;
-    res.status(statusCode).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "paypal",
+      affectedFeature: "Checkout — PayPal Capture",
+      severity: "high",
+      errorTitle: "PayPal Capture Error",
+      errorCode: err.code || "PAYPAL_CAPTURE_ERROR",
+      httpStatus: statusCode,
+      customerMessage: "We couldn't verify your payment confirmation. Please try again or contact customer support.",
+      req
+    });
   }
 });
 
@@ -1046,7 +1119,14 @@ router.post("/payment/paypal/cancel-order", async (req, res) => {
     });
   } catch (err) {
     console.error("[PayPal API] Cancel Order Error:", err.message);
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "paypal",
+      affectedFeature: "Checkout — Payment Cancellation",
+      severity: "medium",
+      errorTitle: "PayPal Order Cancellation Error",
+      customerMessage: "This service is temporarily unavailable. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -1565,7 +1645,25 @@ router.post("/payment/razorpay/create-order", async (req, res) => {
   } catch (err) {
     console.error("[Razorpay API] Create Order Error:", err.message);
     const statusCode = err.code === "PAYMENT_SESSION_EXPIRED" ? 410 : 400;
-    res.status(statusCode).json({ success: false, message: err.message });
+    integrationMonitorService
+      .recordRuntimeIncident({
+        providerId: "razorpay",
+        affectedFeature: "Checkout — Razorpay Create Order",
+        severity: statusCode === 410 ? "medium" : "high",
+        errorTitle: "Razorpay Order Creation Failed",
+        errorCode: err.code || "RAZORPAY_CREATE_ERROR",
+        httpStatus: statusCode,
+        message: err.message,
+        suggestedResolution: "Verify Razorpay API credentials and order payload currency rules in API & Integration Center."
+      })
+      .catch(() => {});
+    res.status(statusCode).json({
+      success: false,
+      message:
+        err.code === "PAYMENT_SESSION_EXPIRED"
+          ? "Your payment session has expired. Please restart checkout."
+          : "We couldn't complete your request. Please try again or contact customer support."
+    });
   }
 });
 
@@ -1586,9 +1684,21 @@ router.post("/payment/razorpay/verify", async (req, res) => {
       });
       if (!isValid) {
         console.warn(`[Razorpay API] Cryptographic signature verification failed for Order #${orderNumber}`);
+        integrationMonitorService
+          .recordRuntimeIncident({
+            providerId: "razorpay",
+            affectedFeature: "Checkout — Payment Signature Verification",
+            severity: "critical",
+            errorTitle: "Razorpay Payment Signature Mismatch",
+            errorCode: "RAZORPAY_SIG_MISMATCH",
+            httpStatus: 400,
+            message: `Signature verification failed for Order #${orderNumber}`,
+            suggestedResolution: "Verify RAZORPAY_KEY_SECRET and client callback payload integrity."
+          })
+          .catch(() => {});
         return res.status(400).json({
           success: false,
-          message: "Invalid Razorpay payment cryptographic signature."
+          message: "We couldn't verify your payment confirmation. Please contact customer support if charged."
         });
       }
     }
@@ -1609,7 +1719,15 @@ router.post("/payment/razorpay/verify", async (req, res) => {
     res.json({ success: true, order: paidOrder });
   } catch (err) {
     console.error("[Razorpay API] Payment Verification Error:", err.message);
-    res.status(400).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "razorpay",
+      affectedFeature: "Checkout — Payment Signature Verification",
+      severity: "high",
+      errorTitle: "Razorpay Payment Verification Error",
+      httpStatus: 400,
+      customerMessage: "We couldn't verify your payment confirmation. Please contact customer support if charged.",
+      req
+    });
   }
 });
 
@@ -1624,7 +1742,14 @@ router.post("/payment/razorpay/failure", async (req, res) => {
     }
     res.json({ success: true, message: "Payment failure recorded." });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "razorpay",
+      affectedFeature: "Checkout — Payment Failure Log",
+      severity: "medium",
+      errorTitle: "Razorpay Failure Recording Error",
+      customerMessage: "This service is temporarily unavailable. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -1641,13 +1766,37 @@ router.post(["/payment/razorpay/webhook", "/razorpay/webhook"], async (req, res)
     const rawBody = req.rawBody || (typeof req.body === "string" ? req.body : JSON.stringify(req.body));
     if (!signature) {
       console.warn(`[Razorpay Webhook] Rejected unsigned request for event: ${eventId} (${eventType})`);
-      return res.status(400).json({ received: false, message: "Missing x-razorpay-signature header" });
+      integrationMonitorService
+        .recordRuntimeIncident({
+          providerId: "razorpay",
+          affectedFeature: "Razorpay Webhook Verification",
+          severity: "high",
+          errorTitle: "Razorpay Webhook Missing Signature",
+          errorCode: "RAZORPAY_WEBHOOK_UNSIGNED",
+          httpStatus: 400,
+          message: `Unsigned webhook event received (${eventType}).`,
+          suggestedResolution: "Confirm Razorpay Dashboard webhook configuration and secret."
+        })
+        .catch(() => {});
+      return res.status(400).json({ received: false, message: "Invalid webhook signature" });
     }
 
     const isValidSig = razorpayService.verifyWebhookSignature(rawBody, signature);
     if (!isValidSig) {
       console.warn(`[Razorpay Webhook] Rejected invalid cryptographic signature for event: ${eventId} (${eventType})`);
-      return res.status(400).json({ received: false, message: "Invalid Razorpay webhook signature" });
+      integrationMonitorService
+        .recordRuntimeIncident({
+          providerId: "razorpay",
+          affectedFeature: "Razorpay Webhook Verification",
+          severity: "critical",
+          errorTitle: "Webhook Signature Verification Failed",
+          errorCode: "RAZORPAY_WEBHOOK_SIG_INVALID",
+          httpStatus: 400,
+          message: `Invalid Razorpay webhook signature for event ${eventType}.`,
+          suggestedResolution: "Verify RAZORPAY_WEBHOOK_SECRET matches Razorpay Dashboard webhook secret."
+        })
+        .catch(() => {});
+      return res.status(400).json({ received: false, message: "Invalid webhook signature" });
     }
 
     // 2. Idempotency Check using Webhook Event ID
@@ -1820,7 +1969,13 @@ router.get("/customer/addresses", async (req, res) => {
     const addresses = await orderService.getCustomerAddresses(userId);
     res.json({ success: true, addresses });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "mongodb",
+      affectedFeature: "Customer Account — Saved Addresses",
+      errorTitle: "Customer Address Load Error",
+      customerMessage: "Unable to load saved addresses right now. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -1833,7 +1988,13 @@ router.post("/customer/addresses", async (req, res) => {
     const addresses = await orderService.saveCustomerAddress(userId, address);
     res.json({ success: true, addresses });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "mongodb",
+      affectedFeature: "Customer Account — Save Address",
+      errorTitle: "Customer Address Save Error",
+      customerMessage: "Unable to save address right now. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -1847,7 +2008,13 @@ router.delete("/customer/addresses/:addressId", async (req, res) => {
     const addresses = await orderService.deleteCustomerAddress(userId, addressId);
     res.json({ success: true, addresses });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "mongodb",
+      affectedFeature: "Customer Account — Delete Address",
+      errorTitle: "Customer Address Delete Error",
+      customerMessage: "Unable to remove address right now. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -1862,7 +2029,13 @@ router.get("/customer/profile", async (req, res) => {
     const profile = await orderService.getCustomerProfile(customerId, email);
     res.json({ success: true, profile });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "mongodb",
+      affectedFeature: "Customer Account — Profile",
+      errorTitle: "Customer Profile Load Error",
+      customerMessage: "Unable to load profile details right now. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -1916,7 +2089,13 @@ router.get("/customer/orders", async (req, res) => {
     const orders = await orderService.getCustomerOrders(userId, email);
     res.json({ success: true, orders });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return recordAndSendSanitizedError(res, err, {
+      providerId: "mongodb",
+      affectedFeature: "Customer Account — Order History",
+      errorTitle: "Customer Orders Load Error",
+      customerMessage: "Unable to load your orders right now. Please try again shortly.",
+      req
+    });
   }
 });
 
@@ -2355,27 +2534,34 @@ router.post("/auth/forgot-password", async (req, res) => {
 
     if (!result.success) {
       if (result.code === "INVALID_EMAIL") {
-        return res.status(400).json({ success: false, code: result.code, message: result.message });
+        return res.status(400).json({ success: false, code: result.code, message: "Please enter a valid email address." });
       }
       if (result.code === "RATE_LIMITED") {
-        return res.status(429).json({ success: false, code: result.code, diagnosticCode: result.diagnosticCode || result.code, message: result.message });
-      }
-      if (result.code === "SUPABASE_REDIRECT_INVALID") {
-        return res.status(400).json({ success: false, code: result.code, diagnosticCode: result.diagnosticCode || result.code, message: result.message });
-      }
-      if (
-        result.code === "EMAIL_NOT_CONFIGURED" ||
-        result.code === "DELIVERY_FAILED" ||
-        String(result.code || "").startsWith("SUPABASE_")
-      ) {
-        return res.status(503).json({
+        return res.status(429).json({
           success: false,
-          code: result.code,
-          diagnosticCode: result.diagnosticCode || result.code,
-          message: result.message
+          code: "RATE_LIMITED",
+          message: "Too many password recovery attempts. Please wait a few minutes before trying again."
         });
       }
-      return res.status(400).json({ success: false, code: result.code || "REQUEST_FAILED", message: result.message });
+      const httpStatus = result.code === "SUPABASE_REDIRECT_INVALID" ? 400 : 503;
+      integrationMonitorService
+        .recordRuntimeIncident({
+          providerId: "supabase",
+          affectedFeature: "Forgot Password / Password Recovery",
+          severity: "critical",
+          errorTitle: "Password Recovery Service Failure",
+          errorCode: result.diagnosticCode || result.code || "RECOVERY_FAILED",
+          httpStatus,
+          message: result.message || "Password recovery provider failed.",
+          suggestedResolution: "Check Supabase Project URL, API keys, URL redirect allowlist, and email transport in Admin API & Integration Center."
+        })
+        .catch(() => {});
+
+      return res.status(httpStatus).json({
+        success: false,
+        code: "SERVICE_UNAVAILABLE",
+        message: "Password recovery is temporarily unavailable. Please try again later."
+      });
     }
 
     res.json({
@@ -2383,12 +2569,23 @@ router.post("/auth/forgot-password", async (req, res) => {
       delivered: Boolean(result.delivered),
       providerAccepted: Boolean(result.providerAccepted || result.delivered),
       simulated: Boolean(result.simulated),
-      provider: result.provider,
-      message: result.message
+      message: "If an account is associated with this email, recovery instructions have been submitted. Please check your inbox and spam folder."
     });
   } catch (err) {
     console.warn("[API] Forgot password error:", err.message);
-    res.status(500).json({ success: false, message: "An unexpected error occurred while processing your request." });
+    integrationMonitorService
+      .recordRuntimeIncident({
+        providerId: "supabase",
+        affectedFeature: "Forgot Password / Password Recovery",
+        severity: "critical",
+        errorTitle: "Unhandled Password Recovery Exception",
+        errorCode: "RECOVERY_EXCEPTION",
+        httpStatus: 500,
+        message: err.message,
+        suggestedResolution: "Review authentication configuration and logs in API & Integration Center."
+      })
+      .catch(() => {});
+    res.status(503).json({ success: false, message: "Password recovery is temporarily unavailable. Please try again later." });
   }
 });
 
@@ -2621,13 +2818,33 @@ router.post("/auth/login", async (req, res) => {
     });
   } catch (err) {
     console.warn("[API] Auth login error:", err.message);
-    res.status(500).json({ success: false, isAdmin: false, message: "Authentication service error. Please try again." });
+    integrationMonitorService
+      .recordRuntimeIncident({
+        providerId: "supabase",
+        affectedFeature: "Customer Login",
+        severity: "high",
+        errorTitle: "Customer Login Service Error",
+        errorCode: "AUTH_LOGIN_ERROR",
+        httpStatus: 500,
+        message: err.message,
+        suggestedResolution: "Check customer authentication provider configuration in API & Integration Center."
+      })
+      .catch(() => {});
+    res.status(500).json({ success: false, isAdmin: false, message: "Unable to sign in right now. Please try again." });
   }
 });
 
-// Customer Password Recovery — Status Diagnostics
+// Customer Password Recovery — Status Diagnostics (Detailed internals strictly restricted to Admin)
 router.get("/auth/recovery-diagnostics", async (req, res) => {
+  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim() || req.headers["x-admin-token"];
+  const adminSession = token ? authService.validateSession(token) : null;
   const diagnostics = passwordRecoveryService.getDiagnostics();
+  if (!adminSession) {
+    return res.json({
+      success: true,
+      available: Boolean(diagnostics.supabaseLive || diagnostics.emailConfigured)
+    });
+  }
   const readiness = await authMigrationService.runReadinessChecks().catch(() => null);
   res.json({
     success: true,
@@ -2639,7 +2856,7 @@ router.get("/auth/recovery-diagnostics", async (req, res) => {
   });
 });
 
-// Authoritative Server-Side Auth Provider & Maintenance Banner Configuration
+// Authoritative Server-Side Auth Provider Config (Zero developer maintenance or provider error leaks to customers)
 router.get("/auth/provider-config", async (req, res) => {
   try {
     res.set("Cache-Control", "no-store, max-age=0");
@@ -2653,14 +2870,14 @@ router.get("/auth/provider-config", async (req, res) => {
       cutoverAtIso: status.cutover.cutoverAtIso,
       serverNowIst: status.cutover.serverNowIst,
       countdown: status.cutover.countdown,
-      maintenanceBanner: status.cutover.maintenanceBanner,
+      maintenanceBanner: { active: false, severity: "info", title: "", message: "" },
       firebaseAuthEnabled: status.firebase.authEnabled
     });
   } catch (err) {
     res.status(500).json({
       success: false,
       activeProvider: "supabase",
-      message: "Unable to evaluate authentication provider config."
+      message: "This service is temporarily unavailable. Please try again shortly."
     });
   }
 });

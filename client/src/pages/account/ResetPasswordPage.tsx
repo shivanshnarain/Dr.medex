@@ -94,7 +94,7 @@ export const ResetPasswordPage: React.FC = () => {
         if (!firebaseAuth) {
           if (isMounted) {
             setIsTokenInvalid(true);
-            setErrorMessage("Firebase Authentication is not configured in the client environment.");
+            setErrorMessage("Password recovery is temporarily unavailable. Please try again later.");
             setIsVerifyingToken(false);
           }
           return;
@@ -104,7 +104,7 @@ export const ResetPasswordPage: React.FC = () => {
           try {
             await applyActionCode(firebaseAuth, oobCode);
             if (isMounted) {
-              setSuccessMessage("Your email address has been verified via Firebase Authentication. You can now sign in.");
+              setSuccessMessage("Your email address has been verified. You can now sign in.");
               setIsTokenInvalid(false);
               stripSensitiveParamsFromUrl();
             }

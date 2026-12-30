@@ -495,7 +495,6 @@ export const supabase = {
     ): Promise<AuthResponse<{ message: string; provider?: string; delivered?: boolean; providerAccepted?: boolean }>> {
       const cleanEmail = email.trim().toLowerCase();
       const targetRedirect = options.redirectTo || getDefaultRecoveryRedirectUrl();
-      let directDiagnostic: string | null = null;
       let directCode: string | undefined;
 
       try {
@@ -518,7 +517,7 @@ export const supabase = {
             if (res.ok) {
               return {
                 data: {
-                  message: "If an account is registered with this email, Supabase Auth has accepted the password recovery request. Please check your inbox and spam folder.",
+                  message: "If an account is registered with this email, a password reset link will arrive in your inbox shortly. Please also check your spam folder.",
                   provider: "supabase",
                   delivered: false,
                   providerAccepted: true
@@ -535,7 +534,7 @@ export const supabase = {
               return {
                 data: null,
                 error: {
-                  message: "Too many password recovery requests. Please wait 15 minutes before retrying.",
+                  message: "Too many password recovery requests. Please wait a few minutes before retrying.",
                   status: 429,
                   code: "RATE_LIMITED",
                   diagnosticCode: "RATE_LIMITED"
@@ -544,33 +543,23 @@ export const supabase = {
             }
             if (res.status === 540 || lowerSupaMsg.includes("paused")) {
               directCode = "SUPABASE_PROJECT_PAUSED";
-              directDiagnostic = "Supabase project appears paused or unavailable. Please resume it in the Supabase Dashboard.";
             } else if (res.status === 401 || res.status === 403) {
               directCode = "SUPABASE_KEY_INVALID";
-              directDiagnostic = "Supabase API key was rejected (HTTP 401/403).";
             } else if (lowerSupaMsg.includes("redirect") || lowerSupaMsg.includes("allowlist")) {
               directCode = "SUPABASE_REDIRECT_INVALID";
-              directDiagnostic = "Recovery redirect URL is not allowlisted in Supabase Auth configuration.";
             } else if (res.status >= 500 || lowerSupaMsg.includes("mail") || lowerSupaMsg.includes("smtp")) {
               directCode = "SUPABASE_SMTP_ERROR";
-              directDiagnostic = `Supabase Auth email delivery failed: ${rawSupaMsg}`;
             } else {
               directCode = "SUPABASE_RECOVER_ERROR";
-              directDiagnostic = rawSupaMsg;
             }
-          } catch (fetchErr: any) {
-            console.warn("[Supabase] Direct recover connection issue:", fetchErr.message);
+          } catch {
             directCode = "SUPABASE_NETWORK_ERROR";
-            directDiagnostic = `Could not reach Supabase Auth (${fetchErr.message || "network error"}).`;
           }
         } else {
           directCode = SUPABASE_URL ? "SUPABASE_URL_PLACEHOLDER" : "SUPABASE_URL_MISSING";
-          directDiagnostic = SUPABASE_URL
-            ? `Configured Supabase URL (${SUPABASE_URL}) uses a placeholder hostname that cannot resolve live email requests.`
-            : "VITE_SUPABASE_URL is not configured.";
         }
 
-        // 2. Delegate to DR.MEDEX Backend Password Recovery Engine
+        // 2. Delegate to DR.MEDEX Backend Password Recovery Engine (which also records internal incident logs)
         const backendRes = await fetch("/api/auth/forgot-password", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -583,10 +572,8 @@ export const supabase = {
         const backendData = await backendRes.json().catch(() => ({}));
         if (!backendRes.ok || !backendData.success) {
           const defaultMsg = backendRes.status === 429
-            ? "Too many password recovery requests. Please wait 15 minutes before retrying."
-            : backendRes.status === 503
-            ? backendData.message || directDiagnostic || "Password recovery email service is not configured. Please check provider settings."
-            : backendData.message || directDiagnostic || "Unable to send password recovery email. Please check your configuration.";
+            ? "Too many password recovery requests. Please wait a few minutes before retrying."
+            : "Password recovery is temporarily unavailable. Please try again later.";
 
           return {
             data: null,
@@ -601,19 +588,18 @@ export const supabase = {
 
         return {
           data: {
-            message: backendData.message || "Password recovery instructions submitted.",
+            message: backendData.message || "If an account is associated with this email, recovery instructions have been submitted.",
             provider: backendData.provider,
             delivered: Boolean(backendData.delivered),
             providerAccepted: Boolean(backendData.providerAccepted || backendData.delivered)
           },
           error: null
         };
-      } catch (err: any) {
-        console.error("[Auth] Password reset request error:", err.message);
+      } catch {
         return {
           data: null,
           error: {
-            message: directDiagnostic || "Network error connecting to the authentication recovery service. Please verify your internet connection.",
+            message: "Password recovery is temporarily unavailable. Please try again later.",
             code: directCode || "NETWORK_ERROR",
             diagnosticCode: directCode || "NETWORK_ERROR"
           }
@@ -689,14 +675,16 @@ export const supabase = {
               return { data: { user: updatedUser }, error: null };
             }
 
-            const msg = resData.error_description || resData.msg || resData.message || `Failed to update user (HTTP ${res.status}).`;
-            return { data: null, error: { message: msg, status: res.status } };
-          } catch (fetchErr: any) {
-            console.warn("[Supabase] Direct updateUser connection issue:", fetchErr.message);
+            const msg = resData.error_description || resData.msg || resData.message || "";
+            const safeMsg = /supabase|jwt|apikey|fetch|http/i.test(msg)
+              ? "Unable to complete your update right now. Please try again shortly."
+              : msg || "Unable to complete your update right now. Please try again shortly.";
+            return { data: null, error: { message: safeMsg, status: res.status } };
+          } catch {
             if (password && !cleanEmail && !data) {
               return {
                 data: null,
-                error: { message: `Unable to reach Supabase Auth to update password: ${fetchErr.message || "network error"}` }
+                error: { message: "This service is temporarily unavailable. Please try again shortly." }
               };
             }
           }

@@ -3834,6 +3834,8 @@ router.get("/integrations/incidents", requireAdmin, async (req, res) => {
       severity: req.query.severity,
       status: req.query.status,
       environment: req.query.environment,
+      feature: req.query.feature,
+      date: req.query.date,
       search: req.query.search
     });
     res.json({ success: true, incidents });
@@ -3883,11 +3885,15 @@ router.put("/integrations/incidents/:incidentId", requireAdmin, async (req, res)
     const adminActor = req.admin?.email || "Admin";
     const result = await integrationMonitorService.updateIncidentStatus(incidentId, status, adminActor);
     if (typeof auditService.logAction === "function") {
-      auditService.logAction(adminActor, "UPDATE_INTEGRATION_INCIDENT", incidentId, { status });
+      auditService.logAction(adminActor, "UPDATE_INTEGRATION_INCIDENT", incidentId, {
+        status,
+        verificationResult: result.verificationResult
+      });
     }
     res.json(result);
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    const code = err.code === "VERIFICATION_FAILED" ? 409 : 400;
+    res.status(code).json({ success: false, code: err.code || "UPDATE_FAILED", message: err.message });
   }
 });
 

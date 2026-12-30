@@ -5,33 +5,32 @@ import { useAuth } from "../../context/AuthContext";
 import { Logo } from "../../components/Logo";
 import { AuthMaintenanceBanner } from "../../components/AuthMaintenanceBanner";
 
-function getErrorTitle(code?: string): string {
-  switch (code) {
-    case "INVALID_EMAIL":
-      return "Invalid Email Address";
-    case "RATE_LIMITED":
-      return "Too Many Recovery Attempts";
-    case "SUPABASE_PROJECT_PAUSED":
-      return "Authentication Service Paused";
-    case "SUPABASE_KEY_INVALID":
-      return "Authentication API Configuration Error";
-    case "SUPABASE_REDIRECT_INVALID":
-      return "Invalid Recovery Redirect Configuration";
-    case "SUPABASE_SMTP_ERROR":
-    case "DELIVERY_FAILED":
-      return "Email Provider Rejected Delivery";
-    case "SUPABASE_URL_PLACEHOLDER":
-    case "SUPABASE_URL_MISSING":
-    case "EMAIL_NOT_CONFIGURED":
-      return "Password Recovery Service Not Configured";
-    case "SUPABASE_DNS_UNREACHABLE":
-    case "SUPABASE_TIMEOUT":
-    case "SUPABASE_NETWORK_ERROR":
-    case "NETWORK_ERROR":
-      return "Authentication Server Unreachable";
-    default:
-      return "Password Recovery Notice";
+function sanitizeCustomerRecoveryError(rawMsg?: string | null, code?: string): { title: string; message: string } {
+  if (code === "INVALID_EMAIL") {
+    return {
+      title: "Invalid Email Address",
+      message: "Please enter a valid registered email address."
+    };
   }
+  if (code === "RATE_LIMITED") {
+    return {
+      title: "Too Many Attempts",
+      message: "Too many password recovery attempts. Please wait a few minutes before trying again."
+    };
+  }
+  const clean = String(rawMsg || "").trim();
+  const exposesInternal =
+    !clean ||
+    /supabase|firebase|mongodb|razorpay|paypal|smtp|resend|http\s*\d+|fetch failed|ebusy|enotfound|placeholder|drmedex\.supabase|developer|api key|configuration/i.test(
+      clean
+    );
+
+  return {
+    title: "Password Recovery Unavailable",
+    message: exposesInternal
+      ? "Password recovery is temporarily unavailable. Please try again later."
+      : clean
+  };
 }
 
 export const ForgotPasswordPage: React.FC = () => {
@@ -50,15 +49,17 @@ export const ForgotPasswordPage: React.FC = () => {
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
-      setErrorTitle(getErrorTitle("INVALID_EMAIL"));
-      setErrorMessage("Please enter your account email address.");
+      const safe = sanitizeCustomerRecoveryError(null, "INVALID_EMAIL");
+      setErrorTitle(safe.title);
+      setErrorMessage(safe.message);
       return;
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(cleanEmail)) {
-      setErrorTitle(getErrorTitle("INVALID_EMAIL"));
-      setErrorMessage("Please enter a valid email address (e.g. name@domain.com).");
+      const safe = sanitizeCustomerRecoveryError(null, "INVALID_EMAIL");
+      setErrorTitle(safe.title);
+      setErrorMessage(safe.message);
       return;
     }
 
@@ -68,16 +69,17 @@ export const ForgotPasswordPage: React.FC = () => {
       const res = await requestPasswordReset(cleanEmail);
       if (res.success) {
         setSuccessMessage(
-          res.message ||
-            "If an account is associated with this email address, your password recovery request has been submitted. Please check your inbox and spam folder."
+          "If an account is associated with this email address, your password recovery request has been submitted. Please check your inbox and spam folder."
         );
       } else {
-        setErrorTitle(getErrorTitle(res.errorCode));
-        setErrorMessage(res.error || "Unable to process password recovery request. Please try again later.");
+        const safe = sanitizeCustomerRecoveryError(res.error, res.errorCode);
+        setErrorTitle(safe.title);
+        setErrorMessage(safe.message);
       }
-    } catch (err: any) {
-      setErrorTitle("Password Recovery Notice");
-      setErrorMessage(err.message || "An unexpected error occurred while communicating with the authentication service.");
+    } catch {
+      const safe = sanitizeCustomerRecoveryError(null, "SERVICE_UNAVAILABLE");
+      setErrorTitle(safe.title);
+      setErrorMessage(safe.message);
     } finally {
       setIsLoading(false);
     }

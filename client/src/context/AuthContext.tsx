@@ -33,6 +33,18 @@ export interface AuthMaintenanceBannerInfo {
   supportUrl?: string;
 }
 
+const INTERNAL_AUTH_ERROR_PATTERN =
+  /supabase|firebase|mongodb|razorpay|paypal|smtp|resend|ebusy|enotfound|econnrefused|fetch failed|http\s*\d{3}|status\s*\d{3}|placeholder|developer\s+maintenance|\.supabase\.co|stack|traceback|auth\//i;
+
+function sanitizeCustomerAuthError(rawMessage: string | undefined | null, fallback: string): string {
+  const msg = String(rawMessage || "").trim();
+  if (!msg) return fallback;
+  if (INTERNAL_AUTH_ERROR_PATTERN.test(msg)) {
+    return fallback;
+  }
+  return msg;
+}
+
 export interface UserProfile {
   id: string;
   fullName: string;
@@ -356,7 +368,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Firebase Authentication path when cutover is active
     if (authProvider === "firebase") {
       if (!firebaseAuth) {
-        return { success: false, error: "Firebase Authentication is not configured in client environment." };
+        return { success: false, error: "Account registration is temporarily unavailable. Please try again shortly." };
       }
       try {
         const cred = await createUserWithEmailAndPassword(firebaseAuth, cleanEmail, input.password);
@@ -446,7 +458,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } catch {}
           return { success: true };
         }
-        return { success: false, error: error.message };
+        return { success: false, error: sanitizeCustomerAuthError(error.message, "Unable to create your account right now. Please try again.") };
       }
 
       if (data?.user) {
@@ -491,7 +503,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return { success: true };
     } catch (err: any) {
-      return { success: false, error: err.message || "Failed to create account." };
+      return { success: false, error: sanitizeCustomerAuthError(err?.message, "Unable to create your account right now. Please try again.") };
     }
   };
 
@@ -510,7 +522,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Firebase Authentication for non-admin customers when cutover is active
     if (!isAdminAccount && authProvider === "firebase") {
       if (!firebaseAuth) {
-        return { success: false, error: "Firebase Authentication is unavailable in client environment." };
+        return { success: false, error: "Unable to sign in right now. Please try again." };
       }
       try {
         const cred = await signInWithEmailAndPassword(firebaseAuth, cleanEmail, password);
@@ -737,7 +749,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (error) {
-      return { success: false, error: error.message };
+      return { success: false, error: sanitizeCustomerAuthError(error.message, "Unable to sign in right now. Please try again.") };
     }
 
     if (data?.user) {
@@ -819,8 +831,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!firebaseAuth) {
         return {
           success: false,
-          error: "Firebase Authentication is unavailable in client environment.",
-          errorCode: "SUPABASE_URL_MISSING"
+          error: "Password recovery is temporarily unavailable. Please try again later.",
+          errorCode: "RECOVERY_UNAVAILABLE"
         };
       }
       try {
@@ -834,7 +846,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           delivered: false,
           providerAccepted: true,
           message:
-            "If an account is associated with this email address, Firebase Authentication has accepted the password reset request. Please check your inbox and spam folder."
+            "If an account exists for that email address, we have sent password reset instructions. Please check your inbox and spam folder."
         };
       } catch (err: any) {
         const mapped = mapFirebaseAuthError(err);
@@ -848,7 +860,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : mapped.code;
         return {
           success: false,
-          error: mapped.message,
+          error: sanitizeCustomerAuthError(mapped.message, "Password recovery is temporarily unavailable. Please try again later."),
           errorCode: mappedCode
         };
       }
@@ -861,7 +873,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (error) {
       return {
         success: false,
-        error: error.message,
+        error: sanitizeCustomerAuthError(error.message, "Password recovery is temporarily unavailable. Please try again later."),
         errorCode: error.diagnosticCode || error.code
       };
     }
@@ -884,14 +896,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // 1. Firebase Password Reset Action Code (oobCode)
     if (oobCode) {
       if (!firebaseAuth) {
-        return { success: false, error: "Firebase Authentication is unavailable." };
+        return { success: false, error: "Password recovery is temporarily unavailable. Please try again later." };
       }
       try {
         await firebaseConfirmPasswordReset(firebaseAuth, oobCode, newPassword);
         return { success: true };
       } catch (err: any) {
         const mapped = mapFirebaseAuthError(err);
-        return { success: false, error: mapped.message };
+        return { success: false, error: sanitizeCustomerAuthError(mapped.message, "Unable to update your password right now. Please request a new reset link.") };
       }
     }
 
@@ -905,11 +917,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) {
-          return { success: false, error: data.message || "Failed to update password." };
+          return { success: false, error: sanitizeCustomerAuthError(data.message, "Unable to update your password right now. Please try again.") };
         }
         return { success: true };
       } catch (err: any) {
-        return { success: false, error: err.message || "Failed to update password." };
+        return { success: false, error: sanitizeCustomerAuthError(err.message, "Unable to update your password right now. Please try again.") };
       }
     }
 
@@ -922,7 +934,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: true };
       } catch (err: any) {
         const mapped = mapFirebaseAuthError(err);
-        return { success: false, error: mapped.message };
+        return { success: false, error: sanitizeCustomerAuthError(mapped.message, "Unable to update your password right now. Please try again.") };
       }
     }
 
@@ -932,7 +944,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (error) {
-      return { success: false, error: error.message };
+      return { success: false, error: sanitizeCustomerAuthError(error.message, "Unable to update your password right now. Please try again.") };
     }
 
     // Clear temporary recovery session so the user signs in cleanly with the new password
@@ -1098,16 +1110,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         return {
           success: true,
-          message: "Verification email dispatched via Firebase Authentication. Please check your inbox and spam folder."
+          message: "Verification email dispatched. Please check your inbox and spam folder."
         };
       } catch (err: any) {
         const mapped = mapFirebaseAuthError(err);
-        return { success: false, error: mapped.message };
+        return { success: false, error: sanitizeCustomerAuthError(mapped.message, "Unable to send verification email right now. Please try again.") };
       }
     }
     return {
       success: false,
-      error: "Email verification resend is handled by Firebase Authentication once active."
+      error: "Email verification resend is temporarily unavailable. Please try again later."
     };
   };
 

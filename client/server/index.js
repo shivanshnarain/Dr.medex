@@ -8,6 +8,7 @@ const adminRoutes = require("./routes/admin");
 
 const app = express();
 const PORT = process.env.PORT || 4000;
+const integrationMonitorService = require("./services/integrationMonitorService");
 
 // Middleware with support for product image uploads
 app.use(cors({ origin: "*" }));
@@ -46,7 +47,34 @@ app.use(express.static(clientDistPath));
 
 // 404 handler for API routes
 app.use("/api", (req, res) => {
-  res.status(404).json({ success: false, message: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+  res.status(404).json({ success: false, message: "Requested resource was not found." });
+});
+
+// Central Express error boundary: record sanitized technical errors in Admin Integration Center, never leak to customers
+app.use((err, req, res, _next) => {
+  const correlationId = `err_${Date.now().toString(36)}`;
+  const isApi = String(req.originalUrl || "").startsWith("/api");
+  integrationMonitorService
+    .recordRuntimeIncident({
+      providerId: "vercel_github",
+      affectedFeature: `${req.method} ${req.path}`,
+      severity: "critical",
+      errorTitle: "Unhandled API Runtime Error",
+      errorCode: err.code || "UNHANDLED_HTTP_500",
+      httpStatus: err.status || 500,
+      correlationId,
+      message: err.message || String(err),
+      suggestedResolution: "Inspect unhandled exception trace in server logs and Admin Integration Center."
+    })
+    .catch(() => {});
+
+  if (isApi) {
+    return res.status(err.status || 500).json({
+      success: false,
+      message: "This service is temporarily unavailable. Please try again shortly."
+    });
+  }
+  return res.status(500).send("Service temporarily unavailable.");
 });
 
 // Fallback for HTML5 client-side routing
@@ -58,7 +86,6 @@ module.exports = app;
 
 // Start Server if executed directly
 if (require.main === module) {
-  const integrationMonitorService = require("./services/integrationMonitorService");
   const server = app.listen(PORT, () => {
     console.log(`[DR.MEDEX Global] REST API Server running on port ${PORT}`);
     console.log(`[DR.MEDEX Global] Base currency: INR | Live FX Multi-currency engine active`);

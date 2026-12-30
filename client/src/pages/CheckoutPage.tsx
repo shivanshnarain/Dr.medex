@@ -1109,12 +1109,12 @@ export const CheckoutPage: React.FC = () => {
           data = JSON.parse(text);
         } catch {
           if (!res.ok) {
-            throw new Error(`Payment service temporarily unavailable (${res.status}). Please try again or choose another payment method.`);
+            throw new Error("We couldn't complete your request. Please try again or choose another payment method.");
           }
-          throw new Error("Invalid response received from payment server.");
+          throw new Error("We couldn't complete your request. Please try again.");
         }
       } catch (parseErr: any) {
-        throw new Error(parseErr.message || "Failed to process payment gateway initialization.");
+        throw new Error(parseErr.message || "We couldn't start checkout right now. Please try again.");
       }
 
       if (res.status === 410 && data?.expired) {
@@ -1122,7 +1122,7 @@ export const CheckoutPage: React.FC = () => {
         throw new Error("Your 15-minute payment session has expired. Please refresh your payment session.");
       }
       if (!res.ok || !data?.success) {
-        throw new Error(data?.message || "Could not initialize Razorpay checkout.");
+        throw new Error(data?.message || "We couldn't complete your request. Please try again or choose another payment method.");
       }
 
       if (!window.Razorpay) {
@@ -1247,12 +1247,12 @@ export const CheckoutPage: React.FC = () => {
           data = JSON.parse(text);
         } catch {
           if (!res.ok) {
-            throw new Error(`PayPal service temporarily unavailable (${res.status}). Please try again.`);
+            throw new Error("We couldn't complete your request. Please try again or choose another payment method.");
           }
-          throw new Error("Invalid response received from payment server.");
+          throw new Error("We couldn't complete your request. Please try again.");
         }
       } catch (parseErr: any) {
-        throw new Error(parseErr.message || "Failed to initialize PayPal.");
+        throw new Error(parseErr.message || "We couldn't start checkout right now. Please try again.");
       }
 
       if (res.status === 410 && data?.expired) {
@@ -1260,7 +1260,7 @@ export const CheckoutPage: React.FC = () => {
         throw new Error("Your 15-minute payment session has expired. Please refresh your payment session.");
       }
       if (!res.ok || !data?.success) {
-        throw new Error(data?.message || "Failed to initialize PayPal checkout.");
+        throw new Error(data?.message || "We couldn't complete your request. Please try again or choose another payment method.");
       }
 
       const checkoutBase = data.mode === "live" ? "https://www.paypal.com" : "https://www.sandbox.paypal.com";
@@ -1269,7 +1269,7 @@ export const CheckoutPage: React.FC = () => {
         (data.orderID ? `${checkoutBase}/checkoutnow?token=${data.orderID}` : null);
 
       if (!approvalUrl) {
-        throw new Error("PayPal approval URL could not be generated.");
+        throw new Error("We couldn't complete your request. Please try again or choose another payment method.");
       }
 
       sessionStorage.setItem("drmedex_paypal_pending_order", data.orderNumber);
@@ -1277,7 +1277,7 @@ export const CheckoutPage: React.FC = () => {
       window.location.href = approvalUrl;
     } catch (err: any) {
       setIsPaypalLoading(false);
-      setErrorMessage(err.message || "Unable to connect to PayPal. Please try again.");
+      setErrorMessage(err.message || "We couldn't complete your request. Please try again or select another payment method.");
     }
   };
 

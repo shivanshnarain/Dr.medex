@@ -15,6 +15,8 @@ process.env.NODE_ENV = "test";
 const assert = require("assert");
 const http = require("http");
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const app = require("../index");
 const integrationMonitorService = require("../services/integrationMonitorService");
 
@@ -264,7 +266,201 @@ async function runTests() {
       passed++;
     }
 
-    console.log(`ALL ${passed}/8 INTEGRATION CENTER TESTS PASSED`);
+    // Test 9: Zero Customer-Facing Technical Error Exposure across Auth & Payment Endpoints
+    {
+      const cfgRes = await fetch(`${baseUrl}/api/auth/provider-config`);
+      assert.strictEqual(cfgRes.status, 200);
+      const cfgJson = await cfgRes.json();
+      assert.ok(!cfgJson.maintenanceBanner || cfgJson.maintenanceBanner.active === false, "Customer provider-config must never activate maintenanceBanner");
+      const cfgSerialized = JSON.stringify(cfgJson).toLowerCase();
+      assert.ok(!cfgSerialized.includes("developer maintenance required"));
+
+      const unauthDiagRes = await fetch(`${baseUrl}/api/auth/recovery-diagnostics`);
+      assert.strictEqual(unauthDiagRes.status, 200);
+      const unauthDiag = await unauthDiagRes.json();
+      const unauthStr = JSON.stringify(unauthDiag);
+      assert.ok(!/supabase\.co|resend|smtp|developer|ebusy|placeholder/i.test(unauthStr), "Unauthenticated diagnostics must be sanitized");
+
+      assert.strictEqual(unauthDiag.diagnostics, undefined, "Unauthenticated diagnostics must not return internal diagnostics object");
+
+      const authDiagRes = await fetch(`${baseUrl}/api/auth/recovery-diagnostics`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(authDiagRes.status, 200);
+      const authDiag = await authDiagRes.json();
+      assert.ok(authDiag.diagnostics && authDiag.diagnostics.activeProvider, "Admin session receives full diagnostics");
+
+      const forgotRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "verify.customer@example.com" })
+      });
+      const forgotJson = await forgotRes.json();
+      const forgotText = JSON.stringify(forgotJson);
+      assert.ok(
+        !/supabase|firebase|mongodb|razorpay|paypal|developer maintenance|http\s*500|http\s*400|\.supabase\.co|ebusy/i.test(forgotText),
+        `Customer forgot-password response leaked internal provider detail: ${forgotText}`
+      );
+      passed++;
+    }
+
+    // Test 10: Centralized Runtime Incident Recording + Feature/Date/Severity Filters + Structured Developer Action
+    {
+      const recorded = await integrationMonitorService.recordRuntimeIncident({
+        providerId: "supabase",
+        affectedFeature: "Customer Password Recovery",
+        severity: "high",
+        httpStatus: 503,
+        correlationId: "corr-test-10",
+        errorCode: "RUNTIME_RECOVERY_TEST",
+        errorTitle: "Runtime Auth Recovery Timeout",
+        message: "Test runtime failure with Authorization Bearer top_secret_xyz",
+        suggestedResolution: "Inspect Auth provider SMTP configuration in Admin Panel."
+      });
+      assert.ok(recorded.incidentId, "Expected unique incidentId");
+      assert.ok(!recorded.message.includes("top_secret_xyz"), "Runtime incident message must redact Bearer secrets");
+      assert.strictEqual(recorded.affectedFeature, "Customer Password Recovery");
+      assert.strictEqual(recorded.httpStatus, 503);
+      assert.strictEqual(recorded.correlationId, "corr-test-10");
+      assert.ok(recorded.developerAction && recorded.developerAction.recommendedNextAction);
+      assert.ok(["Credentials", "Dashboard Access", "Provider Support"].includes(recorded.developerAction.requiredAccess));
+
+      const today = new Date().toISOString().slice(0, 10);
+      const filteredRes = await fetch(
+        `${baseUrl}/api/admin/integrations/incidents?provider=supabase&severity=high&date=${today}&feature=${encodeURIComponent(
+          "Customer Password Recovery"
+        )}`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.strictEqual(filteredRes.status, 200);
+      const filteredJson = await filteredRes.json();
+      assert.ok(
+        filteredJson.incidents.some((i) => i.incidentId === recorded.incidentId),
+        "Incident should be queryable by provider, high severity, date, and affectedFeature"
+      );
+
+      await integrationMonitorService.updateIncidentStatus(recorded.incidentId, "resolved", "TestAdmin", {
+        skipLiveVerification: true
+      });
+      passed++;
+    }
+
+    // Test 11: Verified Resolution Enforcement (Blocks Fake Resolve When Provider Fails Live Check)
+    {
+      const origRaw = integrationMonitorService._runSingleCheckRaw.bind(integrationMonitorService);
+      let failLive = true;
+      integrationMonitorService._runSingleCheckRaw = async (id, settings) => {
+        if (id === "gemini") {
+          return {
+            id: "gemini",
+            name: "Google Gemini AI",
+            category: "AI",
+            environment: "Production",
+            description: "AI",
+            envVars: [],
+            configCompleteness: 100,
+            checkedAt: new Date().toISOString(),
+            statusCode: failLive ? "RED" : "GREEN",
+            statusLabel: failLive ? "Critical Failure" : "Operational",
+            errorCode: failLive ? "GEMINI_UNREACHABLE" : null,
+            message: failLive ? "Simulated live probe failure" : "Simulated live probe recovered",
+            quota: { source: "Mock", metric: "OK" },
+            expiry: { available: false }
+          };
+        }
+        return origRaw(id, settings);
+      };
+
+      try {
+        const liveInc = await integrationMonitorService.recordRuntimeIncident({
+          providerId: "gemini",
+          affectedFeature: "Review AI Drafting",
+          severity: "high",
+          httpStatus: 502,
+          errorCode: "LIVE_RUNTIME_FAILURE",
+          errorTitle: "AI Upstream Failure",
+          message: "Simulated runtime failure"
+        });
+
+        // Attempt resolve while provider is still RED -> must return 409 VERIFICATION_FAILED
+        const blockedRes = await fetch(
+          `${baseUrl}/api/admin/integrations/incidents/${encodeURIComponent(liveInc.incidentId)}`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${adminToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ status: "resolved" })
+          }
+        );
+        assert.strictEqual(blockedRes.status, 409, "Expected 409 when live verification fails");
+        const blockedJson = await blockedRes.json();
+        assert.strictEqual(blockedJson.code, "VERIFICATION_FAILED");
+
+        // Now recover provider to GREEN -> resolve must succeed cleanly
+        failLive = false;
+        const verifiedRes = await fetch(
+          `${baseUrl}/api/admin/integrations/incidents/${encodeURIComponent(liveInc.incidentId)}`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${adminToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ status: "resolved" })
+          }
+        );
+        assert.strictEqual(verifiedRes.status, 200, "Expected 200 once live check returns GREEN");
+        const verifiedJson = await verifiedRes.json();
+        assert.strictEqual(verifiedJson.status, "resolved");
+        assert.ok(String(verifiedJson.verificationResult || "").includes("Verified Operational"));
+      } finally {
+        integrationMonitorService._runSingleCheckRaw = origRaw;
+      }
+      passed++;
+    }
+
+    // Test 12: Overview Exposes Last Successful Check, Pending Configuration & Audit Events
+    {
+      const overview = await integrationMonitorService.getOverview();
+      assert.ok(Object.prototype.hasOwnProperty.call(overview, "latestSuccessfulCheckAt"));
+      assert.ok(Array.isArray(overview.pendingConfiguration));
+      assert.ok(Array.isArray(overview.auditEvents));
+      passed++;
+    }
+
+    // Test 13: Static Verification of Customer & Admin UI Requirements + Preserved Admin Theme
+    {
+      const rootDir = path.resolve(__dirname, "../..");
+      const bannerSrc = fs.readFileSync(path.join(rootDir, "client/src/components/AuthMaintenanceBanner.tsx"), "utf8");
+      assert.ok(/return\s+null;/.test(bannerSrc) && !bannerSrc.includes("shivanshnarain.me"), "AuthMaintenanceBanner must render null and never include developer contact links");
+
+      const forgotSrc = fs.readFileSync(path.join(rootDir, "client/src/pages/account/ForgotPasswordPage.tsx"), "utf8");
+      assert.ok(!forgotSrc.includes("Supabase password recovery error"), "ForgotPasswordPage must not expose provider error strings");
+
+      const adminIntSrc = fs.readFileSync(path.join(rootDir, "client/src/pages/AdminIntegrationsPage.tsx"), "utf8");
+      assert.ok(adminIntSrc.includes("API & Integration Center"), "Main heading present");
+      assert.ok(adminIntSrc.includes("#7AA05A"), "MEDEX light-green branding present");
+      for (const actionLabel of [
+        "Test Connection",
+        "View Details",
+        "View Error Logs",
+        "View Configuration Status",
+        "View Usage",
+        "View Maintenance History"
+      ]) {
+        assert.ok(adminIntSrc.includes(actionLabel), `Missing card action: ${actionLabel}`);
+      }
+      assert.ok(adminIntSrc.includes("Manual Verification Required"));
+      assert.ok(adminIntSrc.includes("Developer Action Required"));
+
+      const adminLayoutSrc = fs.readFileSync(path.join(rootDir, "client/src/components/admin/AdminLayout.tsx"), "utf8");
+      assert.ok(adminLayoutSrc.includes("#FFD400"), "Existing AdminLayout #FFD400 theme must remain untouched");
+      passed++;
+    }
+
+    console.log(`ALL ${passed}/13 INTEGRATION CENTER TESTS PASSED`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     const mongoService = require("../services/mongoService");
