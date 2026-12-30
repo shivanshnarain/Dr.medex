@@ -441,7 +441,12 @@ async function runTests() {
 
       const adminIntSrc = fs.readFileSync(path.join(rootDir, "client/src/pages/AdminIntegrationsPage.tsx"), "utf8");
       assert.ok(adminIntSrc.includes("API & Integration Center"), "Main heading present");
-      assert.ok(adminIntSrc.includes("#7AA05A"), "MEDEX light-green branding present");
+      assert.ok(adminIntSrc.includes("text-[#2D5A4A]"), "DR. brand dark-green accent color applied to heading");
+      assert.ok(adminIntSrc.includes("Centralized real-time monitoring, automatic recovery, and incident diagnostics."));
+      assert.ok(!adminIntSrc.includes("DR.MEDEX Centralized Infrastructure"), "Introductory card must be completely removed");
+      for (const mainTab of ["Overview Dashboard", "Error & Incident Logs", "Expiry & Maintenance", "Developer Support"]) {
+        assert.ok(adminIntSrc.includes(mainTab), `Missing main tab: ${mainTab}`);
+      }
       for (const actionLabel of [
         "Test Connection",
         "View Details",
@@ -450,10 +455,22 @@ async function runTests() {
         "View Usage",
         "View Maintenance History"
       ]) {
-        assert.ok(adminIntSrc.includes(actionLabel), `Missing card action: ${actionLabel}`);
+        assert.ok(adminIntSrc.includes(actionLabel), `Missing detail action: ${actionLabel}`);
       }
-      assert.ok(adminIntSrc.includes("Manual Verification Required"));
-      assert.ok(adminIntSrc.includes("Developer Action Required"));
+      for (const incAction of [
+        "Inspect Details",
+        "Verify",
+        "Resolve",
+        "View Related Logs",
+        "Retry",
+        "View Affected Module"
+      ]) {
+        assert.ok(adminIntSrc.includes(incAction), `Missing incident action: ${incAction}`);
+      }
+      assert.ok(adminIntSrc.includes("PROVIDER_COLOR_MAP"));
+      assert.ok(adminIntSrc.includes("Historical monitoring data not yet available"));
+      assert.ok(adminIntSrc.includes("Not available from provider"));
+      assert.ok(adminIntSrc.includes("Contact Developer to Resolve"));
 
       const adminLayoutSrc = fs.readFileSync(path.join(rootDir, "client/src/components/admin/AdminLayout.tsx"), "utf8");
       assert.ok(adminLayoutSrc.includes("#FFD400"), "Existing AdminLayout #FFD400 theme must remain untouched");

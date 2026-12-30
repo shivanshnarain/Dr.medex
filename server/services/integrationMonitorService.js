@@ -207,7 +207,12 @@ function getProviderDefinitions() {
       category: "Media & CDN",
       envVars: ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"],
       environment: "Production",
-      description: "Product gallery image optimization, delivery CDN, and storage management."
+      description: "Product gallery image optimization, delivery CDN, and storage management.",
+      purpose: "Product image storage, WebP optimization, and global CDN asset delivery.",
+      connectedModules: ["Admin Products", "Storage Management", "Public Storefront"],
+      apiEndpoint: "https://api.cloudinary.com/v1_1",
+      authMethod: "API Key + API Secret (Basic Auth)",
+      webhookSupported: false
     },
     {
       id: "mongodb",
@@ -215,7 +220,12 @@ function getProviderDefinitions() {
       category: "Database",
       envVars: ["MONGODB_URI", "MONGODB_DB"],
       environment: "Production",
-      description: "Primary transactional database for products, orders, profiles, and monitoring logs."
+      description: "Primary transactional database for products, orders, profiles, and monitoring logs.",
+      purpose: "Authoritative transactional store for catalogue products, customer orders, profiles, and integration incidents.",
+      connectedModules: ["Product Catalogue", "Checkout & Orders", "Customer Profiles", "API & Integration Center"],
+      apiEndpoint: "MongoDB Atlas Cluster (MONGODB_URI)",
+      authMethod: "SCRAM URI Authentication",
+      webhookSupported: false
     },
     {
       id: "gemini",
@@ -223,7 +233,12 @@ function getProviderDefinitions() {
       category: "AI & Vision",
       envVars: ["GEMINI_API_KEY", "GEMINI_PROJECT_NAME"],
       environment: "Production",
-      description: "Multimodal equipment identification and clinical review assistant."
+      description: "Multimodal equipment identification and clinical review assistant.",
+      purpose: "Multimodal product identity assistance and grounded clinical customer review drafting.",
+      connectedModules: ["Product Editor AI", "Customer Review AI Assist"],
+      apiEndpoint: "https://generativelanguage.googleapis.com/v1beta",
+      authMethod: "x-goog-api-key Header",
+      webhookSupported: false
     },
     {
       id: "firebase",
@@ -231,7 +246,12 @@ function getProviderDefinitions() {
       category: "Auth & Reviews",
       envVars: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY", "VITE_FIREBASE_API_KEY", "VITE_FIREBASE_PROJECT_ID"],
       environment: "Production",
-      description: "Cloud Firestore customer reviews and scheduled customer Auth migration target (20 Nov 2027)."
+      description: "Cloud Firestore customer reviews and scheduled customer Auth migration target (20 Nov 2027).",
+      purpose: "Verified customer product reviews in Firestore and target customer authentication platform for November 2027 cutover.",
+      connectedModules: ["Product Reviews (Firestore)", "Auth Migration Readiness"],
+      apiEndpoint: "Firestore & Firebase Identity Toolkit",
+      authMethod: "Service Account Admin SDK + Client Web Config",
+      webhookSupported: false
     },
     {
       id: "supabase",
@@ -248,7 +268,12 @@ function getProviderDefinitions() {
         "SUPABASE_SERVICE_ROLE_KEY"
       ],
       environment: "Production",
-      description: "Active customer sign-in and password recovery until scheduled Firebase cutover."
+      description: "Active customer sign-in and password recovery until scheduled Firebase cutover.",
+      purpose: "Customer authentication, email/password sign-in, and password reset dispatch prior to cutover.",
+      connectedModules: ["Customer Sign-In", "Forgot Password", "Reset Password"],
+      apiEndpoint: cleanEnv(process.env.SUPABASE_URL) || "Not configured",
+      authMethod: "Publishable / Anon Key + Service Role Key",
+      webhookSupported: false
     },
     {
       id: "cloudflare",
@@ -256,7 +281,12 @@ function getProviderDefinitions() {
       category: "AI & Edge Security",
       envVars: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_AI_MODEL"],
       environment: "Production",
-      description: "Workers AI review generation plus domain DNS/TLS edge reachability monitoring."
+      description: "Workers AI review generation plus domain DNS/TLS edge reachability monitoring.",
+      purpose: "Fallback serverless AI inference and edge TLS certificate verification.",
+      connectedModules: ["Review AI Assist Fallback", "Edge TLS Monitoring"],
+      apiEndpoint: "https://api.cloudflare.com/client/v4",
+      authMethod: "Bearer API Token",
+      webhookSupported: false
     },
     {
       id: "razorpay",
@@ -264,7 +294,12 @@ function getProviderDefinitions() {
       category: "Payment Gateway",
       envVars: ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_MODE"],
       environment: cleanEnv(process.env.RAZORPAY_MODE).toLowerCase() === "live" ? "Production" : "Sandbox / Test",
-      description: "INR cards, UPI, PhonePe, Paytm, Google Pay, and webhook verification."
+      description: "INR cards, UPI, PhonePe, Paytm, Google Pay, and webhook verification.",
+      purpose: "Indian domestic INR checkout orders, HMAC signature verification, and payment webhooks.",
+      connectedModules: ["Checkout (India / INR)", "Order Confirmation", "Razorpay Webhook"],
+      apiEndpoint: "https://api.razorpay.com/v1",
+      authMethod: "Key ID + Key Secret (Basic Auth)",
+      webhookSupported: true
     },
     {
       id: "paypal",
@@ -272,7 +307,12 @@ function getProviderDefinitions() {
       category: "Payment Gateway",
       envVars: ["PAYPAL_MODE", "PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID"],
       environment: paypalService.getMode() === "live" ? "Production" : "Sandbox",
-      description: "International multi-currency checkout orders, captures, and webhooks."
+      description: "International multi-currency checkout orders, captures, and webhooks.",
+      purpose: "International multi-currency Express Checkout order creation, capture, and webhook verification.",
+      connectedModules: ["Checkout (International)", "Order Capture", "PayPal Webhook"],
+      apiEndpoint: paypalService.getMode() === "live" ? "https://api-m.paypal.com/v2" : "https://api-m.sandbox.paypal.com/v2",
+      authMethod: "OAuth2 Client Credentials",
+      webhookSupported: true
     },
     {
       id: "shipglobal",
@@ -280,7 +320,12 @@ function getProviderDefinitions() {
       category: "Shipping & Logistics",
       envVars: ["SHIPGLOBAL_BASE_URL", "SHIPGLOBAL_USERNAME", "SHIPGLOBAL_PASSWORD", "SHIPGLOBAL_ENV"],
       environment: cleanEnv(process.env.SHIPGLOBAL_ENV).toLowerCase() === "production" ? "Production" : "Sandbox",
-      description: "International cross-border shipping integration (staged on feat/shipglobal-sandbox)."
+      description: "International cross-border shipping integration (staged on feat/shipglobal-sandbox).",
+      purpose: "International air freight rate calculation, shipment creation, labels, and tracking.",
+      connectedModules: ["Shipping Rate Quote", "Air Freight Logistics"],
+      apiEndpoint: cleanEnv(process.env.SHIPGLOBAL_BASE_URL) || "Not configured",
+      authMethod: "Username + Password Headers",
+      webhookSupported: false
     },
     {
       id: "shiprocket",
@@ -288,7 +333,12 @@ function getProviderDefinitions() {
       category: "Shipping & Logistics",
       envVars: ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD", "SHIPROCKET_API_TOKEN"],
       environment: "Production",
-      description: "Courier AWB & tracking module implemented in server/services/shiprocketService.js."
+      description: "Courier AWB & tracking module implemented in server/services/shiprocketService.js.",
+      purpose: "Domestic courier dispatch, AWB generation, and shipment status tracking.",
+      connectedModules: ["Admin Orders Fulfillment", "Order Tracking"],
+      apiEndpoint: "https://apiv2.shiprocket.in/v1/external",
+      authMethod: "Email + Password / Bearer Token",
+      webhookSupported: false
     },
     {
       id: "dhl",
@@ -296,7 +346,12 @@ function getProviderDefinitions() {
       category: "Shipping & Logistics",
       envVars: ["DHL_API_KEY", "DHL_API_SECRET", "DHL_ACCOUNT_NUMBER"],
       environment: "Not Configured",
-      description: "No live MyDHL API client in codebase; only carrier display references in product metadata."
+      description: "No live MyDHL API client in codebase; only carrier display references in product metadata.",
+      purpose: "Reserved international express courier API slot (currently carrier reference only).",
+      connectedModules: ["Track Order Display Labels"],
+      apiEndpoint: "Not configured",
+      authMethod: "MyDHL API Key + Secret",
+      webhookSupported: false
     },
     {
       id: "email_smtp",
@@ -304,7 +359,12 @@ function getProviderDefinitions() {
       category: "Transactional Email",
       envVars: ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "RESEND_API_KEY", "SENDGRID_API_KEY"],
       environment: "Production",
-      description: "Direct SMTP / Resend / SendGrid fallback transport for recovery and security alerts."
+      description: "Direct SMTP / Resend / SendGrid fallback transport for recovery and security alerts.",
+      purpose: "Order invoices, password recovery fallback emails, and security alerts.",
+      connectedModules: ["Order Invoices", "Password Recovery", "Notification Emails"],
+      apiEndpoint: cleanEnv(process.env.SMTP_HOST) || (cleanEnv(process.env.RESEND_API_KEY) ? "https://api.resend.com" : "Not configured"),
+      authMethod: "SMTP Auth / Provider API Key",
+      webhookSupported: false
     },
     {
       id: "vercel_github",
@@ -312,7 +372,12 @@ function getProviderDefinitions() {
       category: "Hosting & CI/CD",
       envVars: ["VERCEL_ENV", "VERCEL_GIT_COMMIT_SHA", "VERCEL_URL"],
       environment: cleanEnv(process.env.VERCEL_ENV) || "Production",
-      description: "Hosting availability, SSL certificate expiry, GitHub commit sync, and daily cron."
+      description: "Hosting availability, SSL certificate expiry, GitHub commit sync, and daily cron.",
+      purpose: "Serverless frontend/API hosting, SSL certificate monitoring, repository CI, and scheduled cron execution.",
+      connectedModules: ["Production Storefront & API", "Daily Integration Cron"],
+      apiEndpoint: "https://drmedex.vercel.app & https://api.github.com",
+      authMethod: "GitHub Repository / Vercel Edge Runtime",
+      webhookSupported: true
     },
     {
       id: "web_push",
@@ -320,7 +385,12 @@ function getProviderDefinitions() {
       category: "Notifications",
       envVars: ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"],
       environment: "Production",
-      description: "W3C VAPID browser push broadcasts and order status alerts."
+      description: "W3C VAPID browser push broadcasts and order status alerts.",
+      purpose: "Web Push browser subscriptions and administrator campaign broadcasts.",
+      connectedModules: ["Push Subscriptions", "Admin Notifications"],
+      apiEndpoint: "W3C Web Push Protocol",
+      authMethod: "VAPID ECDSA Key Pair",
+      webhookSupported: false
     }
   ];
 }
@@ -484,6 +554,19 @@ class IntegrationMonitorService {
       category: def.category,
       environment: def.environment,
       description: def.description,
+      purpose: def.purpose || def.description,
+      connectedModules: def.connectedModules || [],
+      apiEndpoint: def.apiEndpoint || "Not configured",
+      authMethod: def.authMethod || "Environment Credentials",
+      webhookSupported: Boolean(def.webhookSupported),
+      webhookConfigured:
+        def.id === "razorpay"
+          ? Boolean(cleanEnv(process.env.RAZORPAY_WEBHOOK_SECRET))
+          : def.id === "paypal"
+          ? Boolean(cleanEnv(process.env.PAYPAL_WEBHOOK_ID))
+          : def.webhookSupported
+          ? true
+          : null,
       envVars: envFlags,
       configCompleteness,
       checkedAt: nowIso,
@@ -496,7 +579,7 @@ class IntegrationMonitorService {
       errorCode: null,
       errorTitle: null,
       suggestedResolution: null,
-      quota: { available: false, label: "Manual Verification Required", usedPercent: null },
+      quota: { available: false, label: "Not available from provider", usedPercent: null },
       expiry: { available: false, label: "Manual Verification Required", expiresAt: null, daysRemaining: null },
       maintenanceWarning: null,
       requiresDeveloperIntervention: false
@@ -528,11 +611,13 @@ class IntegrationMonitorService {
           base.quota = {
             available: true,
             plan: usage.plan || "Free",
-            used: usage.credits?.usage ?? 0,
-            limit: usage.credits?.limit ?? 25,
+            used: usage.credits?.usage ?? null,
+            limit: usage.credits?.limit ?? null,
             usedPercent: pct,
-            storageMb: usage.storage?.mb ?? 0,
-            bandwidthMb: usage.bandwidth?.mb ?? 0,
+            storageMb: usage.storage?.mb ?? null,
+            bandwidthMb: usage.bandwidth?.mb ?? null,
+            transformationsUsed: usage.transformations?.usage ?? null,
+            resourcesCount: usage.resources ?? usage.derived_resources ?? null,
             label: `${pct}% of ${usage.credits?.limit ?? 25} credits (${usage.storage?.mb ?? 0} MB stored)`
           };
           if (pct >= settings.quotaWarningPercent) {
@@ -1623,13 +1708,43 @@ class IntegrationMonitorService {
       this.getRecoveryAttempts(25)
     ]);
 
-    const counts = this.summarizeCounts(integrations);
+    const defsMap = new Map(getProviderDefinitions().map((d) => [d.id, d]));
+    const integrationsWithTrends = integrations.map((item) => {
+      const def = defsMap.get(item.id);
+      const pts = [];
+      for (let idx = history.length - 1; idx >= 0; idx--) {
+        const run = history[idx];
+        const match = Array.isArray(run.providerStatuses)
+          ? run.providerStatuses.find((ps) => ps.providerId === item.id)
+          : null;
+        if (match) {
+          pts.push({
+            checkedAt: run.checkedAt,
+            statusCode: match.statusCode,
+            latencyMs: match.latencyMs ?? null,
+            trigger: run.trigger
+          });
+        }
+      }
+      return {
+        ...def,
+        ...item,
+        purpose: item.purpose || def?.purpose || item.description,
+        connectedModules: item.connectedModules || def?.connectedModules || [],
+        apiEndpoint: item.apiEndpoint || def?.apiEndpoint || "Not configured",
+        authMethod: item.authMethod || def?.authMethod || "Environment Credentials",
+        webhookSupported: Boolean(def?.webhookSupported),
+        trendHistory: pts.slice(-12)
+      };
+    });
+
+    const counts = this.summarizeCounts(integrationsWithTrends);
     const openIncidents = incidents.filter((i) => i.status === "open");
     const developerAlerts = incidents.filter(
       (i) => i.status !== "resolved" && (i.requiresDeveloperIntervention || i.severity === "critical" || i.severity === "high")
     );
     const latestSuccessfulRun = history.find((h) => (h.counts?.failed ?? 0) === 0) || history[0] || null;
-    const pendingConfiguration = integrations.filter((i) => i.configCompleteness < 100 || i.statusCode === "GREY");
+    const pendingConfiguration = integrationsWithTrends.filter((i) => i.configCompleteness < 100 || i.statusCode === "GREY");
 
     let auditEvents = [];
     try {
@@ -1696,7 +1811,7 @@ class IntegrationMonitorService {
       pendingConfiguration,
       developerMaintenanceRequired: developerAlerts.length > 0,
       developerAlerts,
-      integrations,
+      integrations: integrationsWithTrends,
       openIncidentsCount: openIncidents.length,
       incidents,
       maintenanceItems,
