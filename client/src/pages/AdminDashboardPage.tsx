@@ -10,7 +10,6 @@ import {
   Image as ImageIcon,
   RefreshCw,
   Edit2,
-  ExternalLink,
   EyeOff,
   Database,
   Cloud,
