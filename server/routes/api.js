@@ -341,6 +341,29 @@ router.get("/categories", async (req, res) => {
   const includeEmpty = req.query.includeEmpty === "true";
   let categories = await store.getCategoriesAsync(includeInactive);
 
+  // Attach authoritative category product counts when requested by Admin UI (?includeInactive=true)
+  if (includeInactive) {
+    try {
+      const deletedIds = mongoService.isConfigured() ? await mongoService.getDeletedProductIds() : new Set();
+      let allProducts = [];
+      if (mongoService.isConfigured()) {
+        const mongoList = await mongoService.getProductsFromMongo({});
+        allProducts = Array.isArray(mongoList) ? mongoList : store.getProducts({ includeInactive: true });
+      } else {
+        allProducts = store.getProducts({ includeInactive: true });
+      }
+      const catalogProducts = mongoService
+        .deduplicateProductsById(allProducts)
+        .filter((p) => p && !deletedIds.has(String(p.id)) && p.status !== "ARCHIVED" && !p.isRetired && p.inCatalogue !== false);
+      categories = categories.map((cat) => {
+        const count = catalogProducts.filter(
+          (p) => p.category === cat.slug || (cat.id && cat.id !== cat.slug && p.category === cat.id)
+        ).length;
+        return { ...cat, totalProducts: count };
+      });
+    } catch {}
+  }
+
   // If customer-facing (not includeEmpty), prune empty categories and subcategories that have zero active, published, in-stock products
   if (!includeEmpty && !includeInactive) {
     try {

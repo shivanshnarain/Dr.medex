@@ -586,17 +586,106 @@ async function getApprovedProduct(productId) {
 }
 
 /**
+ * Count valid, deduplicated catalogue image assets belonging to a product.
+ * Excludes broken/replacement-required entries and deduplicates CDN transforms / query variants.
+ */
+function countValidProductImages(product) {
+  if (!product || typeof product !== "object") {
+    return { count: 0, urls: [], brokenCount: 0, cloudinaryVerifiedCount: 0, isApproved: false };
+  }
+
+  const seenCanonical = new Set();
+  const urls = [];
+  let brokenCount = 0;
+  let cloudinaryVerifiedCount = 0;
+
+  const isCloudinaryUploadedMeta = Array.isArray(product.managedCloudinaryImages) && product.managedCloudinaryImages.some(m => m && m.uploadState === "UPLOADED");
+
+  const canonicalizeImageUrl = (raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return null;
+    if (clean.startsWith("data:") || clean === "about:blank" || /placeholder\.(png|jpg|jpeg|webp)$/i.test(clean)) {
+      brokenCount++;
+      return null;
+    }
+    if (!/^https?:\/\//i.test(clean) && !clean.startsWith("/")) {
+      brokenCount++;
+      return null;
+    }
+    const noQuery = clean.split("?")[0];
+    const canonical = noQuery.replace(/\/upload\/(?:[^/]+\/)*(v\d+\/)/, "/upload/$1");
+    return { original: clean, canonical };
+  };
+
+  const addCandidate = (raw, metaObj = null) => {
+    if (metaObj && typeof metaObj === "object") {
+      if (metaObj.status === "REPLACEMENT_REQUIRED" || metaObj.isBroken === true || metaObj.valid === false) {
+        brokenCount++;
+        return;
+      }
+    }
+    const parsed = canonicalizeImageUrl(raw);
+    if (!parsed) return;
+    if (seenCanonical.has(parsed.canonical)) return;
+    seenCanonical.add(parsed.canonical);
+    urls.push(parsed.original);
+    if (/res\.cloudinary\.com\//i.test(parsed.canonical) || isCloudinaryUploadedMeta) {
+      cloudinaryVerifiedCount++;
+    }
+  };
+
+  if (Array.isArray(product.galleryImages)) {
+    for (const g of product.galleryImages) {
+      const u = typeof g === "string" ? g : (g && (g.secure_url || g.url || g.src));
+      addCandidate(u, typeof g === "object" ? g : null);
+    }
+  }
+  if (Array.isArray(product.images)) {
+    for (const im of product.images) {
+      const u = typeof im === "string" ? im : (im && (im.secure_url || im.url || im.src));
+      addCandidate(u, typeof im === "object" ? im : null);
+    }
+  }
+  if (product.primaryImage) {
+    addCandidate(product.primaryImage);
+  }
+
+  const rv = String(product.reviewStatus || "PENDING").toUpperCase();
+  const isApproved = rv === "CORRECT";
+  return { count: urls.length, urls, brokenCount, cloudinaryVerifiedCount, isApproved };
+}
+
+/**
+ * Deduplicate a product array by unique product ID while preserving order
+ */
+function deduplicateProductsById(products = []) {
+  const seen = new Set();
+  const result = [];
+  for (const p of products) {
+    if (!p || !p.id) continue;
+    const key = String(p.id).trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(p);
+  }
+  return result;
+}
+
+/**
  * Query all products directly from MongoDB collection with in-memory caching
  */
 async function getProductsFromMongo(filters = {}) {
   if (!isConfigured()) return null;
-  if (Date.now() - lastFailureTime < 15000 && connectionFailureCount > 0) {
+  if (!filters.forceRefresh && Date.now() - lastFailureTime < 15000 && connectionFailureCount > 0) {
     return null;
   }
   try {
-    const deletedSet = await getDeletedProductIds();
+    const deletedSet = await getDeletedProductIds(Boolean(filters.forceRefresh));
     let allDocs = null;
-    const isCacheFresh = cachedMongoProducts && (Date.now() - cachedMongoProductsTime < MONGO_PRODUCTS_CACHE_TTL);
+    const isCacheFresh =
+      !filters.forceRefresh &&
+      cachedMongoProducts &&
+      Date.now() - cachedMongoProductsTime < MONGO_PRODUCTS_CACHE_TTL;
 
     if (isCacheFresh) {
       allDocs = cachedMongoProducts;
@@ -607,7 +696,7 @@ async function getProductsFromMongo(filters = {}) {
       cachedMongoProductsTime = Date.now();
     }
 
-    let docs = allDocs.filter(d => !deletedSet.has(String(d.id)));
+    let docs = deduplicateProductsById(allDocs).filter(d => !deletedSet.has(String(d.id)));
 
     if (filters.category && filters.category !== "ALL") {
       docs = docs.filter(d => d.category === filters.category);
@@ -1114,5 +1203,7 @@ module.exports = {
   removeDeletedTaxonomyTombstone,
   getDeletedTaxonomies,
   applyTaxonomyTombstones,
-  detachProductsFromTaxonomy
+  detachProductsFromTaxonomy,
+  countValidProductImages,
+  deduplicateProductsById
 };

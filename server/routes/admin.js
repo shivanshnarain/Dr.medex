@@ -95,93 +95,213 @@ router.get("/me", requireAdmin, (req, res) => {
 // 2. DASHBOARD METRICS
 // ==========================================
 
-router.get("/dashboard", requireAdmin, (req, res) => {
-  const products = store.getProducts({ includeInactive: true });
-  const categories = store.getAllCategories();
-  const orders = store.getOrders();
-  const quotes = store.getQuotes();
-  const auditLogs = auditService.getLogs({ limit: 12 });
+router.get("/dashboard", requireAdmin, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, max-age=0");
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true" || Boolean(req.query._t);
+    const categoriesRaw = await store.getCategoriesAsync(true);
+    const orders = store.getOrders();
+    const quotes = store.getQuotes();
+    const auditLogs = auditService.getLogs({ limit: 12 });
 
-  const totalProducts = products.length;
-  const publishedProducts = products.filter(p => (p.status || "ACTIVE") === "ACTIVE").length;
-  const draftProducts = products.filter(p => p.status === "DRAFT").length;
-  const archivedProducts = products.filter(p => p.status === "ARCHIVED").length;
-  const outOfStock = products.filter(p => (p.stockQuantity !== undefined ? p.stockQuantity : p.stock) <= 0).length;
-  const lowStock = products.filter(p => {
-    const s = p.stockQuantity !== undefined ? p.stockQuantity : p.stock;
-    const thresh = p.lowStockThreshold || 5;
-    return s > 0 && s <= thresh;
-  }).length;
-  const featuredProducts = products.filter(p => p.featured || p.isFeatured).length;
+    let deletedIds = new Set();
+    let products = [];
+    let dataSource = "store";
+    let authoritative = false;
 
-  // Media inspection
-  let totalImages = 0;
-  let localImages = 0;
-  let replacementRequired = 0;
-
-  products.forEach(p => {
-    const imgs = p.galleryImages || (p.images ? p.images.map((u, i) => ({ url: u, isPrimary: i === 0 })) : []);
-    totalImages += imgs.length;
-    imgs.forEach(img => {
-      const rawUrl = typeof img === "string" ? img : (img && img.url ? img.url : null);
-      const url = typeof rawUrl === "string" ? rawUrl : (rawUrl && typeof rawUrl.url === "string" ? rawUrl.url : null);
-      if (typeof url === "string" && (url.startsWith("/products-") || url.startsWith("/uploads"))) {
-        localImages += 1;
+    if (mongoService.isConfigured()) {
+      try {
+        const [delRes, mongoList] = await Promise.all([
+          mongoService.getDeletedProductIds(forceRefresh),
+          mongoService.getProductsFromMongo({ forceRefresh })
+        ]);
+        if (delRes) deletedIds = delRes;
+        if (Array.isArray(mongoList)) {
+          products = mongoService.deduplicateProductsById(mongoList).filter((p) => !deletedIds.has(String(p.id)));
+          dataSource = "mongodb";
+          authoritative = true;
+        }
+      } catch (e) {
+        console.warn("[Admin /dashboard] MongoDB query failed, falling back:", e.message);
       }
-      if (img.status === "REPLACEMENT_REQUIRED") {
-        replacementRequired += 1;
-      }
+    }
+
+    if (!authoritative) {
+      products = mongoService
+        .deduplicateProductsById(store.getProducts({ includeInactive: true }))
+        .filter((p) => !deletedIds.has(String(p.id)));
+    }
+
+    const activeCatalogue = products.filter(
+      (p) => p && p.status !== "ARCHIVED" && p.isRetired !== true && p.inCatalogue !== false
+    );
+
+    const totalProducts = activeCatalogue.length;
+    const correctProducts = activeCatalogue.filter(
+      (p) => String(p.reviewStatus || "PENDING").toUpperCase() === "CORRECT"
+    );
+    const needsEditingProducts = activeCatalogue.filter(
+      (p) => String(p.reviewStatus || "").toUpperCase() === "NEEDS_EDITING"
+    );
+    const pendingReviewProducts = activeCatalogue.filter((p) => {
+      const rv = String(p.reviewStatus || "PENDING").toUpperCase();
+      return rv !== "CORRECT" && rv !== "NEEDS_EDITING";
     });
-  });
 
-  res.json({
-    success: true,
-    stats: {
-      totalProducts,
-      activeProducts: publishedProducts,
-      draftProducts,
-      archivedProducts,
-      outOfStockProducts: outOfStock,
-      lowStockProducts: lowStock,
-      featuredProducts,
-      totalCategories: categories.length,
-      mediaStatus: {
-        totalImages,
-        localStoredImages: localImages,
-        replacementRequiredCount: replacementRequired
+    const isProductActive = (p) => (p.status || "ACTIVE") === "ACTIVE" && p.active !== false;
+
+    const storefrontActiveList = correctProducts.filter(isProductActive);
+    const inactiveStoredList = correctProducts.filter((p) => !isProductActive(p));
+
+    const publishedProducts = activeCatalogue.filter(isProductActive).length;
+    const draftProducts = products.filter((p) => p.status === "DRAFT").length;
+    const archivedProducts = products.filter((p) => p.status === "ARCHIVED" || p.isRetired === true).length;
+    const outOfStock = activeCatalogue.filter((p) => (p.stockQuantity !== undefined ? p.stockQuantity : p.stock) <= 0).length;
+    const lowStock = activeCatalogue.filter((p) => {
+      const s = p.stockQuantity !== undefined ? p.stockQuantity : p.stock;
+      const thresh = p.lowStockThreshold || 5;
+      return s > 0 && s <= thresh;
+    }).length;
+    const featuredProducts = activeCatalogue.filter((p) => p.featured || p.isFeatured).length;
+
+    // Catalogue Images strictly counts valid deduplicated catalogue assets across CORRECT products
+    let correctCatalogueImages = 0;
+    let verifiedCloudinaryImages = 0;
+    let brokenOrUnverifiedImages = 0;
+    let totalAllProductImages = 0;
+
+    for (const p of activeCatalogue) {
+      const imgAudit = mongoService.countValidProductImages(p);
+      totalAllProductImages += imgAudit.count;
+      if (imgAudit.isApproved) {
+        correctCatalogueImages += imgAudit.count;
+        verifiedCloudinaryImages += imgAudit.cloudinaryVerifiedCount;
+        brokenOrUnverifiedImages += imgAudit.brokenCount;
       }
-    },
-    metrics: {
-      totalProducts,
-      publishedProducts,
-      draftProducts,
-      archivedProducts,
-      outOfStock,
-      lowStock,
-      featuredProducts,
-      categoriesCount: categories.length,
-      ordersCount: orders.length,
-      pendingQuotesCount: quotes.filter(q => q.status === "PENDING" || q.status === "NEW").length,
-      media: {
-        totalImages,
-        localImages,
-        externalImages: totalImages - localImages,
-        replacementRequired
-      }
-    },
-    recentProducts: products.slice(0, 8).map(p => ({
-      id: p.id,
-      title: p.title || p.productName,
-      sku: p.sku || p.SKU,
-      basePrice: p.basePrice,
-      status: p.status || "ACTIVE",
-      stock: p.stockQuantity !== undefined ? p.stockQuantity : p.stock,
-      images: p.images || (p.primaryImage ? [p.primaryImage] : []),
-      category: p.category,
-      updatedAt: p.updatedAt || p.createdAt
-    })),
-    auditLogs
-  });
+    }
+
+    const buildInspectedRow = (p) => {
+      const imgAudit = mongoService.countValidProductImages(p);
+      return {
+        id: p.id,
+        slug: p.slug,
+        title: p.title || p.productName || "Untitled Product",
+        sku: p.sku || p.SKU || "—",
+        modelNumber: p.modelNumber || "",
+        category: p.category,
+        categoryName: p.categoryName || p.category,
+        status: p.status || "ACTIVE",
+        reviewStatus: p.reviewStatus || "PENDING",
+        basePrice: Number(p.basePrice || 0),
+        primaryImage: imgAudit.urls[0] || p.primaryImage || "",
+        imageCount: imgAudit.count,
+        updatedAt: p.updatedAt || p.createdAt || null
+      };
+    };
+
+    const categoriesWithCounts = categoriesRaw.map((cat) => {
+      const matched = activeCatalogue.filter(
+        (p) => p.category === cat.slug || (cat.id && cat.id !== cat.slug && p.category === cat.id)
+      );
+      return {
+        ...cat,
+        totalProducts: matched.length,
+        correctCount: matched.filter((p) => String(p.reviewStatus || "").toUpperCase() === "CORRECT").length
+      };
+    });
+
+    const activeCategoriesCount = categoriesWithCounts.filter((c) => c.status === "ACTIVE" || c.active === true).length;
+
+    res.json({
+      success: true,
+      metadata: {
+        dataSource,
+        authoritative,
+        syncedAt: new Date().toISOString(),
+        totalCategories: categoriesWithCounts.length
+      },
+      stats: {
+        totalProducts,
+        storefrontActiveCount: storefrontActiveList.length,
+        inactiveStoredCount: inactiveStoredList.length,
+        activeProducts: storefrontActiveList.length,
+        inactiveProducts: inactiveStoredList.length,
+        totalPublishedProducts: publishedProducts,
+        draftProducts,
+        archivedProducts,
+        outOfStockProducts: outOfStock,
+        lowStockProducts: lowStock,
+        featuredProducts,
+        totalCategories: categoriesWithCounts.length,
+        activeCategories: activeCategoriesCount,
+        inactiveCategories: categoriesWithCounts.length - activeCategoriesCount,
+        reviewCounts: {
+          all: totalProducts,
+          correct: correctProducts.length,
+          needsEditing: needsEditingProducts.length,
+          pending: pendingReviewProducts.length
+        },
+        mediaStatus: {
+          totalImages: correctCatalogueImages,
+          correctCatalogueImages,
+          allProductImages: totalAllProductImages,
+          verifiedCloudinaryImages,
+          brokenOrUnverifiedImages,
+          verificationComplete: brokenOrUnverifiedImages === 0 && authoritative,
+          verificationStatus:
+            brokenOrUnverifiedImages > 0
+              ? `${brokenOrUnverifiedImages} unverified/broken image reference(s) excluded`
+              : authoritative
+              ? `Verified across ${correctProducts.length} Correct products`
+              : "Using fallback snapshot — re-verify when database reconnects"
+        }
+      },
+      metrics: {
+        totalProducts,
+        storefrontActiveCount: storefrontActiveList.length,
+        inactiveStoredCount: inactiveStoredList.length,
+        publishedProducts,
+        draftProducts,
+        archivedProducts,
+        outOfStock,
+        lowStock,
+        featuredProducts,
+        categoriesCount: categoriesWithCounts.length,
+        ordersCount: orders.length,
+        pendingQuotesCount: quotes.filter((q) => q.status === "PENDING" || q.status === "NEW").length,
+        media: {
+          totalImages: correctCatalogueImages,
+          correctCatalogueImages,
+          verifiedCloudinaryImages,
+          brokenOrUnverifiedImages
+        }
+      },
+      categories: categoriesWithCounts,
+      storefrontActiveProducts: storefrontActiveList.map(buildInspectedRow),
+      inactiveStoredProducts: inactiveStoredList.map(buildInspectedRow),
+      recentProducts: activeCatalogue.slice(0, 8).map((p) => {
+        const imgAudit = mongoService.countValidProductImages(p);
+        return {
+          id: p.id,
+          title: p.title || p.productName,
+          sku: p.sku || p.SKU,
+          basePrice: p.basePrice,
+          status: p.status || "ACTIVE",
+          reviewStatus: p.reviewStatus || "PENDING",
+          stock: p.stockQuantity !== undefined ? p.stockQuantity : p.stock,
+          images: imgAudit.urls.length > 0 ? imgAudit.urls : p.images || (p.primaryImage ? [p.primaryImage] : []),
+          primaryImage: imgAudit.urls[0] || p.primaryImage || "",
+          imageCount: imgAudit.count,
+          category: p.category,
+          updatedAt: p.updatedAt || p.createdAt
+        };
+      }),
+      auditLogs
+    });
+  } catch (err) {
+    console.error("[Admin /dashboard] error:", err);
+    res.status(500).json({ success: false, message: "Failed to load dashboard overview: " + err.message });
+  }
 });
 
 // ==========================================
@@ -582,7 +702,9 @@ router.post("/orders/:id/shiprocket/retry-sync", requireAdmin, async (req, res) 
 
 router.get("/products", requireAdmin, async (req, res) => {
   try {
-    const { search, category, subcategory, status, includeArchived, stock, reviewStatus, sort = "updated_desc", page = 1, limit = 20 } = req.query;
+    res.set("Cache-Control", "no-store, max-age=0");
+    const { search, category, subcategory, status, includeArchived, stock, reviewStatus, sort = "updated_desc", page = 1, limit = 20, refresh, _t } = req.query;
+    const forceRefresh = refresh === "1" || refresh === "true" || Boolean(_t);
 
     // 1. Pre-calculate orders reference map so frontend knows whether each product has order history
     const orders = store.getOrders();
@@ -599,15 +721,16 @@ router.get("/products", requireAdmin, async (req, res) => {
     const nowIso = new Date().toISOString();
     let deletedIds = new Set();
     let list = [];
+    let usedMongo = false;
     if (mongoService.isConfigured()) {
       try {
         const [delRes, mongoList] = await Promise.all([
-          mongoService.getDeletedProductIds(),
-          mongoService.getProductsFromMongo()
+          mongoService.getDeletedProductIds(forceRefresh),
+          mongoService.getProductsFromMongo({ forceRefresh })
         ]);
         if (delRes) deletedIds = delRes;
         if (Array.isArray(mongoList)) {
-          const activeMongoList = mongoList.filter(m => !deletedIds.has(String(m.id)));
+          const activeMongoList = mongoService.deduplicateProductsById(mongoList).filter(m => !deletedIds.has(String(m.id)));
           list = activeMongoList.map(m => {
             const mid = String(m.id);
             return {
@@ -615,25 +738,30 @@ router.get("/products", requireAdmin, async (req, res) => {
               hasOrders: orderProductIds.has(mid),
               mongoSyncStatus: "SYNCED",
               mongoSyncedAt: m.mongoSyncedAt || nowIso,
-              reviewStatus: m.reviewStatus || "PENDING"
+              reviewStatus: m.reviewStatus || "PENDING",
+              imageCount: mongoService.countValidProductImages(m).count
             };
           });
+          usedMongo = true;
         } else {
-          list = store.getProducts({ includeInactive: true }).filter(p => !deletedIds.has(String(p.id))).map(p => ({
+          list = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true })).filter(p => !deletedIds.has(String(p.id))).map(p => ({
             ...p,
-            hasOrders: orderProductIds.has(String(p.id))
+            hasOrders: orderProductIds.has(String(p.id)),
+            imageCount: mongoService.countValidProductImages(p).count
           }));
         }
       } catch (e) {
-        list = store.getProducts({ includeInactive: true }).filter(p => !deletedIds.has(String(p.id))).map(p => ({
+        list = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true })).filter(p => !deletedIds.has(String(p.id))).map(p => ({
           ...p,
-          hasOrders: orderProductIds.has(String(p.id))
+          hasOrders: orderProductIds.has(String(p.id)),
+          imageCount: mongoService.countValidProductImages(p).count
         }));
       }
     } else {
-      list = store.getProducts({ includeInactive: true }).map(p => ({
+      list = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true })).map(p => ({
         ...p,
-        hasOrders: orderProductIds.has(String(p.id))
+        hasOrders: orderProductIds.has(String(p.id)),
+        imageCount: mongoService.countValidProductImages(p).count
       }));
     }
 
@@ -728,6 +856,9 @@ router.get("/products", requireAdmin, async (req, res) => {
 
     res.json({
       success: true,
+      authoritative: usedMongo,
+      dataSource: usedMongo ? "mongodb" : "fallback",
+      syncedAt: nowIso,
       total,
       page: p,
       limit: l,

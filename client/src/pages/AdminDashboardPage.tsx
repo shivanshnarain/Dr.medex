@@ -14,12 +14,31 @@ import {
   EyeOff,
   Database,
   Cloud,
-  AlertCircle
+  AlertCircle,
+  Search,
+  X,
+  Check
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Product, Category } from "../types";
-import { getFallbackProducts, fallbackCategories } from "../services/productService";
+import { getFallbackProducts, fallbackCategories, invalidateProductCaches } from "../services/productService";
+
+interface InspectedProductRow {
+  id: string;
+  slug?: string;
+  title: string;
+  sku: string;
+  modelNumber?: string;
+  category: string;
+  categoryName?: string;
+  status: string;
+  reviewStatus: string;
+  basePrice?: number;
+  primaryImage?: string;
+  imageCount: number;
+  updatedAt?: string | null;
+}
 
 function formatStorageBytes(bytes: number | null | undefined): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
@@ -71,24 +90,22 @@ interface StorageSummaryData {
 export const AdminDashboardPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
 
-  const [stats, setStats] = useState<any>({
-    totalProducts: 193,
-    activeProducts: 130,
-    inactiveProducts: 63,
-    totalCategories: 7,
-    activeCategories: 6,
-    inactiveCategories: 1,
-    mediaStatus: {
-      totalImages: 965,
-      localStoredImages: 965,
-      replacementRequiredCount: 0
-    }
-  });
+  const [stats, setStats] = useState<any>(null);
+  const [dashMetadata, setDashMetadata] = useState<{ dataSource?: string; authoritative?: boolean; syncedAt?: string | null } | null>(null);
+  const [storefrontActiveProducts, setStorefrontActiveProducts] = useState<InspectedProductRow[]>([]);
+  const [inactiveStoredProducts, setInactiveStoredProducts] = useState<InspectedProductRow[]>([]);
+  const [inspectModalMode, setInspectModalMode] = useState<"storefrontActive" | "inactiveStored" | null>(null);
+  const [inspectSearch, setInspectSearch] = useState("");
+  const [inspectCategory, setInspectCategory] = useState("ALL");
+  const [inspectPage, setInspectPage] = useState(1);
+  const [togglingInspectId, setTogglingInspectId] = useState<string | null>(null);
+  const [inspectToast, setInspectToast] = useState<string | null>(null);
 
   const [recentProducts, setRecentProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [recentAuditLogs, setRecentAuditLogs] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [dashError, setDashError] = useState<string | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummaryData | null>(null);
   const [isStorageLoading, setIsStorageLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -121,36 +138,57 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (manual = false) => {
     setIsLoading(true);
+    setDashError(null);
     try {
+      const qs = manual ? `?refresh=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
       const [dashRes, catRes] = await Promise.all([
-        adminFetch("/api/admin/dashboard"),
-        fetch("/api/categories?includeInactive=true")
+        adminFetch(`/api/admin/dashboard${qs}`),
+        fetch(`/api/categories?includeInactive=true&_t=${Date.now()}`)
       ]);
       fetchStorageSummary(false);
 
       if (dashRes.ok) {
         const data = await dashRes.json();
         if (data.success) {
-          setStats((prev: any) => ({ ...prev, ...(data.stats || {}) }));
+          setStats(data.stats || null);
+          setDashMetadata(data.metadata || null);
+          setStorefrontActiveProducts(Array.isArray(data.storefrontActiveProducts) ? data.storefrontActiveProducts : []);
+          setInactiveStoredProducts(Array.isArray(data.inactiveStoredProducts) ? data.inactiveStoredProducts : []);
           setRecentProducts(data.recentProducts || []);
+          if (Array.isArray(data.categories) && data.categories.length > 0) {
+            setCategories(data.categories);
+          }
           if (data.auditLogs) {
             setRecentAuditLogs(data.auditLogs.slice(0, 6));
           }
         }
       } else {
-        const fbProducts = await getFallbackProducts();
-        const total = fbProducts.length;
-        const active = fbProducts.filter(p => (p.status || "ACTIVE") === "ACTIVE").length;
-        setStats((prev: any) => ({
-          ...prev,
-          totalProducts: total,
-          activeProducts: active,
-          inactiveProducts: total - active,
-          totalCategories: fallbackCategories.length
-        }));
-        setRecentProducts(fbProducts.slice(0, 8));
+        // Only fall back to local bundled catalogue if no authoritative dashboard state is loaded yet
+        setDashError(`Dashboard synchronization returned HTTP ${dashRes.status}. Displaying preserved/fallback snapshot.`);
+        if (!stats) {
+          const fbProducts = await getFallbackProducts();
+          const correctFb = fbProducts.filter((p) => String(p.reviewStatus || "").toUpperCase() === "CORRECT");
+          const correctAct = correctFb.filter((p) => (p.status || "ACTIVE") === "ACTIVE");
+          const correctInact = correctFb.filter((p) => (p.status || "ACTIVE") !== "ACTIVE");
+          setStats({
+            totalProducts: fbProducts.length,
+            storefrontActiveCount: correctAct.length,
+            inactiveStoredCount: correctInact.length,
+            activeProducts: correctAct.length,
+            inactiveProducts: correctInact.length,
+            totalCategories: fallbackCategories.length,
+            activeCategories: fallbackCategories.filter((c) => c.status === "ACTIVE").length,
+            mediaStatus: {
+              totalImages: 0,
+              correctCatalogueImages: 0,
+              verificationComplete: false,
+              verificationStatus: "Offline fallback — image count unverified"
+            }
+          });
+          setRecentProducts(fbProducts.slice(0, 8));
+        }
       }
 
       if (catRes.ok) {
@@ -158,22 +196,72 @@ export const AdminDashboardPage: React.FC = () => {
         if (cData && cData.success && Array.isArray(cData.categories)) {
           setCategories(cData.categories);
         }
-      } else {
+      } else if (categories.length === 0) {
         setCategories(fallbackCategories);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error("Dashboard data load error:", e);
-      const fbProducts = await getFallbackProducts();
-      setRecentProducts(fbProducts.slice(0, 8));
-      setCategories(fallbackCategories);
+      setDashError(e?.message || "Synchronizing dashboard telemetry...");
+      if (!stats) {
+        const fbProducts = await getFallbackProducts();
+        setRecentProducts(fbProducts.slice(0, 8));
+        setCategories(fallbackCategories);
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchDashboardData();
+    fetchDashboardData(false);
   }, []);
+
+  const handleToggleInspectedProductStatus = async (row: InspectedProductRow) => {
+    if (togglingInspectId === row.id) return;
+    const nextStatus = (row.status || "ACTIVE") === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+    setTogglingInspectId(row.id);
+    setInspectToast(null);
+    try {
+      const res = await adminFetch(`/api/admin/products/${encodeURIComponent(row.id)}/status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || "Failed to update product status.");
+      }
+      invalidateProductCaches();
+      setInspectToast(`"${row.title}" status set to ${nextStatus} (Review Status: Correct preserved).`);
+      await fetchDashboardData(true);
+    } catch (err: any) {
+      setInspectToast(err?.message || "Error updating product status.");
+    } finally {
+      setTogglingInspectId(null);
+    }
+  };
+
+  const inspectList = inspectModalMode === "storefrontActive" ? storefrontActiveProducts : inactiveStoredProducts;
+  const filteredInspectList = inspectList.filter((row) => {
+    if (inspectCategory !== "ALL" && row.category !== inspectCategory) return false;
+    if (inspectSearch.trim()) {
+      const q = inspectSearch.toLowerCase().trim();
+      const hay = `${row.title} ${row.sku} ${row.modelNumber || ""} ${row.categoryName || row.category}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const inspectPerPage = 12;
+  const inspectTotalPages = Math.max(1, Math.ceil(filteredInspectList.length / inspectPerPage));
+  const paginatedInspectList = filteredInspectList.slice((inspectPage - 1) * inspectPerPage, inspectPage * inspectPerPage);
+
+  const openInspectModal = (mode: "storefrontActive" | "inactiveStored") => {
+    setInspectModalMode(mode);
+    setInspectSearch("");
+    setInspectCategory("ALL");
+    setInspectPage(1);
+    setInspectToast(null);
+  };
 
   return (
     <AdminLayout
@@ -183,7 +271,7 @@ export const AdminDashboardPage: React.FC = () => {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={fetchDashboardData}
+            onClick={() => fetchDashboardData(true)}
             disabled={isLoading}
             className="flex items-center gap-2 px-4 py-2 border border-neutral-300 rounded-lg text-xs font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 transition-colors cursor-pointer"
           >
@@ -201,6 +289,19 @@ export const AdminDashboardPage: React.FC = () => {
       }
     >
       <div className="space-y-8">
+        {dashError && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-center justify-between gap-3">
+            <span className="font-semibold">{dashError}</span>
+            <button
+              type="button"
+              onClick={() => fetchDashboardData(true)}
+              className="px-3 py-1 rounded bg-white border border-amber-300 font-bold hover:bg-amber-100 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Metric Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {/* Total Products */}
@@ -215,18 +316,22 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
             <div className="mt-4">
               <div className="text-3xl font-black text-neutral-900 font-mono">
-                {stats.totalProducts ?? 193}
+                {stats ? stats.totalProducts : "—"}
               </div>
               <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-medium mt-1.5">
                 <CheckCircle2 size={13} />
-                <span>All catalogue inventory preserved</span>
+                <span>All unique catalogue inventory</span>
               </div>
             </div>
           </div>
 
-          {/* Published / Active Storefront */}
-          <div className="bg-white p-6 rounded-2xl border border-neutral-300 shadow-xs flex flex-col justify-between text-neutral-900">
-            <div className="flex items-center justify-between">
+          {/* Published / Storefront Active (Clickable Details) */}
+          <button
+            type="button"
+            onClick={() => openInspectModal("storefrontActive")}
+            className="text-left bg-white p-6 rounded-2xl border border-neutral-300 hover:border-[#2D5A4A] shadow-xs flex flex-col justify-between text-neutral-900 transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between w-full">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-500">
                 Storefront Active
               </span>
@@ -234,19 +339,24 @@ export const AdminDashboardPage: React.FC = () => {
                 <CheckCircle2 size={16} />
               </div>
             </div>
-            <div className="mt-4">
+            <div className="mt-4 w-full">
               <div className="text-3xl font-black text-neutral-900 font-mono">
-                {stats.activeProducts ?? 130}
+                {stats ? (stats.storefrontActiveCount ?? stats.activeProducts ?? 0) : "—"}
               </div>
-              <div className="text-xs text-emerald-700 font-medium mt-1.5">
-                Live across 6 verified active categories
+              <div className="text-xs text-emerald-700 font-medium mt-1.5 flex items-center justify-between gap-2">
+                <span>Approved &amp; Active ({stats?.activeCategories ?? categories.length} active categories)</span>
+                <span className="font-bold group-hover:translate-x-0.5 transition-transform">Inspect →</span>
               </div>
             </div>
-          </div>
+          </button>
 
-          {/* Temporarily Inactive Products */}
-          <div className="bg-white p-6 rounded-2xl border border-neutral-300 shadow-xs flex flex-col justify-between text-neutral-900">
-            <div className="flex items-center justify-between">
+          {/* Inactive / Stored Approved Products (Clickable Details) */}
+          <button
+            type="button"
+            onClick={() => openInspectModal("inactiveStored")}
+            className="text-left bg-white p-6 rounded-2xl border border-neutral-300 hover:border-[#2D5A4A] shadow-xs flex flex-col justify-between text-neutral-900 transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between w-full">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-500">
                 Inactive / Stored
               </span>
@@ -254,17 +364,18 @@ export const AdminDashboardPage: React.FC = () => {
                 <EyeOff size={16} />
               </div>
             </div>
-            <div className="mt-4">
+            <div className="mt-4 w-full">
               <div className="text-3xl font-black text-neutral-900 font-mono">
-                {stats.inactiveProducts ?? 63}
+                {stats ? (stats.inactiveStoredCount ?? stats.inactiveProducts ?? 0) : "—"}
               </div>
-              <div className="text-xs text-neutral-500 font-medium mt-1.5">
-                Physiotherapy (safe in DB, 1-click restore)
+              <div className="text-xs text-neutral-600 font-medium mt-1.5 flex items-center justify-between gap-2">
+                <span>Correct &amp; Inactive (click to inspect)</span>
+                <span className="font-bold text-[#2D5A4A] group-hover:translate-x-0.5 transition-transform">View →</span>
               </div>
             </div>
-          </div>
+          </button>
 
-          {/* Media Assets Status */}
+          {/* Catalogue Images (Correct products valid deduplicated asset count) */}
           <div className="bg-white p-6 rounded-2xl border border-neutral-300 shadow-xs flex flex-col justify-between text-neutral-900">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-500">
@@ -276,10 +387,10 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
             <div className="mt-4">
               <div className="text-3xl font-black text-neutral-900 font-mono">
-                {stats.mediaStatus?.totalImages ?? 965}
+                {stats ? (stats.mediaStatus?.correctCatalogueImages ?? stats.mediaStatus?.totalImages ?? 0) : "—"}
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-medium mt-1.5">
-                <span>Live catalogue media sync</span>
+              <div className={`flex items-center gap-1.5 text-xs font-medium mt-1.5 ${stats?.mediaStatus?.verificationComplete === false ? "text-amber-700" : "text-emerald-700"}`}>
+                <span>{stats?.mediaStatus?.verificationStatus || "Valid assets across Correct products"}</span>
               </div>
             </div>
           </div>
@@ -532,7 +643,8 @@ export const AdminDashboardPage: React.FC = () => {
               Single-Source Medical Inventory & Category Visibility Engine
             </h3>
             <p className="text-xs text-neutral-600 leading-relaxed">
-              DR.MEDEX central operations maintains 193 medical units. 6 categories are live on the public international storefront, while Physiotherapy (63 units) is held safely in maintenance status with zero data loss.
+              DR.MEDEX central operations maintains {stats?.totalProducts ?? 0} verified medical units across {stats?.totalCategories ?? categories.length} categories
+              {dashMetadata?.syncedAt ? ` · Last synced ${new Date(dashMetadata.syncedAt).toLocaleString()} (${dashMetadata.dataSource === "mongodb" ? "Authoritative MongoDB" : "Fallback Cache"})` : ""}.
             </p>
           </div>
 
@@ -547,7 +659,7 @@ export const AdminDashboardPage: React.FC = () => {
               to="/admin/products"
               className="px-5 py-2.5 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-2 shadow-xs cursor-pointer"
             >
-              <span>All 193 Products</span>
+              <span>All {stats?.totalProducts ?? ""} Products</span>
               <ArrowRight size={14} />
             </Link>
           </div>
@@ -681,7 +793,7 @@ export const AdminDashboardPage: React.FC = () => {
               to="/admin/products"
               className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold inline-flex items-center gap-2 transition-colors shadow-xs"
             >
-              <span>View All 193 Products</span>
+              <span>View All {stats?.totalProducts ?? ""} Products</span>
               <ArrowRight size={13} />
             </Link>
           </div>
@@ -766,6 +878,198 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Storefront Active & Inactive / Stored Clickable Inspection Modal */}
+      {inspectModalMode && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white border border-neutral-300 rounded-2xl w-full max-w-5xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden text-neutral-900">
+            <div className="p-4 sm:p-5 border-b border-neutral-200 flex items-center justify-between gap-3 bg-neutral-50">
+              <div>
+                <h3 className="text-base font-extrabold text-neutral-900">
+                  {inspectModalMode === "storefrontActive"
+                    ? `Storefront Active Products (${storefrontActiveProducts.length})`
+                    : `Inactive / Stored Approved Products (${inactiveStoredProducts.length})`}
+                </h3>
+                <p className="text-xs text-neutral-600 mt-0.5">
+                  {inspectModalMode === "storefrontActive"
+                    ? "Products marked Review Status = Correct and Product Status = Active (visible on public storefront)."
+                    : "Approved products (Review Status = Correct) safely stored with Product Status = Inactive. Use Activate below when ready to publish."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectModalMode(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-200 cursor-pointer"
+                aria-label="Close inspection modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {inspectToast && (
+              <div className="mx-4 mt-3 px-3.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2 font-semibold">
+                <Check size={14} />
+                <span>{inspectToast}</span>
+              </div>
+            )}
+
+            <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  value={inspectSearch}
+                  onChange={(e) => {
+                    setInspectSearch(e.target.value);
+                    setInspectPage(1);
+                  }}
+                  placeholder="Search by product name, SKU, or category..."
+                  className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs"
+                />
+              </div>
+              <select
+                value={inspectCategory}
+                onChange={(e) => {
+                  setInspectCategory(e.target.value);
+                  setInspectPage(1);
+                }}
+                aria-label="Filter approved products by category"
+                className="px-3 py-2 border border-neutral-300 rounded-lg text-xs font-semibold bg-white"
+              >
+                <option value="ALL">All Categories ({inspectList.length})</option>
+                {categories.map((cat) => (
+                  <option key={cat.slug || cat.id} value={cat.slug || cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="overflow-auto flex-1">
+              {paginatedInspectList.length === 0 ? (
+                <div className="p-10 text-center text-xs text-neutral-500">
+                  {inspectModalMode === "inactiveStored" && inactiveStoredProducts.length === 0
+                    ? "0 approved (Correct) products are currently Inactive / Stored."
+                    : "No products match your search or category filter."}
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-neutral-100 border-b border-neutral-200 text-neutral-600 font-bold uppercase text-[10px] font-mono">
+                      <th className="p-3.5">Product</th>
+                      <th className="p-3.5">SKU / Category</th>
+                      <th className="p-3.5 text-center">Images</th>
+                      <th className="p-3.5 text-center">Product Status</th>
+                      <th className="p-3.5 text-center">Review Status</th>
+                      <th className="p-3.5">Last Updated</th>
+                      <th className="p-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200">
+                    {paginatedInspectList.map((row) => {
+                      const isRowActive = (row.status || "ACTIVE") === "ACTIVE";
+                      return (
+                        <tr key={row.id} className="hover:bg-neutral-50">
+                          <td className="p-3.5">
+                            <div className="flex items-center gap-3">
+                              <div className="w-10 h-10 rounded-lg bg-neutral-100 border border-neutral-200 overflow-hidden shrink-0 flex items-center justify-center">
+                                {row.primaryImage ? (
+                                  <img src={row.primaryImage} alt={row.title} className="w-full h-full object-cover" />
+                                ) : (
+                                  <Package size={14} className="text-neutral-400" />
+                                )}
+                              </div>
+                              <span className="font-bold text-neutral-900 line-clamp-2 max-w-[240px]">
+                                {row.title}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="p-3.5 font-mono text-[11px]">
+                            <div className="font-bold text-neutral-900">{row.sku}</div>
+                            <div className="text-neutral-500">{row.categoryName || row.category}</div>
+                          </td>
+                          <td className="p-3.5 text-center font-mono font-bold text-neutral-900">
+                            {row.imageCount}
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                isRowActive
+                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-300"
+                                  : "bg-neutral-200 text-neutral-700 border border-neutral-300"
+                              }`}
+                            >
+                              {isRowActive ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-[#15803D] border border-[#15803D]">
+                              Correct
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-[11px] text-neutral-600">
+                            {row.updatedAt ? new Date(row.updatedAt).toLocaleDateString("en-IN", { dateStyle: "medium" }) : "—"}
+                          </td>
+                          <td className="p-3.5 text-right whitespace-nowrap space-x-2">
+                            <Link
+                              to={`/admin/products/${row.id}/edit`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-neutral-300 text-[11px] font-bold text-neutral-800 hover:border-black"
+                            >
+                              <Edit2 size={11} /> Edit
+                            </Link>
+                            <button
+                              type="button"
+                              disabled={togglingInspectId === row.id}
+                              onClick={() => handleToggleInspectedProductStatus(row)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                                isRowActive
+                                  ? "bg-neutral-200 hover:bg-neutral-300 text-neutral-800"
+                                  : "bg-[#15803D] hover:bg-[#166534] text-white"
+                              }`}
+                            >
+                              {togglingInspectId === row.id
+                                ? "Updating..."
+                                : isRowActive
+                                ? "Set Inactive"
+                                : "Activate"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {inspectTotalPages > 1 && (
+              <div className="p-3.5 border-t border-neutral-200 flex items-center justify-between text-xs bg-neutral-50">
+                <span className="text-neutral-600">
+                  Page {inspectPage} of {inspectTotalPages} ({filteredInspectList.length} products)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={inspectPage <= 1}
+                    onClick={() => setInspectPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1 rounded border border-neutral-300 bg-white font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inspectPage >= inspectTotalPages}
+                    onClick={() => setInspectPage((p) => Math.min(inspectTotalPages, p + 1))}
+                    className="px-3 py-1 rounded border border-neutral-300 bg-white font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 };

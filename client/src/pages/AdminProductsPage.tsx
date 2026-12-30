@@ -37,27 +37,62 @@ import {
 } from "../services/productService";
 import { detectImageExtension } from "../lib/zipBuilder";
 
+const ADMIN_PRODUCTS_CACHE_KEY = "drmedex_admin_products_cache_v3";
+const LEGACY_ADMIN_PRODUCTS_CACHE_KEY = "drmedex_admin_products_cache";
+
+function dedupeProductsById(list: Product[]): Product[] {
+  const seen = new Set<string>();
+  const unique: Product[] = [];
+  for (const p of list || []) {
+    if (!p || !p.id) continue;
+    const key = String(p.id).trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push({
+      ...p,
+      mongoSyncStatus: (p as any).mongoSyncStatus === "SYNC_FAILED" ? "PENDING" : (p as any).mongoSyncStatus
+    });
+  }
+  return unique;
+}
+
+function readAdminProductsCache(): Product[] {
+  try {
+    localStorage.removeItem(LEGACY_ADMIN_PRODUCTS_CACHE_KEY);
+    const raw = localStorage.getItem(ADMIN_PRODUCTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.version === 3 && Array.isArray(parsed.products) && parsed.products.length > 0) {
+      return dedupeProductsById(parsed.products);
+    }
+  } catch {}
+  return [];
+}
+
+function writeAdminProductsCache(list: Product[], authoritative = true): void {
+  try {
+    localStorage.removeItem(LEGACY_ADMIN_PRODUCTS_CACHE_KEY);
+    localStorage.setItem(
+      ADMIN_PRODUCTS_CACHE_KEY,
+      JSON.stringify({
+        version: 3,
+        authoritative,
+        syncedAt: new Date().toISOString(),
+        products: dedupeProductsById(list)
+      })
+    );
+  } catch {}
+}
+
 export const AdminProductsPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [products, setProducts] = useState<Product[]>(() => {
-    try {
-      const cached = localStorage.getItem("drmedex_admin_products_cache");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((p: any) => ({
-            ...p,
-            mongoSyncStatus: p.mongoSyncStatus === "SYNC_FAILED" ? "PENDING" : p.mongoSyncStatus
-          }));
-        }
-      }
-    } catch {}
-    return [];
-  });
+  const [products, setProducts] = useState<Product[]>([]);
+  const lastAuthoritativeSourceRef = useRef<"mongodb" | "fallback" | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [categories, setCategories] = useState<Category[]>(() => {
     return fallbackCategories && fallbackCategories.length > 0 ? (fallbackCategories as Category[]) : [];
   });
@@ -361,28 +396,44 @@ export const AdminProductsPage: React.FC = () => {
     setIsLoading(true);
     setIsRefreshing(true);
     try {
-      const cacheBuster = `_t=${Date.now()}`;
+      const cacheBuster = `_t=${Date.now()}&refresh=1`;
       const statusParam = selectedStatus === "ARCHIVED" ? "&status=ARCHIVED" : "";
       const url = `/api/admin/products?limit=1000${statusParam}&${cacheBuster}`;
       const catUrl = getApiUrl(`/api/categories?includeInactive=true&${cacheBuster}`);
 
-      const [prodRes, catRes] = await Promise.all([
+      let [prodRes, catRes] = await Promise.all([
         adminFetch(url),
         fetch(catUrl)
       ]);
 
+      // Automatic single cold-start retry on initial load if first request fails
+      if (!isManualRefresh && !prodRes.ok) {
+        await new Promise((r) => setTimeout(r, 450));
+        prodRes = await adminFetch(`/api/admin/products?limit=1000${statusParam}&_t=${Date.now()}&refresh=1`);
+      }
+
       let loadedFromLive = false;
+      let loadedAuthoritative = false;
       let loadedProducts: Product[] = [];
+      let responseSyncedAt: string | null = null;
 
       if (prodRes.ok) {
         try {
           const pData = await prodRes.json();
           if (pData && pData.success && Array.isArray(pData.products)) {
-            loadedProducts = pData.products;
-            loadedFromLive = true;
-            try {
-              localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(pData.products));
-            } catch {}
+            loadedProducts = dedupeProductsById(pData.products);
+            loadedAuthoritative = Boolean(pData.authoritative);
+            responseSyncedAt = pData.syncedAt || new Date().toISOString();
+            // Do not overwrite an already loaded authoritative MongoDB catalogue with a non-authoritative fallback snapshot
+            if (lastAuthoritativeSourceRef.current === "mongodb" && !loadedAuthoritative && products.length > 0) {
+              loadedFromLive = false;
+            } else {
+              loadedFromLive = true;
+              if (loadedAuthoritative) {
+                lastAuthoritativeSourceRef.current = "mongodb";
+                writeAdminProductsCache(loadedProducts, true);
+              }
+            }
           }
         } catch (parseErr) {
           console.warn("Error parsing products response:", parseErr);
@@ -391,41 +442,34 @@ export const AdminProductsPage: React.FC = () => {
 
       if (loadedFromLive) {
         setProducts(loadedProducts);
+        setLastSyncedAt(responseSyncedAt || new Date().toISOString());
         if (isManualRefresh) {
           setBannerMessage({
-            text: `Refreshed catalogue: ${loadedProducts.length} products synced from backend.`,
+            text: `Refreshed catalogue: ${loadedProducts.length} products synced from ${loadedAuthoritative ? "authoritative database" : "backend"}.`,
             type: "success"
           });
         } else {
           setBannerMessage(null);
         }
       } else {
-        // Fallback ONLY if no products currently exist in memory
+        // Fallback ONLY if no verified products currently exist in memory
         if (products.length === 0) {
-          try {
-            const cached = localStorage.getItem("drmedex_admin_products_cache");
-            if (cached) {
-              const parsed = JSON.parse(cached);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                loadedProducts = parsed;
-              }
-            }
-          } catch {}
+          loadedProducts = readAdminProductsCache();
           if (!loadedProducts.length) {
             const fbProducts = await getFallbackProducts();
             if (fbProducts && fbProducts.length > 0) {
-              loadedProducts = fbProducts;
+              loadedProducts = dedupeProductsById(fbProducts);
             }
           }
           if (loadedProducts.length > 0) {
             setProducts(loadedProducts);
           }
         }
-        const statusMsg = !prodRes.ok ? `HTTP ${prodRes.status}` : "network synchronization";
+        const statusMsg = !prodRes.ok ? `HTTP ${prodRes.status}` : "authoritative database synchronizing";
         setBannerMessage({
           text: isManualRefresh
-            ? `Refresh request encountered an issue (${statusMsg}). Existing catalogue data preserved.`
-            : `Backend product service synchronizing (${statusMsg}). Displaying verified catalogue products.`,
+            ? `Refresh request encountered an issue (${statusMsg}). Preserving last verified ${products.length || loadedProducts.length} catalogue products.`
+            : `Backend product service synchronizing (${statusMsg}). Displaying last verified catalogue snapshot.`,
           type: isManualRefresh ? "error" : "warning"
         });
       }
@@ -444,18 +488,11 @@ export const AdminProductsPage: React.FC = () => {
       console.error("Products load error:", e);
       // DO NOT silently wipe or replace existing valid products on error!
       if (products.length === 0) {
-        let loadedProducts: Product[] = [];
-        try {
-          const cached = localStorage.getItem("drmedex_admin_products_cache");
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed) && parsed.length > 0) loadedProducts = parsed;
-          }
-        } catch {}
+        let loadedProducts = readAdminProductsCache();
         if (!loadedProducts.length) {
           const fbProducts = await getFallbackProducts();
           if (fbProducts && fbProducts.length > 0) {
-            loadedProducts = fbProducts;
+            loadedProducts = dedupeProductsById(fbProducts);
           }
         }
         if (loadedProducts.length > 0) {
@@ -463,7 +500,7 @@ export const AdminProductsPage: React.FC = () => {
         }
       }
       setBannerMessage({
-        text: `Error contacting server: ${e.message || "Failed to load"}. Existing catalogue data preserved.`,
+        text: `Error contacting server: ${e.message || "Failed to load"}. Existing verified catalogue data preserved.`,
         type: "error"
       });
     } finally {
@@ -494,9 +531,7 @@ export const AdminProductsPage: React.FC = () => {
           } else {
             nextList = [updatedProduct, ...prev];
           }
-          try {
-            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(nextList));
-          } catch {}
+          writeAdminProductsCache(nextList, lastAuthoritativeSourceRef.current === "mongodb");
           return nextList;
         });
         setIsLoading(false);
@@ -788,9 +823,7 @@ export const AdminProductsPage: React.FC = () => {
           };
           const others = prev.filter((p) => p.id !== product.id);
           const next = [updated, ...others];
-          try {
-            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
-          } catch {}
+          writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
           return next;
         });
         invalidateProductCaches();
@@ -866,9 +899,7 @@ export const AdminProductsPage: React.FC = () => {
           const updated = { ...product, ...data.product, reviewStatus: status };
           const others = prev.filter((p) => p.id !== product.id);
           const next = [updated, ...others];
-          try {
-            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
-          } catch {}
+          writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
           return next;
         });
         invalidateProductCaches();
@@ -1286,9 +1317,7 @@ export const AdminProductsPage: React.FC = () => {
       if (res.ok && data.success) {
         setProducts(prev => {
           const next = prev.filter(p => p.id !== prod.id);
-          try {
-            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
-          } catch {}
+          writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
           return next;
         });
         setSelectedIds(prev => prev.filter(id => id !== prod.id));
@@ -1333,9 +1362,7 @@ export const AdminProductsPage: React.FC = () => {
       if (res.ok && data.success) {
         setProducts(prev => {
           const next = prev.filter(p => p.id !== prod.id);
-          try {
-            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
-          } catch {}
+          writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
           return next;
         });
         setSelectedIds(prev => prev.filter(id => id !== prod.id));
@@ -1585,9 +1612,7 @@ export const AdminProductsPage: React.FC = () => {
                       if (res.ok && data.success) {
                         setProducts(prev => {
                           const next = prev.map(prod => prod.id === p.id ? { ...prod, ...data.product, mongoSyncStatus: "SYNCED" } : prod);
-                          try {
-                            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
-                          } catch {}
+                          writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
                           return next;
                         });
                         setBannerMessage({ text: `MongoDB Atlas sync completed for "${p.title || p.productName}".`, type: "success" });
@@ -2017,6 +2042,13 @@ export const AdminProductsPage: React.FC = () => {
       ]}
       actions={
         <div className="flex items-center gap-2 sm:gap-3">
+          <span className="text-[10px] font-mono text-neutral-500 hidden md:inline">
+            {lastSyncedAt
+              ? `Synced ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+              : isLoading
+              ? "Loading DB..."
+              : ""}
+          </span>
           {/* Refresh Button with Loading Spinner & Duplicate Guard */}
           <button
             type="button"
