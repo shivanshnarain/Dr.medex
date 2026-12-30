@@ -778,12 +778,22 @@ export const AdminProductsPage: React.FC = () => {
       const data = await res.json().catch(() => null);
 
       if (res.ok && data && data.success && data.product) {
-        // Read the updated product from successful API response and move it to top of list
+        // Preserve existing reviewStatus/review metadata and keep localStorage + storefront cache synced
         setProducts((prev) => {
-          const updated = { ...product, ...data.product };
+          const updated = {
+            ...product,
+            ...data.product,
+            reviewStatus: data.product.reviewStatus || product.reviewStatus,
+            reviewNote: data.product.reviewNote !== undefined ? data.product.reviewNote : product.reviewNote
+          };
           const others = prev.filter((p) => p.id !== product.id);
-          return [updated, ...others];
+          const next = [updated, ...others];
+          try {
+            localStorage.setItem("drmedex_admin_products_cache", JSON.stringify(next));
+          } catch {}
+          return next;
         });
+        invalidateProductCaches();
         showToast(
           "success",
           `Status changed to ${data.product.status === "ACTIVE" ? "Active" : "Inactive"}. Product moved to top of list.`,

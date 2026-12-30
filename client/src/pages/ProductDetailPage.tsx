@@ -540,7 +540,7 @@ export const ProductDetailPage: React.FC = () => {
         setProduct(prod);
         setIsLoading(false);
         loadRelatedProducts(prod);
-      } else if (!cached) {
+      } else {
         setProduct(null);
       }
     } catch (e: any) {

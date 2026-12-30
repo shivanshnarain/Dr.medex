@@ -1910,11 +1910,17 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
     }
 
     mongoService.invalidateMongoCache();
-    const updated = store.updateProduct(req.params.id, updates);
+    const storeUpdated = store.updateProduct(existing.id, updates);
+    const mergedProduct = {
+      ...existing,
+      ...(storeUpdated || {}),
+      ...updates,
+      status: existing.status || storeUpdated?.status || "ACTIVE"
+    };
 
-    auditService.logAction(req.admin.email, "PRODUCT_REVIEW_UPDATED", updated.id, {
-      title: updated.title || updated.productName,
-      sku: updated.sku || updated.SKU,
+    auditService.logAction(req.admin.email, "PRODUCT_REVIEW_UPDATED", mergedProduct.id, {
+      title: mergedProduct.title || mergedProduct.productName,
+      sku: mergedProduct.sku || mergedProduct.SKU,
       fromStatus: previousReviewStatus,
       toStatus: reviewStatus,
       note: updates.reviewNote,
@@ -1924,7 +1930,7 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
     res.json({
       success: true,
       message: `Product review status set to ${reviewStatus}`,
-      product: updated,
+      product: mergedProduct,
       mongo: mongoResult
     });
   } catch (err) {
@@ -2053,7 +2059,7 @@ router.post("/products/:id/sync-mongodb", requireAdmin, async (req, res) => {
 });
 
 /**
- * Toggle Active/Inactive Status for Product
+ * Toggle Active/Inactive Status for Product (strictly decoupled from reviewStatus)
  */
 router.put("/products/:id/status", requireAdmin, async (req, res) => {
   try {
@@ -2066,47 +2072,68 @@ router.put("/products/:id/status", requireAdmin, async (req, res) => {
       });
     }
 
-    const existing = store.getProductById(req.params.id, true);
+    // Resolve authoritative product from MongoDB first, falling back to local store
+    let existing = store.getProductById(req.params.id, true);
+    if (mongoService.isConfigured()) {
+      try {
+        const mongoProd = await mongoService.getApprovedProduct(req.params.id);
+        if (mongoProd) {
+          existing = existing ? { ...existing, ...mongoProd } : mongoProd;
+        }
+      } catch {}
+    }
+
     if (!existing) {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
 
+    const nowIso = new Date().toISOString();
     const statusUpdates = {
       status,
       isRetired: status === "ARCHIVED",
       inCatalogue: status !== "ARCHIVED",
-      archivedAt: status === "ARCHIVED" ? new Date().toISOString() : null,
+      archivedAt: status === "ARCHIVED" ? nowIso : null,
       archivedBy: status === "ARCHIVED" ? (req.admin?.email || "SYSTEM_ADMIN") : null,
       updatedBy: req.admin?.email || "SYSTEM_ADMIN",
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     };
 
-    const updated = store.updateProduct(existing.id, statusUpdates);
-
-    if (!updated) {
-      return res.status(500).json({ success: false, message: "Failed to persist product status update in store." });
-    }
-
-    // Persist status change to MongoDB Atlas
+    // Persist status-only partial update to MongoDB Atlas (NEVER modifies reviewStatus or reviewNote)
     let mongoResult = null;
     if (mongoService.isConfigured()) {
       try {
-        mongoResult = await mongoService.upsertApprovedProduct(updated, req.admin?.email || "SYSTEM_ADMIN");
+        mongoResult = await mongoService.updateProductStatusOnly(existing.id, statusUpdates, existing);
       } catch (mErr) {
         console.warn("[admin.js] MongoDB Atlas sync on status toggle error:", mErr.message);
+        return res.status(500).json({ success: false, message: "Failed to persist status update in database." });
       }
     }
 
+    // Mirror status-only change in local store preserving review fields
+    const storeUpdated = store.updateProduct(existing.id, statusUpdates);
+    const mergedProduct = {
+      ...existing,
+      ...(storeUpdated || {}),
+      ...statusUpdates,
+      reviewStatus: existing.reviewStatus || "PENDING",
+      reviewNote: existing.reviewNote !== undefined ? existing.reviewNote : null,
+      reviewedBy: existing.reviewedBy || null,
+      reviewedAt: existing.reviewedAt || null,
+      approvedAt: existing.approvedAt || null,
+      approvedBy: existing.approvedBy || null
+    };
+
     auditService.logAction(req.admin?.email || "SYSTEM_ADMIN", "PRODUCT_STATUS_TOGGLED", existing.id, {
-      title: updated.title || updated.productName,
+      title: mergedProduct.title || mergedProduct.productName,
       fromStatus: existing.status || "ACTIVE",
-      toStatus: status
+      toStatus: status,
+      preservedReviewStatus: mergedProduct.reviewStatus
     });
 
     res.json({
       success: true,
       message: `Product status updated to ${status}`,
-      product: updated,
+      product: mergedProduct,
       mongo: mongoResult
     });
   } catch (err) {
@@ -2927,36 +2954,48 @@ router.post("/products/:id/duplicate", requireAdmin, async (req, res) => {
   res.status(201).json({ success: true, product: created });
 });
 
-router.post("/products/bulk", requireAdmin, (req, res) => {
+router.post("/products/bulk", requireAdmin, async (req, res) => {
   const { ids, action, value } = req.body;
   if (!Array.isArray(ids) || ids.length === 0 || !action) {
     return res.status(400).json({ success: false, message: "ids array and action are required" });
   }
 
   let affected = 0;
-  ids.forEach(id => {
-    const p = store.getProductById(id, true);
-    if (p) {
-      if (action === "publish") {
-        store.updateProduct(id, { status: "ACTIVE", updatedBy: req.admin.email });
-        affected++;
-      } else if (action === "unpublish") {
-        store.updateProduct(id, { status: "DRAFT", updatedBy: req.admin.email });
-        affected++;
-      } else if (action === "archive") {
-        store.updateProduct(id, { status: "ARCHIVED", updatedBy: req.admin.email });
-        affected++;
-      } else if (action === "delete") {
-        store.deleteProduct(id);
-        affected++;
-      } else if (action === "set_category" && value) {
-        store.updateProduct(id, { category: value, updatedBy: req.admin.email });
-        affected++;
-      }
-    }
-  });
+  const nowIso = new Date().toISOString();
+  const actor = req.admin.email;
 
-  auditService.logAction(req.admin.email, "BULK_ACTION", null, { action, affectedCount: affected, ids });
+  for (const id of ids) {
+    const p = store.getProductById(id, true) || (mongoService.isConfigured() ? await mongoService.getApprovedProduct(id) : null);
+    if (!p) continue;
+    const pid = p.id || id;
+
+    if (action === "publish" || action === "activate") {
+      const updates = { status: "ACTIVE", isRetired: false, inCatalogue: true, archivedAt: null, archivedBy: null, updatedBy: actor, updatedAt: nowIso };
+      store.updateProduct(pid, updates);
+      if (mongoService.isConfigured()) await mongoService.updateProductStatusOnly(pid, updates, p).catch(() => {});
+      affected++;
+    } else if (action === "unpublish" || action === "deactivate") {
+      const nextStatus = action === "deactivate" ? "INACTIVE" : "DRAFT";
+      const updates = { status: nextStatus, isRetired: false, inCatalogue: true, archivedAt: null, archivedBy: null, updatedBy: actor, updatedAt: nowIso };
+      store.updateProduct(pid, updates);
+      if (mongoService.isConfigured()) await mongoService.updateProductStatusOnly(pid, updates, p).catch(() => {});
+      affected++;
+    } else if (action === "archive") {
+      const updates = { status: "ARCHIVED", isRetired: true, inCatalogue: false, archivedAt: nowIso, archivedBy: actor, updatedBy: actor, updatedAt: nowIso };
+      store.updateProduct(pid, updates);
+      if (mongoService.isConfigured()) await mongoService.updateProductStatusOnly(pid, updates, p).catch(() => {});
+      affected++;
+    } else if (action === "delete") {
+      store.deleteProduct(pid);
+      if (mongoService.isConfigured()) await mongoService.removeApprovedProduct(pid, actor).catch(() => {});
+      affected++;
+    } else if (action === "set_category" && value) {
+      store.updateProduct(pid, { category: value, updatedBy: actor, updatedAt: nowIso });
+      affected++;
+    }
+  }
+
+  auditService.logAction(actor, "BULK_ACTION", null, { action, affectedCount: affected, ids });
   res.json({ success: true, action, affectedCount: affected });
 });
 

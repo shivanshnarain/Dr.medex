@@ -433,17 +433,29 @@ export async function getProductBySlug(
           }
           return { product: data.product, isFallback: false };
         }
+      } else if (res.status === 404) {
+        // Authoritative 404 (inactive/archived/deleted product must NEVER resurface from fallback snapshot)
+        memoryProductBySlugCache.delete(cleanSlug);
+        if (memoryProductsCache) {
+          memoryProductsCache = memoryProductsCache.filter(
+            (p) => normalizeLookupKey(p.slug || "") !== cleanSlug && normalizeLookupKey(p.id || "") !== cleanSlug
+          );
+        }
+        return { product: null, isFallback: false };
       }
     } catch (err: any) {
       console.warn("[productService] Product slug fetch failed, activating fallback lookup:", err.message);
     }
 
-    if (slugCached) {
+    if (slugCached && (slugCached.product.status || "ACTIVE") === "ACTIVE") {
       return { product: slugCached.product, isFallback: false };
     }
 
     const fallbackList = await getFallbackProducts();
     const fallbackMatch = findProductMatch(fallbackList, cleanSlug);
+    if (fallbackMatch && (fallbackMatch.status || "ACTIVE") !== "ACTIVE") {
+      return { product: null, isFallback: true };
+    }
     return { product: fallbackMatch || null, isFallback: true };
   })();
 

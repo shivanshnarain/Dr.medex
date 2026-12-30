@@ -263,10 +263,43 @@ router.delete("/products/:id", (req, res) => {
 });
 
 // SEARCH AUTOCOMPLETE & LIVE SEARCH
-router.get("/search/live", (req, res) => {
+router.get("/search/live", async (req, res) => {
   const q = req.query.q || req.query.query || req.query.search || "";
-  const result = store.searchLive(q);
-  res.json({ success: true, ...result });
+  const trimmed = String(q).toLowerCase().trim();
+  if (!trimmed) {
+    return res.json({ success: true, products: [], categories: [], totalCount: 0 });
+  }
+
+  const baseResult = store.searchLive(q);
+  if (mongoService.isConfigured()) {
+    try {
+      const [deletedIds, mongoList] = await Promise.all([
+        mongoService.getDeletedProductIds(),
+        mongoService.getProductsFromMongo({})
+      ]);
+      if (Array.isArray(mongoList)) {
+        const activeMatched = mongoList.filter((p) => {
+          if (!p || deletedIds.has(String(p.id))) return false;
+          if ((p.status || "ACTIVE") !== "ACTIVE" || p.status === "ARCHIVED" || p.isRetired || p.inCatalogue === false) {
+            return false;
+          }
+          const title = String(p.title || p.productName || "").toLowerCase();
+          const sku = String(p.sku || p.SKU || "").toLowerCase();
+          const model = String(p.modelNumber || "").toLowerCase();
+          const cat = String(p.categoryName || p.category || "").toLowerCase();
+          return title.includes(trimmed) || sku.includes(trimmed) || model.includes(trimmed) || cat.includes(trimmed);
+        });
+        return res.json({
+          success: true,
+          products: activeMatched.slice(0, 12),
+          categories: baseResult.categories || [],
+          totalCount: activeMatched.length
+        });
+      }
+    } catch {}
+  }
+
+  res.json({ success: true, ...baseResult });
 });
 
 // CATEGORIES - Dynamic Category & Subcategory Visibility

@@ -416,32 +416,31 @@ async function updateProductReviewStatus(productId, reviewStatus, reviewNote = n
 
   if (!productId) throw new Error("Product ID is required for review status update");
   const collection = await getCollection();
+  const nowIso = new Date().toISOString();
 
   const updates = {
     reviewStatus,
     reviewNote: reviewNote !== undefined ? (reviewNote ? String(reviewNote).trim() : null) : null,
     mongoSyncStatus: "SYNCED",
-    mongoSyncedAt: new Date().toISOString(),
+    mongoSyncedAt: nowIso,
     reviewedBy: adminEmail,
-    reviewedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    reviewedAt: nowIso,
+    updatedAt: nowIso
   };
 
   if (reviewStatus === "CORRECT") {
-    updates.approvedAt = new Date().toISOString();
+    updates.approvedAt = nowIso;
     updates.approvedBy = adminEmail;
   }
 
-  if (fullProduct) {
+  // Strictly partial $set of review fields only when document exists (never modifies product active/inactive status)
+  const filter = buildProductFilter(productId) || { id: String(productId) };
+  const result = await collection.updateOne(filter, { $set: updates });
+
+  if (result.matchedCount === 0 && fullProduct) {
     const candidate = { ...fullProduct, ...updates };
     return await upsertApprovedProduct(candidate, adminEmail);
   }
-
-  const result = await collection.updateOne(
-    { id: String(productId) },
-    { $set: updates },
-    { upsert: true }
-  );
 
   invalidateMongoCache();
 
@@ -452,7 +451,49 @@ async function updateProductReviewStatus(productId, reviewStatus, reviewNote = n
     reviewStatus,
     modified: Boolean(result.modifiedCount > 0),
     matched: Boolean(result.matchedCount > 0),
-    upserted: Boolean(result.upsertedCount > 0)
+    upserted: false
+  };
+}
+
+/**
+ * Partial status-only update in MongoDB Atlas (ACTIVE / INACTIVE / DRAFT / ARCHIVED).
+ * Never overwrites or resets reviewStatus, reviewNote, reviewedBy, reviewedAt, or product metadata.
+ */
+async function updateProductStatusOnly(productId, statusUpdates = {}, fallbackDoc = null) {
+  if (!isConfigured()) {
+    return { success: false, status: "NOT_CONFIGURED", message: "MongoDB Atlas is not configured." };
+  }
+  if (!productId) throw new Error("Product ID is required for product status update");
+
+  const collection = await getCollection();
+  const nowIso = new Date().toISOString();
+  const safeSet = {
+    status: statusUpdates.status || "ACTIVE",
+    isRetired: Boolean(statusUpdates.isRetired),
+    inCatalogue: statusUpdates.inCatalogue !== undefined ? Boolean(statusUpdates.inCatalogue) : statusUpdates.status !== "ARCHIVED",
+    archivedAt: statusUpdates.archivedAt !== undefined ? statusUpdates.archivedAt : null,
+    archivedBy: statusUpdates.archivedBy !== undefined ? statusUpdates.archivedBy : null,
+    updatedBy: statusUpdates.updatedBy || "SYSTEM_ADMIN",
+    updatedAt: statusUpdates.updatedAt || nowIso,
+    mongoSyncStatus: "SYNCED",
+    mongoSyncedAt: nowIso
+  };
+
+  const filter = buildProductFilter(productId) || { id: String(productId) };
+  const result = await collection.updateOne(filter, { $set: safeSet });
+
+  if (result.matchedCount === 0 && fallbackDoc) {
+    return await upsertApprovedProduct({ ...fallbackDoc, ...safeSet }, safeSet.updatedBy);
+  }
+
+  invalidateMongoCache();
+
+  return {
+    success: true,
+    status: "SYNCED",
+    id: String(productId),
+    matched: Boolean(result.matchedCount > 0),
+    modified: Boolean(result.modifiedCount > 0)
   };
 }
 
@@ -1050,6 +1091,7 @@ module.exports = {
   upsertApprovedProduct,
   upsertProduct: upsertApprovedProduct,
   updateProductReviewStatus,
+  updateProductStatusOnly,
   removeApprovedProduct,
   getApprovedProduct,
   getProduct: getApprovedProduct,
