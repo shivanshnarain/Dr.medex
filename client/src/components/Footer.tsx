@@ -391,12 +391,12 @@ export const Footer: React.FC = () => {
         {/* SECTION 2: Permanent 4-Column Desktop Row / 2x2 Mobile Grid Directory */}
         <nav
           aria-label="Footer Directory"
-          className="mt-7 sm:mt-8 pt-7 sm:pt-8 pb-8 sm:pb-9 border-y border-neutral-200 grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-8 lg:gap-x-0 lg:gap-y-0 lg:divide-x lg:divide-neutral-200 items-start"
+          className="mt-7 sm:mt-8 pb-8 sm:pb-9 border-b border-neutral-200 grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-8 lg:gap-x-0 lg:gap-y-0 lg:divide-x lg:divide-neutral-200 items-stretch"
         >
           {footerSections.map((section, idx) => (
             <div
               key={section.id}
-              className={`min-w-0 flex flex-col justify-start ${
+              className={`min-w-0 h-full flex flex-col justify-start ${
                 idx === 0
                   ? "lg:pr-6"
                   : idx === 3
