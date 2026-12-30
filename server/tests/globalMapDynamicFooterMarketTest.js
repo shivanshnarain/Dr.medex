@@ -277,7 +277,7 @@ async function runTests() {
       path.join(__dirname, "../../client/src/pages/AccountPage.tsx"),
       "utf8"
     );
-    assert.ok(footerSrc.includes("Select Country"));
+    assert.ok(footerSrc.includes("Select More Countries"));
     assert.ok(footerSrc.includes("ArrowRight"));
     assert.ok(footerSrc.includes("animate-country-float"));
     assert.ok(footerSrc.includes("text-[#7AA05A]"));

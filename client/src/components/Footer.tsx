@@ -1,9 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
-  Phone,
-  Mail,
-  MapPin,
   ShieldCheck,
   Globe,
   Award,
@@ -223,15 +220,6 @@ export const Footer: React.FC = () => {
     };
   });
 
-  const formattedAddress = [
-    settings.addressLine,
-    settings.city,
-    [settings.stateRegion, settings.postalCode].filter(Boolean).join(" "),
-    settings.country
-  ]
-    .filter(Boolean)
-    .join(", ");
-
   const footerDescription =
     settings.updatedAt &&
     settings.companyDescription &&
@@ -239,14 +227,8 @@ export const Footer: React.FC = () => {
       ? settings.companyDescription
       : REQUIRED_FOOTER_DESCRIPTION;
 
-  const cleanTelHref = (tel: string) => `tel:${String(tel || "").replace(/[^\d+]/g, "")}`;
-
-  const mapsDestination = formattedAddress
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formattedAddress)}`
-    : "";
-
   const footerLinkClass =
-    "inline-flex items-center gap-1.5 py-0.5 text-[12px] sm:text-[13px] font-medium text-[#7AA05A] hover:text-[#2D5A4A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors leading-snug";
+    "inline-flex items-center gap-1.5 py-0.5 text-[12px] sm:text-[13px] font-medium text-black hover:text-[#7AA05A] focus-visible:text-[#7AA05A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs transition-colors duration-200 leading-snug";
 
   const footerSections: Array<{
     id: FooterSectionId;
@@ -285,7 +267,7 @@ export const Footer: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsWorldMapOpen(true)}
-              className="group animate-country-float inline-flex items-center gap-1.5 py-0.5 text-[12px] sm:text-[13px] font-semibold text-[#7AA05A] hover:text-[#2D5A4A] bg-transparent border-0 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] transition-colors cursor-pointer text-left leading-snug"
+              className="group animate-country-float inline-flex items-center gap-1.5 py-0.5 text-[12px] sm:text-[13px] font-semibold text-[#7AA05A] hover:text-[#7AA05A] focus-visible:text-[#7AA05A] bg-transparent border-0 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] transition-colors duration-200 cursor-pointer text-left leading-snug"
             >
               <span>Select More Countries</span>
               <ArrowRight
@@ -406,94 +388,10 @@ export const Footer: React.FC = () => {
           </p>
         </div>
 
-        {/* SECTION 2: Full-Width Horizontal Contact Row (Location | Phone | Email) */}
-        <div className="mt-7 sm:mt-8 py-5 sm:py-6 border-y border-neutral-200 grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-0 md:divide-x md:divide-neutral-200">
-          {/* LOCATION */}
-          <div className="md:pr-6 flex items-start gap-3 min-w-0">
-            <span className="w-8 h-8 rounded-full bg-[#F4F7F2] border border-[#E2ECD9] flex items-center justify-center shrink-0 mt-0.5">
-              <MapPin size={15} className="text-[#7AA05A]" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-500 mb-1">
-                Location
-              </div>
-              {mapsDestination ? (
-                <a
-                  href={mapsDestination}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs sm:text-[13px] text-neutral-800 hover:text-[#2D5A4A] transition-colors leading-snug inline-block focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
-                >
-                  {formattedAddress}
-                </a>
-              ) : (
-                <span className="text-xs sm:text-[13px] text-neutral-800 leading-snug">
-                  Global Medical Equipment Headquarters
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* PHONE */}
-          <div className="md:px-6 flex items-start gap-3 min-w-0">
-            <span className="w-8 h-8 rounded-full bg-[#F4F7F2] border border-[#E2ECD9] flex items-center justify-center shrink-0 mt-0.5">
-              <Phone size={15} className="text-[#7AA05A]" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-500 mb-1">
-                Phone
-              </div>
-              <div className="text-xs sm:text-[13px] text-neutral-800 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                {settings.primaryHotline && (
-                  <a
-                    href={cleanTelHref(settings.primaryHotline)}
-                    className="hover:text-[#2D5A4A] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
-                  >
-                    {settings.primaryHotline}
-                  </a>
-                )}
-                {settings.primaryHotline && settings.secondaryHotline && (
-                  <span className="text-neutral-300" aria-hidden="true">
-                    /
-                  </span>
-                )}
-                {settings.secondaryHotline && (
-                  <a
-                    href={cleanTelHref(settings.secondaryHotline)}
-                    className="hover:text-[#2D5A4A] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
-                  >
-                    {settings.secondaryHotline}
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* EMAIL */}
-          <div className="md:pl-6 flex items-start gap-3 min-w-0">
-            <span className="w-8 h-8 rounded-full bg-[#F4F7F2] border border-[#E2ECD9] flex items-center justify-center shrink-0 mt-0.5">
-              <Mail size={15} className="text-[#7AA05A]" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-500 mb-1">
-                Email
-              </div>
-              {settings.salesEmail && (
-                <a
-                  href={`mailto:${settings.salesEmail}`}
-                  className="text-xs sm:text-[13px] text-neutral-800 hover:text-[#2D5A4A] transition-colors leading-snug inline-block break-all sm:break-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
-                >
-                  {settings.salesEmail}
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 3: Permanent 4-Column Desktop Row / 2x2 Mobile Grid Directory */}
+        {/* SECTION 2: Permanent 4-Column Desktop Row / 2x2 Mobile Grid Directory */}
         <nav
           aria-label="Footer Directory"
-          className="py-8 sm:py-9 border-b border-neutral-200 grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-8 lg:gap-x-0 lg:gap-y-0 lg:divide-x lg:divide-neutral-200 items-start"
+          className="mt-7 sm:mt-8 pt-7 sm:pt-8 pb-8 sm:pb-9 border-y border-neutral-200 grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-8 lg:gap-x-0 lg:gap-y-0 lg:divide-x lg:divide-neutral-200 items-start"
         >
           {footerSections.map((section, idx) => (
             <div
@@ -514,20 +412,18 @@ export const Footer: React.FC = () => {
           ))}
         </nav>
 
-        {/* Regulatory & Copyright Notice */}
-        <div className="pt-6 pb-5 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-2.5 text-[11px] text-neutral-500">
-          <p>
-            © 1998–2026 {settings.companyName || "DR.MEDEX"} Global Systems Ltd. All Rights Reserved. ISO 13485:2016 Quality Management Standards.
-          </p>
-          <p className="italic">
-            Medical equipment is strictly intended for licensed healthcare professionals, clinics, and tertiary hospitals.
-          </p>
-        </div>
-
-        {/* SECTION 4: Final Developer Credit */}
-        <div className="pt-4 border-t border-neutral-200 text-center">
-          <p className="text-xs text-[#7AA05A] font-medium tracking-wide">
-            Developed by Shivansh Narain
+        {/* SECTION 3: Final Developer Credit */}
+        <div className="pt-5 text-center">
+          <p className="text-xs font-medium tracking-wide text-black">
+            Developed by{" "}
+            <a
+              href="https://www.shivanshnarain.me/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-[#7AA05A] hover:opacity-85 transition-opacity duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7AA05A] rounded-xs"
+            >
+              Shivansh Narain
+            </a>
           </p>
         </div>
       </div>
