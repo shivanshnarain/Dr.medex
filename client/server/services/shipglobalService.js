@@ -1,24 +1,37 @@
 /**
- * DR.MEDEX Global — ShipGlobal Rate Calculator Service
- * Server-side integration strictly for:
- *   POST /apiv1/rates/calculate
+ * DR.MEDEX Global — Centralized ShipGlobal Shipping Service
+ *
+ * Uses the centralized environment configuration (`server/config/env.js`) and
+ * verified HTTP Basic Authentication (`Authorization: Basic ...`).
+ *
+ * Operations:
+ * 1. Rate Calculator      -> POST /apiv1/rates/calculate      (retry-safe, cached)
+ * 2. Add/Create Order     -> POST /apiv1/order/add            (idempotency-guarded, no blind retry)
+ * 3. Get Shipping Label   -> POST /apiv1/order/getLabel       (retry-safe)
+ * 4. Cancel/Refund Order  -> POST /apiv1/order/cancelRefundOrder (idempotency-guarded, no blind retry)
+ * 5. Shipment Tracking    -> POST /apiv1/tools/tracking       (retry-safe, 60s TTL cache)
  *
  * Security & Isolation:
- * - Sandbox and Production credentials/URLs are completely isolated.
- * - Reads SHIPGLOBAL_ENVIRONMENT (or SHIPGLOBAL_ENV), plus separate
- *   SHIPGLOBAL_SANDBOX_* and SHIPGLOBAL_PRODUCTION_* variables.
- * - Never exposes usernames, passwords, or auth headers to logs, callers, or frontend.
- * - Never fabricates shipping rates or silently substitutes fallback prices.
- * - Never retries HTTP 401/403/400/404 responses.
+ * - Sandbox (https://v1.sandbox.shipglobal.in) and Production (https://app.shipglobal.in)
+ *   credentials/URLs remain strictly isolated.
+ * - Never exposes usernames, passwords, or Base64 Basic Auth tokens in logs/errors/responses.
+ * - Never fabricates shipping rates, labels, tracking events, or order IDs.
+ * - Never retries HTTP 400, 401, 403, or 404 responses.
  */
+
+const { getShipGlobalConfig, maskIdentifier } = require("../config/env");
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const SHIPGLOBAL_SANDBOX_DEFAULT_URL = "https://v1.sandbox.shipglobal.in";
 const SHIPGLOBAL_PRODUCTION_DEFAULT_URL = "https://app.shipglobal.in";
 const RATES_QUOTE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const TRACKING_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 
 const ratesQuoteCache = new Map();
+const trackingCache = new Map();
 const inFlightRequests = new Map();
+const createdOrderRefs = new Map(); // order_reference -> response (prevents duplicate creation)
+const cancelledTrackings = new Set(); // tracking -> prevents duplicate cancel/refund calls
 
 let lastStatusSnapshot = {
   environment: null,
@@ -52,21 +65,12 @@ class ShipGlobalError extends Error {
   }
 }
 
-function cleanEnv(val) {
-  return String(val ?? "").trim().replace(/^["']|["']$/g, "");
+function buildBasicAuthHeader(username, password) {
+  return `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
 }
 
 function maskEmail(email) {
-  const s = String(email || "").trim();
-  if (!s) return null;
-  if (!s.includes("@")) return "***";
-  const [local, domain] = s.split("@");
-  const visible = local.slice(0, Math.min(3, local.length));
-  return `${visible}***@${domain}`;
-}
-
-function buildBasicAuthHeader(username, password) {
-  return `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
+  return maskIdentifier(email);
 }
 
 function redactSecrets(text, cfg = {}) {
@@ -84,123 +88,52 @@ function redactSecrets(text, cfg = {}) {
   return out;
 }
 
-function normalizeEnvironmentName(rawEnv) {
-  const env = cleanEnv(rawEnv || "sandbox").toLowerCase();
-  if (env === "sandbox" || env === "production") return env;
-  return null;
-}
-
 function getConfig(overrides = {}) {
-  const rawEnvInput =
-    overrides.environment ??
-    process.env.SHIPGLOBAL_ENVIRONMENT ??
-    process.env.SHIPGLOBAL_ENV ??
-    "sandbox";
-  const environment = normalizeEnvironmentName(rawEnvInput);
+  const hasExplicitOverrides =
+    overrides &&
+    (overrides.baseUrl !== undefined ||
+      overrides.username !== undefined ||
+      overrides.password !== undefined);
 
-  if (!environment) {
+  if (!hasExplicitOverrides) {
+    const central = getShipGlobalConfig(overrides?.environment);
+    return {
+      baseUrl: central.baseUrl,
+      username: central.username,
+      password: central.password,
+      environment: central.environment,
+      configured: central.configured,
+      configErrorCode: central.errorCode,
+      configError: central.error
+    };
+  }
+
+  const centralBase = getShipGlobalConfig(overrides.environment);
+  const environment = centralBase.environment;
+  if (centralBase.errorCode === "INVALID_SHIPGLOBAL_ENV") {
     return {
       baseUrl: "",
       username: "",
       password: "",
-      environment: cleanEnv(rawEnvInput).toLowerCase(),
+      environment,
       configured: false,
-      configErrorCode: "INVALID_SHIPGLOBAL_ENV",
-      configError: `Invalid SHIPGLOBAL_ENVIRONMENT "${cleanEnv(rawEnvInput)}". Must be "sandbox" or "production".`
+      configErrorCode: centralBase.errorCode,
+      configError: centralBase.error
     };
   }
 
-  const globalEnv =
-    normalizeEnvironmentName(process.env.SHIPGLOBAL_ENVIRONMENT || process.env.SHIPGLOBAL_ENV || "sandbox") ||
-    "sandbox";
-  const globalBaseUrl = cleanEnv(process.env.SHIPGLOBAL_BASE_URL).replace(/\/+$/, "");
-
-  let rawBaseUrl = "";
-  let rawUsername = "";
-  let rawPassword = "";
-
-  if (environment === "sandbox") {
-    const safeGlobalBase =
-      globalEnv === "sandbox" && globalBaseUrl && !/\/\/app\.shipglobal\.in/i.test(globalBaseUrl)
-        ? globalBaseUrl
-        : "";
-    rawBaseUrl =
-      overrides.baseUrl ??
-      (cleanEnv(process.env.SHIPGLOBAL_SANDBOX_BASE_URL) ||
-        safeGlobalBase ||
-        SHIPGLOBAL_SANDBOX_DEFAULT_URL);
-    rawUsername =
-      overrides.username ??
-      (cleanEnv(process.env.SHIPGLOBAL_SANDBOX_USERNAME) ||
-        (globalEnv === "sandbox" ? cleanEnv(process.env.SHIPGLOBAL_USERNAME) : ""));
-    rawPassword =
-      overrides.password ??
-      (process.env.SHIPGLOBAL_SANDBOX_PASSWORD !== undefined && process.env.SHIPGLOBAL_SANDBOX_PASSWORD !== ""
-        ? String(process.env.SHIPGLOBAL_SANDBOX_PASSWORD)
-        : globalEnv === "sandbox" && process.env.SHIPGLOBAL_PASSWORD !== undefined
-          ? String(process.env.SHIPGLOBAL_PASSWORD)
-          : "");
-  } else {
-    const safeGlobalBase =
-      globalEnv === "production" && globalBaseUrl && !/sandbox\.shipglobal\.in/i.test(globalBaseUrl)
-        ? globalBaseUrl
-        : "";
-    rawBaseUrl =
-      overrides.baseUrl ??
-      (cleanEnv(process.env.SHIPGLOBAL_PRODUCTION_BASE_URL) ||
-        safeGlobalBase ||
-        SHIPGLOBAL_PRODUCTION_DEFAULT_URL);
-    rawUsername =
-      overrides.username ??
-      (cleanEnv(process.env.SHIPGLOBAL_PRODUCTION_USERNAME) ||
-        (globalEnv === "production" ? cleanEnv(process.env.SHIPGLOBAL_USERNAME) : ""));
-    rawPassword =
-      overrides.password ??
-      (process.env.SHIPGLOBAL_PRODUCTION_PASSWORD !== undefined && process.env.SHIPGLOBAL_PRODUCTION_PASSWORD !== ""
-        ? String(process.env.SHIPGLOBAL_PRODUCTION_PASSWORD)
-        : globalEnv === "production" && process.env.SHIPGLOBAL_PASSWORD !== undefined
-          ? String(process.env.SHIPGLOBAL_PASSWORD)
-          : "");
-  }
-
-  const baseUrl = cleanEnv(rawBaseUrl).replace(/\/+$/, "");
-  const username = cleanEnv(rawUsername);
-  const password = rawPassword != null ? String(rawPassword).replace(/^["']|["']$/g, "") : "";
+  const baseUrl = String(overrides.baseUrl ?? centralBase.baseUrl ?? "").trim().replace(/\/+$/, "");
+  const username = String(overrides.username ?? centralBase.username ?? "").trim();
+  const password = overrides.password !== undefined ? String(overrides.password ?? "") : centralBase.password;
 
   if (baseUrl && !/^https:\/\//i.test(baseUrl)) {
-    return {
-      baseUrl,
-      username,
-      password,
-      environment,
-      configured: false,
-      configErrorCode: "INSECURE_BASE_URL",
-      configError: "ShipGlobal base URL must use HTTPS."
-    };
+    return { baseUrl, username, password, environment, configured: false, configErrorCode: "INSECURE_BASE_URL", configError: "ShipGlobal base URL must use HTTPS." };
   }
-
   if (environment === "sandbox" && /\/\/app\.shipglobal\.in/i.test(baseUrl)) {
-    return {
-      baseUrl,
-      username,
-      password,
-      environment,
-      configured: false,
-      configErrorCode: "ENVIRONMENT_MISMATCH",
-      configError: "Sandbox environment cannot target ShipGlobal Production URL (app.shipglobal.in)."
-    };
+    return { baseUrl, username, password, environment, configured: false, configErrorCode: "ENVIRONMENT_MISMATCH", configError: "Sandbox environment cannot target ShipGlobal Production URL (app.shipglobal.in)." };
   }
-
   if (environment === "production" && /sandbox\.shipglobal\.in/i.test(baseUrl)) {
-    return {
-      baseUrl,
-      username,
-      password,
-      environment,
-      configured: false,
-      configErrorCode: "ENVIRONMENT_MISMATCH",
-      configError: "Production environment cannot target ShipGlobal Sandbox URL (v1.sandbox.shipglobal.in)."
-    };
+    return { baseUrl, username, password, environment, configured: false, configErrorCode: "ENVIRONMENT_MISMATCH", configError: "Production environment cannot target ShipGlobal Sandbox URL (v1.sandbox.shipglobal.in)." };
   }
 
   return {
@@ -297,7 +230,13 @@ function getCachedServiceRateINR({ environment, countryIsoCode2, postcode, packa
 
 function clearRateCache() {
   ratesQuoteCache.clear();
+  trackingCache.clear();
   inFlightRequests.clear();
+}
+
+function clearIdempotencyGuards() {
+  createdOrderRefs.clear();
+  cancelledTrackings.clear();
 }
 
 function isTransientRetryableError(err) {
@@ -413,10 +352,10 @@ async function performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload,
     const status = response.status || 502;
     const errorCode = String(parsed?.error_code || parsed?.code || `HTTP_${status}`);
     const defaultByStatus = {
-      400: "Invalid shipping rate request parameters.",
+      400: "Invalid ShipGlobal API request parameters.",
       401: "Authorization Failed, Invalid Username/Password Combination",
       403: "Access forbidden for this ShipGlobal account or API endpoint.",
-      404: "ShipGlobal rate calculator endpoint not found.",
+      404: "ShipGlobal API endpoint not found.",
       429: "ShipGlobal API rate limit reached. Please retry shortly."
     };
     const rawMessage =
@@ -586,29 +525,20 @@ function normalizeRatesResponse(parsed) {
 }
 
 /**
- * Calculate live shipping rates via POST /apiv1/rates/calculate
+ * 1. Rate Calculator -> POST /apiv1/rates/calculate
  */
 async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, options = {}) {
   const weightNum = Number(packageWeightKg);
   if (!Number.isFinite(weightNum) || weightNum <= 0 || weightNum > 5000) {
-    throw new ShipGlobalError("package_weight must be a positive number (kg).", {
-      httpStatus: 400,
-      errorCode: "INVALID_WEIGHT"
-    });
+    throw new ShipGlobalError("package_weight must be a positive number (kg).", { httpStatus: 400, errorCode: "INVALID_WEIGHT" });
   }
   const iso2 = String(countryIsoCode2 || "").trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(iso2)) {
-    throw new ShipGlobalError("country_iso_code_2 must be a valid 2-letter ISO country code.", {
-      httpStatus: 400,
-      errorCode: "INVALID_COUNTRY_CODE"
-    });
+    throw new ShipGlobalError("country_iso_code_2 must be a valid 2-letter ISO country code.", { httpStatus: 400, errorCode: "INVALID_COUNTRY_CODE" });
   }
   const cleanPostcode = String(postcode || "").trim();
   if (!cleanPostcode || cleanPostcode.length > 20 || !/^[A-Za-z0-9\s-]+$/.test(cleanPostcode)) {
-    throw new ShipGlobalError("A valid destination postcode is required for ShipGlobal rate calculation.", {
-      httpStatus: 400,
-      errorCode: "INVALID_POSTCODE"
-    });
+    throw new ShipGlobalError("A valid destination postcode is required for ShipGlobal rate calculation.", { httpStatus: 400, errorCode: "INVALID_POSTCODE" });
   }
 
   const requestBody = {
@@ -620,7 +550,6 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
   const cfg = getConfig(options.configOverrides || {});
   const dedupKey = `${cfg.environment}:${iso2}:${cleanPostcode.toUpperCase()}:${requestBody.package_weight}`;
 
-  // Deduplicate concurrent identical calls when using default live fetch
   if (!options.fetchImpl && inFlightRequests.has(dedupKey)) {
     return inFlightRequests.get(dedupKey);
   }
@@ -657,18 +586,256 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
   }
 }
 
+function splitCustomerName(fullName, firstName, lastName) {
+  const fn = String(firstName || "").trim();
+  const ln = String(lastName || "").trim();
+  if (fn && ln) return { firstName: fn, lastName: ln };
+  const parts = String(fullName || fn || "Customer").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: "Customer", lastName: "Account" };
+  if (parts.length === 1) return { firstName: parts[0], lastName: parts[0] };
+  return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
+}
+
+function buildAddOrderPayload(order, overrides = {}) {
+  if (!order || !order.orderNumber) {
+    throw new ShipGlobalError("Valid DR.MEDEX order is required to create a ShipGlobal shipment.", { httpStatus: 400, errorCode: "INVALID_ORDER" });
+  }
+
+  const addr = order.shippingAddress || {};
+  const cust = order.customer || {};
+  const { firstName, lastName } = splitCustomerName(addr.fullName || cust.fullName, cust.firstName, cust.lastName);
+  const mobile = String(addr.phone || cust.phone || "").trim();
+  const email = String(cust.email || addr.email || "").trim();
+  const address1 = String(addr.addressLine1 || "").trim();
+  const city = String(addr.city || "").trim();
+  const postcode = String(addr.postalCode || "").trim();
+  const countryCode = String(addr.countryCode || cust.countryCode || "").trim().toUpperCase();
+
+  if (!mobile) throw new ShipGlobalError("Customer shipping mobile/phone is required.", { httpStatus: 400, errorCode: "MISSING_SHIPPING_PHONE" });
+  if (!email) throw new ShipGlobalError("Customer shipping email is required.", { httpStatus: 400, errorCode: "MISSING_SHIPPING_EMAIL" });
+  if (!address1) throw new ShipGlobalError("Customer shipping address line 1 is required.", { httpStatus: 400, errorCode: "MISSING_SHIPPING_ADDRESS" });
+  if (!city) throw new ShipGlobalError("Customer shipping city is required.", { httpStatus: 400, errorCode: "MISSING_SHIPPING_CITY" });
+  if (!/^[A-Z]{2}$/.test(countryCode)) throw new ShipGlobalError("Customer shipping 2-letter country code is required.", { httpStatus: 400, errorCode: "MISSING_COUNTRY_CODE" });
+
+  const service = String(overrides.service || order.shipglobal?.selectedService || order.shippingMethod?.shipglobalService || order.shippingMethod?.name || "").trim();
+  if (!service) throw new ShipGlobalError("Selected ShipGlobal shipping service is required.", { httpStatus: 400, errorCode: "MISSING_SERVICE" });
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  if (items.length === 0) throw new ShipGlobalError("Order contains no line items.", { httpStatus: 400, errorCode: "EMPTY_ORDER_ITEMS" });
+
+  const weightKg = Number(overrides.packageWeightKg ?? order.packageMetrics?.totalWeightKg ?? 0.5);
+  if (!Number.isFinite(weightKg) || weightKg <= 0) throw new ShipGlobalError("package_weight must be positive.", { httpStatus: 400, errorCode: "INVALID_WEIGHT" });
+
+  const iossNumber = String(overrides.iossNumber || order.iossNumber || "").trim();
+  if (iossNumber && !/^IM\d{10}$/i.test(iossNumber)) {
+    throw new ShipGlobalError("IOSS number must match EU IOSS format (IM followed by 10 digits).", { httpStatus: 400, errorCode: "INVALID_IOSS_NUMBER" });
+  }
+
+  const createdDate = order.createdAt ? new Date(order.createdAt) : new Date();
+  const invoiceDate = Number.isNaN(createdDate.getTime()) ? new Date().toISOString().slice(0, 10) : createdDate.toISOString().slice(0, 10);
+
+  return {
+    invoice_no: String(overrides.invoiceNo || order.invoiceNumber || order.orderNumber),
+    invoice_date: invoiceDate,
+    order_reference: String(overrides.orderReference || order.orderNumber),
+    service,
+    package_weight: String(Number(weightKg.toFixed(3))),
+    package_length: String(Math.max(1, Math.round(Number(overrides.packageLengthCm ?? order.packageMetrics?.lengthCm ?? 30)))),
+    package_breadth: String(Math.max(1, Math.round(Number(overrides.packageBreadthCm ?? order.packageMetrics?.breadthCm ?? 25)))),
+    package_height: String(Math.max(1, Math.round(Number(overrides.packageHeightCm ?? order.packageMetrics?.heightCm ?? 20)))),
+    currency_code: String(overrides.currencyCode || order.pricing?.currency || "USD").trim().toUpperCase(),
+    csb5_status: Number(overrides.csb5Status) === 0 ? 0 : 1,
+    address_nickname: "",
+    customer_shipping_firstname: firstName,
+    customer_shipping_lastname: lastName,
+    customer_shipping_mobile: mobile,
+    customer_shipping_email: email,
+    customer_shipping_company: String(addr.companyName || cust.companyName || "").trim(),
+    customer_shipping_address: address1,
+    customer_shipping_address_2: String(addr.addressLine2 || "").trim(),
+    customer_shipping_address_3: "",
+    customer_shipping_city: city,
+    customer_shipping_postcode: postcode,
+    customer_shipping_country_code: countryCode,
+    customer_shipping_state: String(addr.state || city).trim(),
+    ioss_number: iossNumber,
+    "csbv5-limit-comfirmation": overrides.csbv5LimitConfirmation !== undefined ? Number(overrides.csbv5LimitConfirmation) : 1,
+    customer_nickname: "",
+    vendor_order_channel: "DR.MEDEX",
+    vendor_order_channel_other: "DR.MEDEX",
+    vendor_order_items: items.map((it) => ({
+      vendor_order_item_name: String(it.title || it.productName || "Medical Equipment").trim().slice(0, 150),
+      vendor_order_item_sku: String(it.sku || "").trim(),
+      vendor_order_item_quantity: String(Math.max(1, parseInt(it.quantity, 10) || 1)),
+      vendor_order_item_unit_price: String(Number(it.unitPrice ?? it.unitPriceDisplay ?? it.basePriceINR ?? 0)),
+      vendor_order_item_hsn: String(it.hsn || it.hsnCode || "90189099").trim(),
+      vendor_order_item_tax_rate: String(it.taxRate !== undefined ? it.taxRate : "0")
+    }))
+  };
+}
+
+/**
+ * 2. Add/Create Order -> POST /apiv1/order/add (idempotent, never blind-retries)
+ */
+async function addOrder(order, overrides = {}, options = {}) {
+  const payload = buildAddOrderPayload(order, overrides);
+  const cfg = getConfig(options.configOverrides || {});
+  const idemKey = `${cfg.environment}:${payload.order_reference}`;
+
+  if (createdOrderRefs.has(idemKey) && !options.allowDuplicate) {
+    return { ...createdOrderRefs.get(idemKey), duplicatePrevented: true };
+  }
+
+  const raw = await requestShipGlobal("/apiv1/order/add", payload, {
+    ...options,
+    retrySafe: false,
+    maxRetries: 0
+  });
+  const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+  const result = {
+    success: true,
+    environment: cfg.environment,
+    orderReference: payload.order_reference,
+    trackingNumber: String(dataObj?.tracking || dataObj?.tracking_number || dataObj?.awb || "").trim() || null,
+    shipmentId: String(dataObj?.order_id || dataObj?.shipment_id || dataObj?.id || "").trim() || null,
+    service: payload.service,
+    duplicatePrevented: false,
+    createdAt: new Date().toISOString()
+  };
+  createdOrderRefs.set(idemKey, result);
+  return result;
+}
+
+/**
+ * 3. Generate/Get Shipping Label -> POST /apiv1/order/getLabel
+ */
+async function getLabel(trackingNumber, options = {}) {
+  const tracking = String(trackingNumber || "").trim();
+  if (!tracking) throw new ShipGlobalError("Tracking number is required.", { httpStatus: 400, errorCode: "MISSING_TRACKING_NUMBER" });
+
+  const raw = await requestShipGlobal("/apiv1/order/getLabel", { tracking }, {
+    retrySafe: true,
+    maxRetries: options.maxRetries ?? 1,
+    ...options
+  });
+  const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+  const labelUrl = String(dataObj?.label_url || dataObj?.labelUrl || dataObj?.url || (typeof dataObj?.label === "string" && dataObj.label.startsWith("http") ? dataObj.label : "")).trim();
+  const labelBase64 = String(dataObj?.label_base64 || dataObj?.labelBase64 || dataObj?.pdf_base64 || (typeof dataObj?.label === "string" && !dataObj.label.startsWith("http") ? dataObj.label : "")).trim();
+
+  return {
+    success: true,
+    tracking,
+    available: Boolean(labelUrl || labelBase64),
+    labelUrl: labelUrl || null,
+    labelBase64: labelBase64 || null
+  };
+}
+
+function normalizeTrackingEvents(raw) {
+  const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+  const rawEvents = dataObj?.tracking_events || dataObj?.events || dataObj?.scans || dataObj?.history || raw?.tracking_events || [];
+  if (!Array.isArray(rawEvents)) return [];
+  return rawEvents
+    .filter((ev) => ev && typeof ev === "object")
+    .map((ev) => ({
+      timestamp: ev.timestamp || ev.event_time || ev.date || ev.updated_at || null,
+      status: String(ev.status || ev.activity || ev.event || ev.message || "").trim(),
+      location: String(ev.location || ev.city || ev.hub || "").trim(),
+      details: String(ev.details || ev.description || ev.remark || "").trim()
+    }))
+    .filter((ev) => ev.status || ev.details);
+}
+
+/**
+ * 4. Shipment Tracking -> POST /apiv1/tools/tracking (60s TTL cache)
+ */
+async function trackShipment(trackingNumber, options = {}) {
+  const tracking = String(trackingNumber || "").trim();
+  if (!tracking) throw new ShipGlobalError("Tracking number is required.", { httpStatus: 400, errorCode: "MISSING_TRACKING_NUMBER" });
+
+  const now = Date.now();
+  const cached = trackingCache.get(tracking);
+  if (!options.forceRefresh && cached && now - cached.cachedAt < TRACKING_CACHE_TTL_MS) {
+    return { ...cached.data, fromCache: true };
+  }
+
+  const raw = await requestShipGlobal("/apiv1/tools/tracking", { tracking }, {
+    retrySafe: true,
+    maxRetries: options.maxRetries ?? 1,
+    ...options
+  });
+  const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+  const events = normalizeTrackingEvents(raw);
+  const shipmentStatus = String(dataObj?.current_status || dataObj?.shipment_status || dataObj?.status || (events[0]?.status || "") || "PENDING_PICKUP").trim();
+
+  const normalized = {
+    success: true,
+    tracking,
+    shipmentStatus,
+    events,
+    lastTrackingUpdate: new Date(now).toISOString(),
+    fromCache: false
+  };
+  trackingCache.set(tracking, { cachedAt: now, data: normalized });
+  return normalized;
+}
+
+/**
+ * 5. Cancel & Refund Order -> POST /apiv1/order/cancelRefundOrder (idempotent, no blind retry)
+ */
+async function cancelOrder(trackingNumber, options = {}) {
+  const tracking = String(trackingNumber || "").trim();
+  if (!tracking) throw new ShipGlobalError("Tracking number is required to cancel a ShipGlobal shipment.", { httpStatus: 400, errorCode: "MISSING_TRACKING_NUMBER" });
+
+  const cfg = getConfig(options.configOverrides || {});
+  const idemKey = `${cfg.environment}:${tracking}`;
+  if (cancelledTrackings.has(idemKey)) {
+    return {
+      success: true,
+      tracking,
+      cancellationStatus: "CANCELLED",
+      duplicatePrevented: true,
+      message: "Shipment cancellation was already processed for this tracking number."
+    };
+  }
+
+  const raw = await requestShipGlobal("/apiv1/order/cancelRefundOrder", { tracking }, {
+    ...options,
+    retrySafe: false,
+    maxRetries: 0
+  });
+  cancelledTrackings.add(idemKey);
+  trackingCache.delete(tracking);
+
+  return {
+    success: true,
+    tracking,
+    cancellationStatus: "CANCELLED",
+    duplicatePrevented: false,
+    message: String(raw?.message || "ShipGlobal shipment cancelled successfully.").trim(),
+    cancelledAt: new Date().toISOString()
+  };
+}
+
 module.exports = {
   ShipGlobalError,
   getConfig,
   getEnvironmentMatrix,
   getStatus,
   calculateRates,
+  buildAddOrderPayload,
+  addOrder,
+  getLabel,
+  trackShipment,
+  cancelOrder,
   normalizeRatesResponse,
+  normalizeTrackingEvents,
   extractRateSummary,
   recordRatesQuote,
   getCachedQuote,
   getCachedServiceRateINR,
   clearRateCache,
+  clearIdempotencyGuards,
   maskEmail,
   redactSecrets
 };
