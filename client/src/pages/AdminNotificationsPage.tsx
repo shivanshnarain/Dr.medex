@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Bell,
   Send,
@@ -8,16 +8,16 @@ import {
   Clock,
   RefreshCw,
   Loader2,
-  ExternalLink,
   ShieldCheck,
-  Eye,
-  Layers,
   ShoppingBag,
   Sparkles,
-  Inbox
+  Inbox,
+  Trash2,
+  RotateCcw
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
 
 interface NotificationHistoryItem {
   notificationId: string;
@@ -26,8 +26,9 @@ interface NotificationHistoryItem {
   category: string;
   targetAudience: string;
   url: string;
-  image?: string;
   sentBy: string;
+  deliveryStatus?: string;
+  failedTargets?: { endpoint: string; reason: string }[];
   stats: {
     targeted: number;
     sent: number;
@@ -35,6 +36,16 @@ interface NotificationHistoryItem {
     unsubscribed: number;
   };
   createdAt: string;
+}
+
+interface SubscriberRecord {
+  id: string;
+  endpointHost: string;
+  endpoint: string;
+  customerEmail?: string | null;
+  userId?: string | null;
+  preferences?: Record<string, boolean>;
+  updatedAt?: string | null;
 }
 
 interface SubscribersStats {
@@ -46,82 +57,93 @@ interface SubscribersStats {
   customersLinked: number;
 }
 
+type NotificationCategory = "order" | "shipping" | "product" | "website" | "account" | "marketing";
+
 export const AdminNotificationsPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
 
-  // Data state
-  const [stats, setStats] = useState<SubscribersStats>({
-    total: 0,
-    orderSubscribers: 0,
-    websiteSubscribers: 0,
-    supportSubscribers: 0,
-    marketingSubscribers: 0,
-    customersLinked: 0
-  });
-  const [history, setHistory] = useState<NotificationHistoryItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSending, setIsSending] = useState(false);
+  const cachedState = readAdminCache<any>("notifications_overview");
+  const [stats, setStats] = useState<SubscribersStats>(
+    cachedState?.stats || {
+      total: 0,
+      orderSubscribers: 0,
+      websiteSubscribers: 0,
+      supportSubscribers: 0,
+      marketingSubscribers: 0,
+      customersLinked: 0
+    }
+  );
+  const [history, setHistory] = useState<NotificationHistoryItem[]>(cachedState?.history || []);
+  const [subscribers, setSubscribers] = useState<SubscriberRecord[]>(cachedState?.subscribers || []);
+  const [activeTab, setActiveTab] = useState<"compose" | "history" | "failed" | "subscribers">("compose");
 
-  // Form state
+  const [isLoading, setIsLoading] = useState(!cachedState);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+
+  // Compose state
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
-  const [category, setCategory] = useState<"website" | "order" | "support" | "marketing">("website");
+  const [category, setCategory] = useState<NotificationCategory>("website");
   const [targetAudience, setTargetAudience] = useState<"all" | "customers_with_orders" | "marketing_optin">("all");
   const [destinationUrl, setDestinationUrl] = useState("/");
-  const [imageUrl, setImageUrl] = useState("");
-
-  // Feedback outcome
   const [outcomeMessage, setOutcomeMessage] = useState<{
     type: "success" | "error";
     text: string;
     details?: string;
   } | null>(null);
 
-  const fetchStatsAndHistory = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const [statsRes, histRes] = await Promise.all([
-        adminFetch("/api/admin/notifications/stats"),
-        adminFetch("/api/admin/notifications/history")
-      ]);
-
-      if (statsRes.ok) {
-        const statsData = await statsRes.json();
-        if (statsData.success && statsData.stats) {
-          setStats(statsData.stats);
-        }
+  const fetchStatsAndHistory = useCallback(
+    async (forceRefresh = false) => {
+      if (!cachedState) setIsLoading(true);
+      if (forceRefresh) setIsRefreshing(true);
+      try {
+        const data = await fetchWithAdminCache(
+          "notifications_overview",
+          async () => {
+            const [statsRes, histRes, subRes] = await Promise.all([
+              adminFetch("/api/admin/notifications/stats"),
+              adminFetch("/api/admin/notifications/history"),
+              adminFetch("/api/admin/notifications/subscribers?limit=50")
+            ]);
+            const statsData = statsRes.ok ? await statsRes.json().catch(() => ({})) : {};
+            const histData = histRes.ok ? await histRes.json().catch(() => ({})) : {};
+            const subData = subRes.ok ? await subRes.json().catch(() => ({})) : {};
+            return {
+              stats: statsData.stats || stats,
+              history: Array.isArray(histData.history) ? histData.history : [],
+              subscribers: Array.isArray(subData.subscribers) ? subData.subscribers : []
+            };
+          },
+          { forceRefresh }
+        );
+        if (data.stats) setStats(data.stats);
+        setHistory(data.history || []);
+        setSubscribers(data.subscribers || []);
+      } catch (err) {
+        console.error("[AdminNotifications] Fetch error:", err);
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-
-      if (histRes.ok) {
-        const histData = await histRes.json();
-        if (histData.success && Array.isArray(histData.history)) {
-          setHistory(histData.history);
-        }
-      }
-    } catch (err) {
-      console.error("[AdminNotifications] Fetch error:", err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [adminFetch]);
+    },
+    [adminFetch]
+  );
 
   useEffect(() => {
-    fetchStatsAndHistory();
+    fetchStatsAndHistory(false);
   }, [fetchStatsAndHistory]);
 
   const handleSendNotification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !message.trim()) {
-      setOutcomeMessage({
-        type: "error",
-        text: "Please provide both a Title and Message for the notification."
-      });
+      setOutcomeMessage({ type: "error", text: "Provide both a notification title and message." });
       return;
     }
 
     setIsSending(true);
     setOutcomeMessage(null);
-
     try {
       const res = await adminFetch("/api/admin/notifications/send", {
         method: "POST",
@@ -130,393 +152,395 @@ export const AdminNotificationsPage: React.FC = () => {
           title: title.trim(),
           message: message.trim(),
           category,
-          targetAudience,
-          url: destinationUrl.trim() || "/",
-          image: imageUrl.trim() || null,
-          sentBy: "Central Administration"
+          targetAudience: category === "marketing" ? "marketing_optin" : targetAudience,
+          url: destinationUrl.trim() || "/"
         })
       });
-
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         throw new Error(data.message || `Server returned HTTP ${res.status}`);
       }
-
+      const deliveryLabel = data.notification?.deliveryStatus || data.deliveryStatus || "Accepted";
       setOutcomeMessage({
         type: "success",
-        text: "Push notification dispatched successfully!",
-        details: `Targeted: ${data.stats?.targeted || 0} devices | Sent: ${data.stats?.sent || 0} | Expired/Cleaned: ${data.stats?.unsubscribed || 0}`
+        text: `Notification Status: ${deliveryLabel}`,
+        details: `Targeted: ${data.stats?.targeted || 0} | Sent: ${data.stats?.sent || 0} | Failed: ${data.stats?.failed || 0} | Expired: ${data.stats?.unsubscribed || 0}`
       });
-
-      // Clear form
       setTitle("");
       setMessage("");
-      setImageUrl("");
-
-      // Refresh list
-      fetchStatsAndHistory();
+      invalidateAdminCache("notifications_overview");
+      fetchStatsAndHistory(true);
     } catch (err: any) {
       setOutcomeMessage({
         type: "error",
-        text: "Failed to dispatch push notification.",
-        details: err.message
+        text: err?.message || "Failed to dispatch notification."
       });
     } finally {
       setIsSending(false);
     }
   };
 
+  const handleRetryFailed = async (notificationId: string) => {
+    setRetryingId(notificationId);
+    setOutcomeMessage(null);
+    try {
+      const res = await adminFetch(`/api/admin/notifications/retry/${encodeURIComponent(notificationId)}`, {
+        method: "POST"
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Retry failed.");
+      }
+      setOutcomeMessage({
+        type: "success",
+        text: `Retry completed: ${data.sent || 0} sent, ${data.failed || 0} failed (out of ${data.retried || 0}).`
+      });
+      invalidateAdminCache("notifications_overview");
+      fetchStatsAndHistory(true);
+    } catch (err: any) {
+      setOutcomeMessage({ type: "error", text: err?.message || "Retry request failed." });
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleRemoveSubscriber = async (endpoint: string) => {
+    try {
+      const res = await adminFetch("/api/admin/notifications/subscribers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint })
+      });
+      if (res.ok) {
+        invalidateAdminCache("notifications_overview");
+        fetchStatsAndHistory(true);
+      }
+    } catch {}
+  };
+
+  const failedHistory = useMemo(
+    () => history.filter((h) => (h.stats?.failed || 0) > 0 || (h.failedTargets && h.failedTargets.length > 0)),
+    [history]
+  );
+
+  const getDeliveryBadge = (item: NotificationHistoryItem) => {
+    if (item.deliveryStatus) {
+      if (item.deliveryStatus.includes("Failed")) return { label: "Failed", cls: "bg-red-50 text-red-700 border-red-300" };
+      if (item.deliveryStatus.includes("Partially")) return { label: "Partially Sent", cls: "bg-amber-50 text-amber-900 border-amber-300" };
+      if (item.deliveryStatus.includes("Pending")) return { label: "Pending", cls: "bg-neutral-100 text-neutral-700 border-neutral-300" };
+      return { label: "Sent / Accepted", cls: "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]" };
+    }
+    if ((item.stats?.targeted || 0) === 0) return { label: "Pending", cls: "bg-neutral-100 text-neutral-700 border-neutral-300" };
+    if ((item.stats?.failed || 0) > 0 && (item.stats?.sent || 0) === 0) return { label: "Failed", cls: "bg-red-50 text-red-700 border-red-300" };
+    if ((item.stats?.failed || 0) > 0) return { label: "Partially Sent", cls: "bg-amber-50 text-amber-900 border-amber-300" };
+    return { label: "Sent / Accepted", cls: "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]" };
+  };
+
   return (
     <AdminLayout
-      title="Push Notifications"
-      subtitle="Broadcast urgent equipment notices, shipment alerts, and product arrivals directly to customer devices."
+      title="Notifications"
+      titleClassName="text-[#2D5A4A]"
+      subtitle="Web Push broadcasts, category preferences, delivery status tracking, retries, and subscriber management."
+      mainClassName="bg-white"
       breadcrumbs={[{ label: "Notifications" }]}
       actions={
         <button
-          onClick={fetchStatsAndHistory}
-          disabled={isLoading}
-          className="flex items-center gap-2 px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 text-xs font-bold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+          type="button"
+          onClick={() => fetchStatsAndHistory(true)}
+          disabled={isRefreshing}
+          className="flex items-center gap-2 px-3.5 py-2 border border-neutral-300 hover:border-[#2D5A4A] bg-white text-black text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
-          <span>Refresh Stats</span>
+          <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
+          <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
         </button>
       }
     >
-      <div className="space-y-6">
-        {/* STATS OVERVIEW CARDS */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-2xs">
-            <div className="flex items-center justify-between text-neutral-400 mb-2">
-              <span className="text-3xs font-extrabold uppercase tracking-wider">Total Subscribers</span>
-              <Bell size={18} className="text-[#2D5A4A]" />
+      <div className="space-y-5 bg-white text-black">
+        {/* Metrics */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white p-4 rounded-xl border border-neutral-200">
+            <div className="flex items-center justify-between text-neutral-500 text-[11px] font-bold uppercase">
+              <span>Active Subscribers</span>
+              <Bell size={15} className="text-[#2D5A4A]" />
             </div>
-            <div className="text-2xl font-black text-[#171717]">{stats.total}</div>
-            <p className="text-3xs text-neutral-500 mt-1">Active browser devices</p>
+            <div className="text-2xl font-black mt-1.5 font-mono">{stats.total}</div>
           </div>
-
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-2xs">
-            <div className="flex items-center justify-between text-neutral-400 mb-2">
-              <span className="text-3xs font-extrabold uppercase tracking-wider">Order Alerts</span>
-              <ShoppingBag size={18} className="text-[#7AA05A]" />
+          <div className="bg-white p-4 rounded-xl border border-neutral-200">
+            <div className="flex items-center justify-between text-neutral-500 text-[11px] font-bold uppercase">
+              <span>Order &amp; Shipping</span>
+              <ShoppingBag size={15} className="text-[#7AA05A]" />
             </div>
-            <div className="text-2xl font-black text-[#171717]">{stats.orderSubscribers}</div>
-            <p className="text-3xs text-neutral-500 mt-1">Shipment & dispatch tracking</p>
+            <div className="text-2xl font-black mt-1.5 font-mono">{stats.orderSubscribers}</div>
           </div>
-
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-2xs">
-            <div className="flex items-center justify-between text-neutral-400 mb-2">
-              <span className="text-3xs font-extrabold uppercase tracking-wider">Marketing Opt-In</span>
-              <Sparkles size={18} className="text-amber-600" />
+          <div className="bg-white p-4 rounded-xl border border-neutral-200">
+            <div className="flex items-center justify-between text-neutral-500 text-[11px] font-bold uppercase">
+              <span>Marketing Opt-In</span>
+              <Sparkles size={15} className="text-amber-600" />
             </div>
-            <div className="text-2xl font-black text-[#171717]">{stats.marketingSubscribers}</div>
-            <p className="text-3xs text-neutral-500 mt-1">Explicit promotional consent</p>
+            <div className="text-2xl font-black mt-1.5 font-mono">{stats.marketingSubscribers}</div>
           </div>
-
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-2xs">
-            <div className="flex items-center justify-between text-neutral-400 mb-2">
-              <span className="text-3xs font-extrabold uppercase tracking-wider">Linked Customers</span>
-              <Users size={18} className="text-blue-600" />
+          <div className="bg-white p-4 rounded-xl border border-neutral-200">
+            <div className="flex items-center justify-between text-neutral-500 text-[11px] font-bold uppercase">
+              <span>Linked Accounts</span>
+              <Users size={15} className="text-neutral-700" />
             </div>
-            <div className="text-2xl font-black text-[#171717]">{stats.customersLinked}</div>
-            <p className="text-3xs text-neutral-500 mt-1">Authenticated accounts</p>
+            <div className="text-2xl font-black mt-1.5 font-mono">{stats.customersLinked}</div>
           </div>
         </div>
 
-        {/* BROADCAST FORM & LIVE PREVIEW */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Form: 7 cols */}
-          <div className="lg:col-span-7 bg-white rounded-xl border border-neutral-200 p-6 shadow-2xs">
-            <div className="flex items-center justify-between pb-4 mb-5 border-b border-neutral-100">
-              <div className="flex items-center gap-2">
-                <Send size={18} className="text-[#2D5A4A]" />
-                <h3 className="text-sm font-bold text-[#171717]">Compose & Broadcast Notification</h3>
-              </div>
-              <span className="text-3xs font-bold text-[#2D5A4A] bg-[#F4F7F2] px-2.5 py-1 rounded-full uppercase">
-                Web Push API
-              </span>
-            </div>
-
-            {outcomeMessage && (
-              <div
-                className={`mb-5 p-4 rounded-xl text-xs font-semibold flex items-start gap-3 ${
-                  outcomeMessage.type === "success"
-                    ? "bg-[#F0F7ED] border border-[#7AA05A]/40 text-[#2D5A4A]"
-                    : "bg-rose-50 border border-rose-200 text-rose-700"
+        {/* Navigation Tabs */}
+        <div className="border-b border-neutral-200 overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {[
+              { key: "compose" as const, label: "Compose Notification" },
+              { key: "history" as const, label: `Delivery History (${history.length})` },
+              { key: "failed" as const, label: `Failed Deliveries (${failedHistory.length})` },
+              { key: "subscribers" as const, label: `Subscribers (${stats.total})` }
+            ].map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveTab(t.key)}
+                className={`px-4 py-2.5 text-xs font-bold border-b-2 transition cursor-pointer ${
+                  activeTab === t.key ? "border-[#2D5A4A] text-[#2D5A4A]" : "border-transparent text-neutral-600 hover:text-black"
                 }`}
               >
-                {outcomeMessage.type === "success" ? (
-                  <CheckCircle2 size={18} className="text-[#7AA05A] shrink-0 mt-0.5" />
-                ) : (
-                  <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <p className="font-bold">{outcomeMessage.text}</p>
-                  {outcomeMessage.details && (
-                    <p className="text-3xs opacity-80 mt-1 font-normal font-mono">{outcomeMessage.details}</p>
-                  )}
-                </div>
-              </div>
-            )}
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-            <form onSubmit={handleSendNotification} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-neutral-800 mb-1.5">
-                  Notification Title <span className="text-red-500">*</span>
-                </label>
+        {outcomeMessage && (
+          <div
+            className={`p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2.5 border ${
+              outcomeMessage.type === "success"
+                ? "bg-[#F3F8EE] border-[#7AA05A] text-[#2D5A4A]"
+                : "bg-red-50 border-red-300 text-red-800"
+            }`}
+          >
+            {outcomeMessage.type === "success" ? <CheckCircle2 size={16} className="shrink-0 mt-0.5" /> : <AlertCircle size={16} className="shrink-0 mt-0.5" />}
+            <div>
+              <div>{outcomeMessage.text}</div>
+              {outcomeMessage.details && <div className="font-mono text-[11px] mt-1">{outcomeMessage.details}</div>}
+            </div>
+          </div>
+        )}
+
+        {/* Compose */}
+        {activeTab === "compose" && (
+          <form onSubmit={handleSendNotification} className="bg-white rounded-xl border border-neutral-200 p-6 space-y-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="md:col-span-2">
+                <label className="block font-bold mb-1">Notification Title *</label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. New Electrosurgical Unit Released: Dr. Medex ESU-400"
-                  maxLength={100}
+                  maxLength={140}
                   required
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all font-medium text-[#171717]"
+                  placeholder="e.g. New Electrosurgical Unit Available"
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
                 />
               </div>
-
-              <div>
-                <label className="block font-bold text-neutral-800 mb-1.5">
-                  Message Body <span className="text-red-500">*</span>
-                </label>
+              <div className="md:col-span-2">
+                <label className="block font-bold mb-1">Message Body *</label>
                 <textarea
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="e.g. CE certified, 400W pure cut with bipolar micro coagulation. In stock for immediate worldwide air dispatch."
                   rows={3}
-                  maxLength={250}
+                  maxLength={400}
                   required
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:outline-none focus:border-[#7AA05A] focus:ring-2 focus:ring-[#7AA05A]/20 transition-all font-medium text-[#171717] resize-none"
+                  placeholder="Concise equipment announcement or logistics notice..."
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:border-[#2D5A4A]"
                 />
-                <span className="text-3xs text-neutral-400 text-right block mt-1">
-                  {message.length}/250 characters
-                </span>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-neutral-800 mb-1.5">Category</label>
-                  <select
-                    value={category}
-                    onChange={(e: any) => setCategory(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:outline-none focus:border-[#7AA05A] bg-white font-medium text-[#171717]"
-                  >
-                    <option value="website">Website Announcements</option>
-                    <option value="order">Order & Shipment Updates</option>
-                    <option value="support">Customer Support</option>
-                    <option value="marketing">Marketing & Equipment Offers</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-neutral-800 mb-1.5">Target Audience</label>
-                  <select
-                    value={targetAudience}
-                    onChange={(e: any) => setTargetAudience(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:outline-none focus:border-[#7AA05A] bg-white font-medium text-[#171717]"
-                  >
-                    <option value="all">All Active Subscribers</option>
-                    <option value="customers_with_orders">Customers with Orders Only</option>
-                    <option value="marketing_optin">Marketing Opt-In Only</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-neutral-800 mb-1.5">Destination URL</label>
-                  <input
-                    type="text"
-                    value={destinationUrl}
-                    onChange={(e) => setDestinationUrl(e.target.value)}
-                    placeholder="/products or /track-order"
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:outline-none focus:border-[#7AA05A] font-medium text-[#171717]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-neutral-800 mb-1.5">Banner Image URL (Optional)</label>
-                  <input
-                    type="text"
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                    placeholder="https://.../banner.jpg"
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300 focus:outline-none focus:border-[#7AA05A] font-medium text-[#171717]"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isSending || stats.total === 0}
-                  className="w-full py-3 px-5 rounded-xl bg-[#2D5A4A] hover:bg-[#1E3F33] text-white font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer disabled:opacity-50"
+              <div>
+                <label className="block font-bold mb-1">Category</label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as NotificationCategory)}
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
                 >
-                  {isSending ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin" />
-                      <span>Broadcasting Push Notification...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send size={15} className="text-[#7AA05A]" />
-                      <span>Broadcast to {targetAudience === "all" ? stats.total : (targetAudience === "marketing_optin" ? stats.marketingSubscribers : stats.orderSubscribers)} Device(s)</span>
-                    </>
-                  )}
-                </button>
+                  <option value="order">Order updates</option>
+                  <option value="shipping">Shipping updates</option>
+                  <option value="product">Product announcements</option>
+                  <option value="website">Website announcements</option>
+                  <option value="account">Account notifications</option>
+                  <option value="marketing">Promotional notifications (Opt-In Required)</option>
+                </select>
               </div>
-            </form>
-          </div>
-
-          {/* Live Preview: 5 cols */}
-          <div className="lg:col-span-5 bg-white rounded-xl border border-neutral-200 p-6 shadow-2xs flex flex-col justify-between">
-            <div>
-              <div className="flex items-center gap-2 pb-4 mb-4 border-b border-neutral-100">
-                <Eye size={18} className="text-[#2D5A4A]" />
-                <h3 className="text-sm font-bold text-[#171717]">Live Device Preview</h3>
+              <div>
+                <label className="block font-bold mb-1">Target Audience</label>
+                <select
+                  value={category === "marketing" ? "marketing_optin" : targetAudience}
+                  disabled={category === "marketing"}
+                  onChange={(e) => setTargetAudience(e.target.value as any)}
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white disabled:bg-neutral-100"
+                >
+                  <option value="all">All Active Category Subscribers</option>
+                  <option value="customers_with_orders">Customers with Orders</option>
+                  <option value="marketing_optin">Marketing Opt-In Only</option>
+                </select>
               </div>
-
-              <p className="text-3xs text-neutral-500 mb-4 leading-relaxed">
-                Simulation of standard system push alert as rendered on macOS, Windows, and Android mobile devices.
-              </p>
-
-              {/* Native Push Notification Mock Card */}
-              <div className="bg-[#1E1E1E] text-white rounded-2xl p-4 shadow-xl border border-neutral-700 space-y-3">
-                <div className="flex items-center justify-between text-3xs text-neutral-400">
-                  <div className="flex items-center gap-2">
-                    <div className="w-4 h-4 rounded bg-[#2D5A4A] flex items-center justify-center">
-                      <ShieldCheck size={11} className="text-[#7AA05A]" />
-                    </div>
-                    <span className="font-bold tracking-wider text-neutral-300">DR.MEDEX GLOBAL</span>
-                  </div>
-                  <span>now</span>
-                </div>
-
-                <div className="space-y-1">
-                  <h4 className="text-xs font-bold text-white line-clamp-1">
-                    {title.trim() || "DR.MEDEX Medical Equipment Notification"}
-                  </h4>
-                  <p className="text-2xs text-neutral-300 leading-snug line-clamp-2">
-                    {message.trim() || "Consignment order update and worldwide procurement notification."}
-                  </p>
-                </div>
-
-                {imageUrl.trim() && (
-                  <div className="rounded-lg overflow-hidden border border-neutral-700 bg-neutral-900 max-h-32">
-                    <img
-                      src={imageUrl.trim()}
-                      alt="Push Attachment"
-                      className="w-full h-28 object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = "none";
-                      }}
-                    />
-                  </div>
-                )}
-
-                <div className="pt-1 flex items-center gap-2 border-t border-neutral-700/60">
-                  <button
-                    type="button"
-                    className="flex-1 py-1 px-2.5 rounded bg-neutral-800 hover:bg-neutral-700 text-3xs font-semibold text-neutral-200 text-center transition-colors"
-                  >
-                    View Details
-                  </button>
-                  <button
-                    type="button"
-                    className="py-1 px-2.5 rounded bg-neutral-800 hover:bg-neutral-700 text-3xs font-semibold text-neutral-400 text-center transition-colors"
-                  >
-                    Dismiss
-                  </button>
-                </div>
+              <div className="md:col-span-2">
+                <label className="block font-bold mb-1">Destination URL (optional)</label>
+                <input
+                  type="text"
+                  value={destinationUrl}
+                  onChange={(e) => setDestinationUrl(e.target.value)}
+                  placeholder="/shop-all or /track-order"
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg"
+                />
               </div>
             </div>
+            <div className="flex items-center justify-between pt-2 border-t border-neutral-200">
+              <span className="text-[11px] text-neutral-500 flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-[#2D5A4A]" />
+                Respects explicit promotional consent &amp; prevents 10s duplicate broadcasts.
+              </span>
+              <button
+                type="submit"
+                disabled={isSending}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                <span>{isSending ? "Sending..." : "Send Broadcast"}</span>
+              </button>
+            </div>
+          </form>
+        )}
 
-            <div className="pt-6 border-t border-neutral-100 mt-6">
-              <div className="text-3xs text-neutral-500 space-y-1">
-                <p className="font-bold text-neutral-700">W3C Compliance:</p>
-                <p>• Push API & Service Worker background event delivery</p>
-                <p>• Cryptographically signed with RFC 8292 VAPID standard</p>
-                <p>• Automatic cleanup of expired tokens (HTTP 404 / 410)</p>
+        {/* History & Failed Deliveries */}
+        {(activeTab === "history" || activeTab === "failed") && (
+          <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+            {(activeTab === "failed" ? failedHistory : history).length === 0 ? (
+              <div className="p-10 text-center text-xs text-neutral-500">
+                <Inbox size={26} className="mx-auto mb-2 text-neutral-300" />
+                {isLoading ? "Loading notification history..." : activeTab === "failed" ? "No failed deliveries logged." : "No broadcasts sent yet."}
               </div>
-            </div>
-          </div>
-        </div>
-
-        {/* BROADCAST HISTORY TABLE */}
-        <div className="bg-white rounded-xl border border-neutral-200 p-6 shadow-2xs">
-          <div className="flex items-center justify-between pb-4 mb-4 border-b border-neutral-100">
-            <div className="flex items-center gap-2">
-              <Clock size={18} className="text-[#2D5A4A]" />
-              <h3 className="text-sm font-bold text-[#171717]">Broadcast History</h3>
-            </div>
-            <span className="text-3xs text-neutral-400">Showing last {history.length} dispatches</span>
-          </div>
-
-          {history.length === 0 ? (
-            <div className="text-center py-10 text-neutral-400">
-              <Inbox size={32} className="mx-auto mb-2 opacity-40" />
-              <p className="text-xs font-semibold">No push notifications broadcast yet.</p>
-              <p className="text-3xs text-neutral-400 mt-1">Use the composer above to send your first alert.</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-neutral-200 text-3xs font-extrabold text-neutral-400 uppercase tracking-wider">
-                    <th className="pb-3 pr-4">Title & Message</th>
-                    <th className="pb-3 px-3">Category</th>
-                    <th className="pb-3 px-3">Audience</th>
-                    <th className="pb-3 px-3">Delivery Stats</th>
-                    <th className="pb-3 px-3">Sent At</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-100">
-                  {history.map((item) => (
-                    <tr key={item.notificationId} className="hover:bg-neutral-50/50">
-                      <td className="py-3.5 pr-4 max-w-xs">
-                        <div className="font-bold text-[#171717]">{item.title}</div>
-                        <div className="text-2xs text-neutral-500 line-clamp-1 mt-0.5">{item.message}</div>
-                        {item.url && (
-                          <span className="text-3xs text-[#2D5A4A] font-mono mt-0.5 inline-block">
-                            Target: {item.url}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span className="px-2 py-0.5 rounded text-3xs font-bold uppercase bg-neutral-100 text-neutral-700">
-                          {item.category}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <span className="text-2xs font-semibold text-neutral-700">
-                          {item.targetAudience === "all"
-                            ? "All Subscribers"
-                            : item.targetAudience === "marketing_optin"
-                            ? "Marketing Opt-in"
-                            : "Customers with Orders"}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        <div className="text-2xs font-bold text-[#171717]">
-                          {item.stats.sent} / {item.stats.targeted} sent
-                        </div>
-                        {item.stats.unsubscribed > 0 && (
-                          <div className="text-3xs text-amber-600 font-medium">
-                            {item.stats.unsubscribed} expired cleaned
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap text-3xs text-neutral-500">
-                        {new Date(item.createdAt).toLocaleString()}
-                      </td>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                    <tr>
+                      <th className="py-3 px-4">Notification</th>
+                      <th className="py-3 px-4">Category</th>
+                      <th className="py-3 px-4">Delivery Status</th>
+                      <th className="py-3 px-4">Stats</th>
+                      <th className="py-3 px-4">Timestamp</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200">
+                    {(activeTab === "failed" ? failedHistory : history).map((item) => {
+                      const badge = getDeliveryBadge(item);
+                      const hasFailedTargets = Array.isArray(item.failedTargets) && item.failedTargets.length > 0;
+                      return (
+                        <tr key={item.notificationId} className="hover:bg-neutral-50">
+                          <td className="py-3 px-4 max-w-xs">
+                            <div className="font-bold text-black">{item.title}</div>
+                            <div className="text-[11px] text-neutral-600 line-clamp-1">{item.message}</div>
+                          </td>
+                          <td className="py-3 px-4 uppercase font-bold text-[10px]">{item.category}</td>
+                          <td className="py-3 px-4">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-[11px]">
+                            {item.stats?.sent || 0} sent / {item.stats?.targeted || 0} targeted
+                            {(item.stats?.failed || 0) > 0 && (
+                              <span className="text-red-700 ml-1.5">({item.stats.failed} failed)</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-neutral-600 whitespace-nowrap">
+                            {new Date(item.createdAt).toLocaleString()}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {hasFailedTargets ? (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryFailed(item.notificationId)}
+                                disabled={retryingId === item.notificationId}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-neutral-300 hover:border-[#2D5A4A] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw size={11} className={retryingId === item.notificationId ? "animate-spin" : ""} />
+                                <span>{retryingId === item.notificationId ? "Retrying..." : "Retry Failed"}</span>
+                              </button>
+                            ) : (
+                              <span className="text-neutral-400 text-[11px]">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Subscribers */}
+        {activeTab === "subscribers" && (
+          <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+            {subscribers.length === 0 ? (
+              <div className="p-10 text-center text-xs text-neutral-500">
+                No active push subscribers registered.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                    <tr>
+                      <th className="py-3 px-4">Endpoint Host</th>
+                      <th className="py-3 px-4">Customer / Email</th>
+                      <th className="py-3 px-4">Consent Preferences</th>
+                      <th className="py-3 px-4">Updated</th>
+                      <th className="py-3 px-4 text-right">Manage</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200">
+                    {subscribers.map((sub) => (
+                      <tr key={sub.id} className="hover:bg-neutral-50">
+                        <td className="py-3 px-4 font-mono text-[11px] text-black">{sub.endpointHost}</td>
+                        <td className="py-3 px-4 text-neutral-700">{sub.customerEmail || sub.userId || "Guest browser"}</td>
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {sub.preferences?.orderUpdates !== false && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#F3F8EE] text-[#2D5A4A]">Orders</span>
+                            )}
+                            {sub.preferences?.websiteAnnouncements !== false && (
+                              <span className="px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700">Announcements</span>
+                            )}
+                            {sub.preferences?.marketing === true && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">Marketing Opt-In</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-neutral-600 whitespace-nowrap">
+                          {sub.updatedAt ? new Date(sub.updatedAt).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSubscriber(sub.endpoint)}
+                            className="p-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
+                            title="Remove subscription"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </AdminLayout>
   );
 };
-

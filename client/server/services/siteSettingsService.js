@@ -257,8 +257,307 @@ async function saveMarkets(marketsList = [], adminEmail = "Admin") {
   return sanitizedList;
 }
 
+const DEFAULT_PRODUCT_CONFIG = {
+  defaultSortOrder: "newest",
+  productsPerPage: 24,
+  showOutOfStockProducts: true,
+  defaultStockStatus: "IN_STOCK",
+  outOfStockBehavior: "SHOW_BADGE",
+  enforceSkuUniqueness: true,
+  requireDescriptionsAndSpecs: true,
+  enforceMediaDimensions: true,
+  showFeaturedBadges: true,
+  showBestsellerBadges: true,
+  seoTitleSuffix: " | DR.MEDEX Medical Equipment",
+  updatedAt: null,
+  updatedBy: null
+};
+
+const DEFAULT_POLICY_PAGES = [
+  {
+    slug: "about",
+    title: "About DR.MEDEX",
+    subtitle: "Institutional Medical Equipment & Clinical Solutions",
+    routePath: "/about",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "privacy-policy",
+    title: "Privacy & Data Protection Policy",
+    subtitle: "Compliance with Data Protection & Facility Confidentiality Protocols",
+    routePath: "/privacy-policy",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "terms-conditions",
+    title: "Terms & Conditions of Commercial Sale",
+    subtitle: "Standard International Terms for Medical Technology Procurement",
+    routePath: "/terms-conditions",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "shipping-policy",
+    title: "International Air Freight & Shipping Policy",
+    subtitle: "Export Packaging Standards, Air Freight Lead Times & Customs Documentation",
+    routePath: "/shipping-policy",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "warranty-policy",
+    title: "Warranty & Clinical Support Policy",
+    subtitle: "OEM Manufacturer Coverage for Clinical Instruments",
+    routePath: "/warranty-policy",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "payment-policy",
+    title: "International Payment & Wire Policy",
+    subtitle: "Payment Gateways, Currency Conversion & Remittance Guidelines",
+    routePath: "/payment-policy",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "cookie-policy",
+    title: "Cookie & Session Compliance Policy",
+    subtitle: "Essential Storefront Cart, Currency & Authentication Storage",
+    routePath: "/cookie-policy",
+    status: "published",
+    requiresBusinessApproval: false,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "returns-refund",
+    title: "Returns & Refund Policy",
+    subtitle: "Inspection & Return Authorization Guidelines (Requires Business Approval)",
+    routePath: "/warranty-policy",
+    status: "draft",
+    requiresBusinessApproval: true,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "cancellation-policy",
+    title: "Order Cancellation Policy",
+    subtitle: "Pre-Dispatch Cancellation & Refund Rules (Requires Business Approval)",
+    routePath: "/terms-conditions",
+    status: "draft",
+    requiresBusinessApproval: true,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "disclaimer",
+    title: "Medical & Regulatory Disclaimer",
+    subtitle: "Clinical Operator Responsibility & Regulatory Notice (Requires Business Approval)",
+    routePath: "/terms-conditions",
+    status: "draft",
+    requiresBusinessApproval: true,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  },
+  {
+    slug: "faq",
+    title: "Hospital & Clinic Procurement FAQ",
+    subtitle: "Frequently Asked Procurement, Shipping & Service Questions (Draft)",
+    routePath: "/about",
+    status: "draft",
+    requiresBusinessApproval: true,
+    content: "",
+    updatedAt: null,
+    updatedBy: null
+  }
+];
+
+let cachedProductConfig = { ...DEFAULT_PRODUCT_CONFIG };
+let cachedProductConfigTime = 0;
+
+let cachedPolicyPages = DEFAULT_POLICY_PAGES.map((p) => ({ ...p }));
+let cachedPolicyPagesTime = 0;
+
+function sanitizeProductConfig(raw = {}, base = cachedProductConfig) {
+  const validSorts = ["newest", "price_asc", "price_desc", "featured"];
+  const validStock = ["IN_STOCK", "MADE_TO_ORDER", "OUT_OF_STOCK"];
+  const validOos = ["SHOW_BADGE", "HIDE_FROM_LISTING", "CONTACT_TO_ORDER"];
+
+  const perPageNum = Number(raw.productsPerPage ?? base.productsPerPage ?? 24);
+  return {
+    defaultSortOrder: validSorts.includes(raw.defaultSortOrder) ? raw.defaultSortOrder : base.defaultSortOrder || "newest",
+    productsPerPage: Number.isFinite(perPageNum) ? Math.min(60, Math.max(8, Math.round(perPageNum))) : 24,
+    showOutOfStockProducts:
+      raw.showOutOfStockProducts !== undefined ? Boolean(raw.showOutOfStockProducts) : Boolean(base.showOutOfStockProducts),
+    defaultStockStatus: validStock.includes(raw.defaultStockStatus) ? raw.defaultStockStatus : base.defaultStockStatus || "IN_STOCK",
+    outOfStockBehavior: validOos.includes(raw.outOfStockBehavior) ? raw.outOfStockBehavior : base.outOfStockBehavior || "SHOW_BADGE",
+    enforceSkuUniqueness:
+      raw.enforceSkuUniqueness !== undefined ? Boolean(raw.enforceSkuUniqueness) : Boolean(base.enforceSkuUniqueness),
+    requireDescriptionsAndSpecs:
+      raw.requireDescriptionsAndSpecs !== undefined
+        ? Boolean(raw.requireDescriptionsAndSpecs)
+        : Boolean(base.requireDescriptionsAndSpecs),
+    enforceMediaDimensions:
+      raw.enforceMediaDimensions !== undefined ? Boolean(raw.enforceMediaDimensions) : Boolean(base.enforceMediaDimensions),
+    showFeaturedBadges:
+      raw.showFeaturedBadges !== undefined ? Boolean(raw.showFeaturedBadges) : Boolean(base.showFeaturedBadges),
+    showBestsellerBadges:
+      raw.showBestsellerBadges !== undefined ? Boolean(raw.showBestsellerBadges) : Boolean(base.showBestsellerBadges),
+    seoTitleSuffix: sanitizeText(raw.seoTitleSuffix ?? base.seoTitleSuffix ?? "", 100),
+    updatedAt: base.updatedAt || null,
+    updatedBy: base.updatedBy || null
+  };
+}
+
+async function getProductConfig(forceRefresh = false) {
+  if (!forceRefresh && cachedProductConfigTime > 0 && Date.now() - cachedProductConfigTime < 30000) {
+    return { ...cachedProductConfig };
+  }
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    const doc = await db.collection(SETTINGS_COLLECTION).findOne({ key: "product_configuration" });
+    if (doc && doc.config) {
+      cachedProductConfig = sanitizeProductConfig(doc.config, DEFAULT_PRODUCT_CONFIG);
+      cachedProductConfigTime = Date.now();
+      return { ...cachedProductConfig };
+    }
+  } catch {}
+  cachedProductConfigTime = Date.now();
+  return { ...cachedProductConfig };
+}
+
+async function updateProductConfig(updates = {}, adminEmail = "Admin") {
+  const current = await getProductConfig(true);
+  const next = sanitizeProductConfig(updates, current);
+  next.updatedAt = new Date().toISOString();
+  next.updatedBy = sanitizeText(adminEmail, 120) || "Admin";
+  cachedProductConfig = next;
+  cachedProductConfigTime = Date.now();
+
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(SETTINGS_COLLECTION).updateOne(
+      { key: "product_configuration" },
+      { $set: { key: "product_configuration", config: next, updatedAt: next.updatedAt } },
+      { upsert: true }
+    );
+  } catch {}
+
+  return { ...next };
+}
+
+function sanitizePolicyContent(val, maxLen = 12000) {
+  if (val === undefined || val === null) return "";
+  return String(val)
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .trim()
+    .slice(0, maxLen);
+}
+
+async function getPolicyPages(includeDrafts = true, forceRefresh = false) {
+  if (!forceRefresh && cachedPolicyPagesTime > 0 && Date.now() - cachedPolicyPagesTime < 30000) {
+    return (includeDrafts ? cachedPolicyPages : cachedPolicyPages.filter((p) => p.status === "published")).map((p) => ({ ...p }));
+  }
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    const doc = await db.collection(SETTINGS_COLLECTION).findOne({ key: "policy_pages" });
+    if (doc && Array.isArray(doc.pages) && doc.pages.length > 0) {
+      const bySlug = new Map(doc.pages.map((p) => [p.slug, p]));
+      cachedPolicyPages = DEFAULT_POLICY_PAGES.map((def) => {
+        const saved = bySlug.get(def.slug);
+        return saved
+          ? {
+              ...def,
+              title: sanitizeText(saved.title || def.title, 160) || def.title,
+              subtitle: sanitizeText(saved.subtitle ?? def.subtitle, 240),
+              content: sanitizePolicyContent(saved.content ?? def.content),
+              status: saved.status === "published" ? "published" : saved.status === "draft" ? "draft" : def.status,
+              updatedAt: saved.updatedAt || null,
+              updatedBy: saved.updatedBy || null
+            }
+          : { ...def };
+      });
+      cachedPolicyPagesTime = Date.now();
+      return (includeDrafts ? cachedPolicyPages : cachedPolicyPages.filter((p) => p.status === "published")).map((p) => ({ ...p }));
+    }
+  } catch {}
+  cachedPolicyPagesTime = Date.now();
+  return (includeDrafts ? cachedPolicyPages : cachedPolicyPages.filter((p) => p.status === "published")).map((p) => ({ ...p }));
+}
+
+async function updatePolicyPage(slug, updates = {}, adminEmail = "Admin") {
+  const cleanSlug = sanitizeText(slug, 60).toLowerCase();
+  const currentList = await getPolicyPages(true, true);
+  const idx = currentList.findIndex((p) => p.slug === cleanSlug);
+  if (idx === -1) {
+    throw new Error(`Policy page "${cleanSlug}" was not found.`);
+  }
+  const base = currentList[idx];
+  const nextTitle = sanitizeText(updates.title ?? base.title, 160);
+  if (!nextTitle) {
+    throw new Error("Policy page title cannot be empty.");
+  }
+  const nextStatus = updates.status === "published" || updates.status === "draft" ? updates.status : base.status;
+  const nextPage = {
+    ...base,
+    title: nextTitle,
+    subtitle: sanitizeText(updates.subtitle ?? base.subtitle, 240),
+    content: sanitizePolicyContent(updates.content !== undefined ? updates.content : base.content),
+    status: nextStatus,
+    requiresBusinessApproval: nextStatus === "draft" ? base.requiresBusinessApproval : false,
+    updatedAt: new Date().toISOString(),
+    updatedBy: sanitizeText(adminEmail, 120) || "Admin"
+  };
+
+  const nextList = [...currentList];
+  nextList[idx] = nextPage;
+  cachedPolicyPages = nextList;
+  cachedPolicyPagesTime = Date.now();
+
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(SETTINGS_COLLECTION).updateOne(
+      { key: "policy_pages" },
+      { $set: { key: "policy_pages", pages: nextList, updatedAt: nextPage.updatedAt } },
+      { upsert: true }
+    );
+  } catch {}
+
+  return nextPage;
+}
+
 module.exports = {
   DEFAULT_COMPANY_SETTINGS,
+  DEFAULT_PRODUCT_CONFIG,
   sanitizeText,
   sanitizeEmail,
   sanitizeCompanyUpdates,
@@ -267,5 +566,9 @@ module.exports = {
   updateCompanySettings,
   getMarkets,
   upsertMarket,
-  saveMarkets
+  saveMarkets,
+  getProductConfig,
+  updateProductConfig,
+  getPolicyPages,
+  updatePolicyPage
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   Package,
@@ -22,6 +22,7 @@ import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Product, Category } from "../types";
 import { getFallbackProducts, fallbackCategories, invalidateProductCaches } from "../services/productService";
+import { readAdminCache, fetchWithAdminCache, writeAdminCache } from "../lib/adminDataCache";
 
 interface InspectedProductRow {
   id: string;
@@ -117,10 +118,11 @@ interface CatalogueGalleryProduct {
 export const AdminDashboardPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
 
-  const [stats, setStats] = useState<any>(null);
-  const [dashMetadata, setDashMetadata] = useState<{ dataSource?: string; authoritative?: boolean; syncedAt?: string | null } | null>(null);
-  const [storefrontActiveProducts, setStorefrontActiveProducts] = useState<InspectedProductRow[]>([]);
-  const [inactiveStoredProducts, setInactiveStoredProducts] = useState<InspectedProductRow[]>([]);
+  const initialDash = useMemo(() => readAdminCache<any>("dashboard_overview"), []);
+  const [stats, setStats] = useState<any>(() => initialDash?.stats || null);
+  const [dashMetadata, setDashMetadata] = useState<{ dataSource?: string; authoritative?: boolean; syncedAt?: string | null } | null>(() => initialDash?.metadata || null);
+  const [storefrontActiveProducts, setStorefrontActiveProducts] = useState<InspectedProductRow[]>(() => initialDash?.storefrontActiveProducts || []);
+  const [inactiveStoredProducts, setInactiveStoredProducts] = useState<InspectedProductRow[]>(() => initialDash?.inactiveStoredProducts || []);
   const [inspectModalMode, setInspectModalMode] = useState<"storefrontActive" | "inactiveStored" | null>(null);
   const [inspectSearch, setInspectSearch] = useState("");
   const [inspectCategory, setInspectCategory] = useState("ALL");
@@ -128,13 +130,14 @@ export const AdminDashboardPage: React.FC = () => {
   const [togglingInspectId, setTogglingInspectId] = useState<string | null>(null);
   const [inspectToast, setInspectToast] = useState<string | null>(null);
 
-  const [recentProducts, setRecentProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [recentAuditLogs, setRecentAuditLogs] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [recentProducts, setRecentProducts] = useState<Product[]>(() => initialDash?.recentProducts || []);
+  const [categories, setCategories] = useState<Category[]>(() => initialDash?.categories || []);
+  const [recentAuditLogs, setRecentAuditLogs] = useState<any[]>(() => (initialDash?.auditLogs || []).slice(0, 6));
+  const [isLoading, setIsLoading] = useState(!initialDash);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [dashError, setDashError] = useState<string | null>(null);
-  const [storageSummary, setStorageSummary] = useState<StorageSummaryData | null>(null);
-  const [isStorageLoading, setIsStorageLoading] = useState(true);
+  const [storageSummary, setStorageSummary] = useState<StorageSummaryData | null>(() => readAdminCache<StorageSummaryData>("storage_summary"));
+  const [isStorageLoading, setIsStorageLoading] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [storageRefreshFeedback, setStorageRefreshFeedback] = useState<string | null>(null);
 
@@ -143,20 +146,26 @@ export const AdminDashboardPage: React.FC = () => {
     setStorageError(null);
     if (manual) setStorageRefreshFeedback(null);
     try {
-      const res = await adminFetch("/api/admin/storage/summary");
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        setStorageSummary({
-          measuredAt: data.measuredAt || null,
-          pendingDeletionsCount: data.pendingDeletionsCount || 0,
-          databaseStorage: data.databaseStorage,
-          imageStorage: data.imageStorage
-        });
-        if (manual) {
-          setStorageRefreshFeedback("Latest provider storage metrics updated.");
-        }
-      } else {
-        setStorageError(data.message || `Failed to load storage metrics (HTTP ${res.status}).`);
+      const data = await fetchWithAdminCache(
+        "storage_summary",
+        async () => {
+          const res = await adminFetch("/api/admin/storage/summary");
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) {
+            throw new Error(json.message || `Failed to load storage metrics (HTTP ${res.status}).`);
+          }
+          return {
+            measuredAt: json.measuredAt || null,
+            pendingDeletionsCount: json.pendingDeletionsCount || 0,
+            databaseStorage: json.databaseStorage,
+            imageStorage: json.imageStorage
+          } as StorageSummaryData;
+        },
+        { forceRefresh: manual }
+      );
+      setStorageSummary(data);
+      if (manual) {
+        setStorageRefreshFeedback("Latest provider storage metrics updated.");
       }
     } catch (err: any) {
       setStorageError(err?.message || "Network error loading storage dashboard.");
@@ -166,63 +175,75 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const fetchDashboardData = async (manual = false) => {
-    setIsLoading(true);
+    if (!stats) setIsLoading(true);
+    if (manual) setIsRefreshing(true);
     setDashError(null);
     try {
-      const qs = manual ? `?refresh=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
-      const [dashRes, catRes] = await Promise.all([
-        adminFetch(`/api/admin/dashboard${qs}`),
-        fetch(`/api/categories?includeInactive=true&_t=${Date.now()}`)
+      const [data, catData] = await Promise.all([
+        fetchWithAdminCache(
+          "dashboard_overview",
+          async () => {
+            const qs = manual ? `?refresh=1&_t=${Date.now()}` : "";
+            const res = await adminFetch(`/api/admin/dashboard${qs}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const json = await res.json();
+            if (!json.success) throw new Error(json.message || "Dashboard load failed");
+            return json;
+          },
+          { forceRefresh: manual }
+        ).catch((err) => ({ success: false, error: err?.message })),
+        fetchWithAdminCache(
+          "categories_all",
+          async () => {
+            const cRes = await fetch("/api/categories?includeInactive=true");
+            if (!cRes.ok) return null;
+            const cJson = await cRes.json();
+            return cJson?.success && Array.isArray(cJson.categories) ? cJson.categories : null;
+          },
+          { forceRefresh: manual }
+        ).catch(() => null)
       ]);
-      fetchStorageSummary(false);
+      fetchStorageSummary(manual);
 
-      if (dashRes.ok) {
-        const data = await dashRes.json();
-        if (data.success) {
-          setStats(data.stats || null);
-          setDashMetadata(data.metadata || null);
-          setStorefrontActiveProducts(Array.isArray(data.storefrontActiveProducts) ? data.storefrontActiveProducts : []);
-          setInactiveStoredProducts(Array.isArray(data.inactiveStoredProducts) ? data.inactiveStoredProducts : []);
-          setRecentProducts(data.recentProducts || []);
-          if (Array.isArray(data.categories) && data.categories.length > 0) {
-            setCategories(data.categories);
-          }
-          if (data.auditLogs) {
-            setRecentAuditLogs(data.auditLogs.slice(0, 6));
-          }
+      if (data && data.success) {
+        setStats(data.stats || null);
+        setDashMetadata(data.metadata || null);
+        setStorefrontActiveProducts(Array.isArray(data.storefrontActiveProducts) ? data.storefrontActiveProducts : []);
+        setInactiveStoredProducts(Array.isArray(data.inactiveStoredProducts) ? data.inactiveStoredProducts : []);
+        setRecentProducts(data.recentProducts || []);
+        if (Array.isArray(data.categories) && data.categories.length > 0) {
+          setCategories(data.categories);
+          writeAdminCache("categories_all", data.categories);
         }
-      } else {
-        // Only fall back to local bundled catalogue if no authoritative dashboard state is loaded yet
-        setDashError(`Dashboard synchronization returned HTTP ${dashRes.status}. Displaying preserved/fallback snapshot.`);
-        if (!stats) {
-          const fbProducts = await getFallbackProducts();
-          const correctFb = fbProducts.filter((p) => String(p.reviewStatus || "").toUpperCase() === "CORRECT");
-          const correctAct = correctFb.filter((p) => (p.status || "ACTIVE") === "ACTIVE");
-          const correctInact = correctFb.filter((p) => (p.status || "ACTIVE") !== "ACTIVE");
-          setStats({
-            totalProducts: fbProducts.length,
-            storefrontActiveCount: correctAct.length,
-            inactiveStoredCount: correctInact.length,
-            activeProducts: correctAct.length,
-            inactiveProducts: correctInact.length,
-            totalCategories: fallbackCategories.length,
-            activeCategories: fallbackCategories.filter((c) => c.status === "ACTIVE").length,
-            mediaStatus: {
-              totalImages: 0,
-              correctCatalogueImages: 0,
-              verificationComplete: false,
-              verificationStatus: "Offline fallback — image count unverified"
-            }
-          });
-          setRecentProducts(fbProducts.slice(0, 8));
+        if (data.auditLogs) {
+          setRecentAuditLogs(data.auditLogs.slice(0, 6));
         }
+      } else if (!stats) {
+        setDashError(`Dashboard synchronization (${data?.error || "pending"}). Displaying fallback snapshot.`);
+        const fbProducts = await getFallbackProducts();
+        const correctFb = fbProducts.filter((p) => String(p.reviewStatus || "").toUpperCase() === "CORRECT");
+        const correctAct = correctFb.filter((p) => (p.status || "ACTIVE") === "ACTIVE");
+        const correctInact = correctFb.filter((p) => (p.status || "ACTIVE") !== "ACTIVE");
+        setStats({
+          totalProducts: fbProducts.length,
+          storefrontActiveCount: correctAct.length,
+          inactiveStoredCount: correctInact.length,
+          activeProducts: correctAct.length,
+          inactiveProducts: correctInact.length,
+          totalCategories: fallbackCategories.length,
+          activeCategories: fallbackCategories.filter((c) => c.status === "ACTIVE").length,
+          mediaStatus: {
+            totalImages: 0,
+            correctCatalogueImages: 0,
+            verificationComplete: false,
+            verificationStatus: "Offline fallback — image count unverified"
+          }
+        });
+        setRecentProducts(fbProducts.slice(0, 8));
       }
 
-      if (catRes.ok) {
-        const cData = await catRes.json();
-        if (cData && cData.success && Array.isArray(cData.categories)) {
-          setCategories(cData.categories);
-        }
+      if (Array.isArray(catData) && catData.length > 0) {
+        setCategories(catData);
       } else if (categories.length === 0) {
         setCategories(fallbackCategories);
       }
@@ -236,6 +257,7 @@ export const AdminDashboardPage: React.FC = () => {
       }
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   };
 
@@ -363,11 +385,11 @@ export const AdminDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => fetchDashboardData(true)}
-            disabled={isLoading}
-            className="flex items-center gap-2 px-4 py-2 border border-neutral-300 rounded-lg text-xs font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 transition-colors cursor-pointer"
+            disabled={isRefreshing}
+            className="flex items-center gap-2 px-4 py-2 border border-neutral-300 rounded-lg text-xs font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 transition-colors cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
-            <span>Refresh</span>
+            <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
           </button>
           <Link
             to="/admin/products/new"
@@ -514,10 +536,10 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <Link
-                to="/admin/storage"
+                to="/admin/integrations/cloudinary"
                 className="px-3.5 py-2 border border-neutral-300 hover:border-[#2D5A4A] text-neutral-800 rounded-lg text-xs font-bold transition-colors bg-white"
               >
-                Storage Details
+                Inspect in Integration Center →
               </Link>
               <button
                 type="button"
@@ -712,8 +734,8 @@ export const AdminDashboardPage: React.FC = () => {
                   <span>
                     {storageSummary?.pendingDeletionsCount} failed/pending asset deletion(s) logged for recovery.
                   </span>
-                  <Link to="/admin/storage" className="font-bold underline shrink-0">
-                    Retry Now →
+                  <Link to="/admin/integrations/cloudinary" className="font-bold underline shrink-0">
+                    Inspect in Integration Center →
                   </Link>
                 </div>
               )}

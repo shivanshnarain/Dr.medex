@@ -12,21 +12,18 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
-  UserCheck,
   AlertCircle,
   Activity,
   Laptop,
   Globe,
   Trash2,
   CheckCircle2,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-  KeyRound,
-  Shield
+  ShoppingBag,
+  X
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
 
 interface CustomerRecord {
   id: string;
@@ -37,6 +34,9 @@ interface CustomerRecord {
   lastSignInAt?: string | null;
   emailConfirmed: boolean;
   institution?: string;
+  ordersCount?: number;
+  totalSpentINR?: number;
+  lastOrderAt?: string | null;
 }
 
 interface LoginActivityRecord {
@@ -50,495 +50,389 @@ interface LoginActivityRecord {
   timestamp: string;
   ip: string;
   device: string;
-  accountStatus: string;
 }
 
 export const AdminCustomersPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
 
-  // Active Tab: "directory" vs "activity"
-  const [activeTab, setActiveTab] = useState<"directory" | "activity">("activity");
+  const [activeTab, setActiveTab] = useState<"directory" | "activity">("directory");
 
-  // State: Customers
-  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  // Customers Directory State
+  const initialCustCache = readAdminCache<any>("customers_p1_all_recent_");
+  const [customers, setCustomers] = useState<CustomerRecord[]>(() => initialCustCache?.customers || []);
   const [custPage, setCustPage] = useState(1);
-  const [custTotalPages, setCustTotalPages] = useState(1);
-  const [totalCustomers, setTotalCustomers] = useState(0);
+  const [custTotalPages, setCustTotalPages] = useState(() => initialCustCache?.totalPages || 1);
+  const [totalCustomers, setTotalCustomers] = useState(() => initialCustCache?.total ?? initialCustCache?.totalCount ?? 0);
   const [custSearch, setCustSearch] = useState("");
-  const [activeCustSearch, setActiveCustSearch] = useState("");
-  const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
+  const [custStatus, setCustStatus] = useState<"all" | "verified" | "pending" | "with_orders">("all");
+  const [custSortBy, setCustSortBy] = useState<"recent" | "name" | "orders">("recent");
+  const [isLoadingCustomers, setIsLoadingCustomers] = useState(!initialCustCache);
 
-  // State: Login Activity
-  const [activities, setActivities] = useState<LoginActivityRecord[]>([]);
+  // Selected Customer Profile & Orders Drawer/Modal
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerRecord | null>(null);
+  const [customerOrders, setCustomerOrders] = useState<any[]>([]);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+
+  // Login Activity State
+  const initialActCache = readAdminCache<any>("customer_activity_p1_date_desc_");
+  const [activities, setActivities] = useState<LoginActivityRecord[]>(() => initialActCache?.activities || []);
   const [actPage, setActPage] = useState(1);
-  const [actTotalPages, setActTotalPages] = useState(1);
-  const [totalActivities, setTotalActivities] = useState(0);
+  const [actTotalPages, setActTotalPages] = useState(() => initialActCache?.totalPages || 1);
+  const [totalActivities, setTotalActivities] = useState(() => initialActCache?.total || 0);
   const [actSearch, setActSearch] = useState("");
-  const [activeActSearch, setActiveActSearch] = useState("");
-  const [actSortBy, setActSortBy] = useState<"date" | "name" | "customerId">("date");
-  const [actSortOrder, setActSortOrder] = useState<"asc" | "desc">("desc");
-  const [isLoadingActivities, setIsLoadingActivities] = useState(false);
+  const [isLoadingActivities, setIsLoadingActivities] = useState(!initialActCache);
 
-  // Cleanup feedback state
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
   const [statusNotification, setStatusNotification] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Fetch Customers (Registered Accounts)
-  const loadCustomers = useCallback(async (page: number, search: string) => {
-    setIsLoadingCustomers(true);
-    setErrorMessage(null);
-    try {
-      const q = new URLSearchParams({
-        page: page.toString(),
-        limit: "15",
-        ...(search ? { search } : {})
-      });
-      const res = await adminFetch(`/api/admin/customers?${q.toString()}`);
-      if (!res.ok) {
-        throw new Error(`Failed to load customers (HTTP ${res.status})`);
+  const loadCustomers = useCallback(
+    async (forceRefresh = false) => {
+      const cacheKey = `customers_p${custPage}_${custStatus}_${custSortBy}_${custSearch.trim()}`;
+      const cached = !forceRefresh ? readAdminCache<any>(cacheKey) : null;
+      if (cached) {
+        setCustomers(cached.customers || []);
+        setCustTotalPages(cached.totalPages || 1);
+        setTotalCustomers(cached.total ?? cached.totalCount ?? 0);
+        setIsLoadingCustomers(false);
+      } else if (customers.length === 0) {
+        setIsLoadingCustomers(true);
       }
-      const data = await res.json();
-      if (data.success) {
-        setCustomers(data.customers || []);
-        setCustTotalPages(data.totalPages || 1);
-        setTotalCustomers(data.total || 0);
-      }
-    } catch (err: any) {
-      console.error("Customers load error:", err);
-      setErrorMessage(err.message || "Failed to load customers.");
-    } finally {
-      setIsLoadingCustomers(false);
-    }
-  }, [adminFetch]);
+      if (forceRefresh) setIsRefreshing(true);
 
-  // Fetch Login Activities (Audited Events)
-  const loadActivities = useCallback(async (page: number, search: string) => {
-    setIsLoadingActivities(true);
-    setErrorMessage(null);
-    try {
-      const q = new URLSearchParams({
-        page: page.toString(),
-        limit: "25",
-        sortBy: actSortBy,
-        order: actSortOrder,
-        ...(search ? { search } : {})
-      });
-      const res = await adminFetch(`/api/admin/login-activity?${q.toString()}`);
-      if (!res.ok) {
-        throw new Error(`Failed to load activity (HTTP ${res.status})`);
+      setErrorMessage(null);
+      try {
+        const data = await fetchWithAdminCache(
+          cacheKey,
+          async () => {
+            const q = new URLSearchParams({
+              page: custPage.toString(),
+              limit: "15",
+              status: custStatus,
+              sortBy: custSortBy,
+              ...(custSearch.trim() ? { search: custSearch.trim() } : {})
+            });
+            const res = await adminFetch(`/api/admin/customers?${q.toString()}`);
+            if (!res.ok) throw new Error(`Failed to load customers (HTTP ${res.status})`);
+            return res.json();
+          },
+          { forceRefresh }
+        );
+        if (data?.success) {
+          setCustomers(data.customers || []);
+          setCustTotalPages(data.totalPages || 1);
+          setTotalCustomers(data.total ?? data.totalCount ?? 0);
+        }
+      } catch (err: any) {
+        setErrorMessage(err?.message || "Failed to load customers.");
+      } finally {
+        setIsLoadingCustomers(false);
+        setIsRefreshing(false);
       }
-      const data = await res.json();
-      if (data.success) {
-        setActivities(data.activities || []);
-        setActTotalPages(data.totalPages || 1);
-        setTotalActivities(data.total || 0);
-      }
-    } catch (err: any) {
-      console.error("Activity load error:", err);
-      setErrorMessage(err.message || "Failed to load login activity.");
-    } finally {
-      setIsLoadingActivities(false);
-    }
-  }, [adminFetch, actSortBy, actSortOrder]);
+    },
+    [adminFetch, custPage, custStatus, custSortBy, custSearch, customers.length]
+  );
 
-  // Initial and reactive load
+  const loadActivities = useCallback(
+    async (forceRefresh = false) => {
+      const cacheKey = `customer_activity_p${actPage}_${actSearch.trim()}`;
+      const cached = !forceRefresh ? readAdminCache<any>(cacheKey) : null;
+      if (cached) {
+        setActivities(cached.activities || []);
+        setActTotalPages(cached.totalPages || 1);
+        setTotalActivities(cached.total || 0);
+        setIsLoadingActivities(false);
+      } else if (activities.length === 0) {
+        setIsLoadingActivities(true);
+      }
+      if (forceRefresh) setIsRefreshing(true);
+
+      try {
+        const data = await fetchWithAdminCache(
+          cacheKey,
+          async () => {
+            const q = new URLSearchParams({
+              page: actPage.toString(),
+              limit: "20",
+              ...(actSearch.trim() ? { search: actSearch.trim() } : {})
+            });
+            const res = await adminFetch(`/api/admin/customer-activity?${q.toString()}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+          },
+          { forceRefresh }
+        );
+        if (data?.success) {
+          setActivities(data.activities || []);
+          setActTotalPages(data.totalPages || 1);
+          setTotalActivities(data.total || 0);
+        }
+      } catch {
+        // Silent fallback if offline
+      } finally {
+        setIsLoadingActivities(false);
+        setIsRefreshing(false);
+      }
+    },
+    [adminFetch, actPage, actSearch, activities.length]
+  );
+
   useEffect(() => {
-    loadCustomers(custPage, activeCustSearch);
-  }, [custPage, activeCustSearch, loadCustomers]);
+    loadCustomers(false);
+  }, [loadCustomers]);
 
   useEffect(() => {
-    loadActivities(actPage, activeActSearch);
-  }, [actPage, activeActSearch, actSortBy, actSortOrder, loadActivities]);
+    loadActivities(false);
+  }, [loadActivities]);
 
-  const handleCustSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setCustPage(1);
-    setActiveCustSearch(custSearch.trim());
+  const handleInspectCustomer = async (cust: CustomerRecord) => {
+    setSelectedCustomer(cust);
+    setCustomerOrders([]);
+    setLoadingProfile(true);
+    try {
+      const targetId = cust.id || cust.email;
+      const res = await adminFetch(`/api/admin/customers/${encodeURIComponent(targetId)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success) {
+          if (data.customer) setSelectedCustomer(data.customer);
+          setCustomerOrders(Array.isArray(data.orders) ? data.orders : []);
+        }
+      }
+    } finally {
+      setLoadingProfile(false);
+    }
   };
 
-  const handleActSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setActPage(1);
-    setActiveActSearch(actSearch.trim());
-  };
-
-  // Run 30-day activity cleanup
   const handleRun30DayCleanup = async () => {
-    if (!window.confirm("Clean up login activity older than 30 days? Registered customer accounts will NOT be deleted.")) {
+    if (!window.confirm("Clean up login activity older than 30 days? Customer accounts and orders remain untouched.")) {
       return;
     }
     setIsCleaning(true);
     setStatusNotification(null);
     try {
-      const res = await adminFetch("/api/admin/cleanup-expired-activity", {
-        method: "POST"
+      const res = await adminFetch("/api/admin/customer-activity/cleanup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days: 30 })
       });
       const data = await res.json();
       if (data.success) {
+        invalidateAdminCache("customer_activity_");
         setStatusNotification({
           type: "success",
-          text: `Cleanup finished. Purged ${data.purgedCount || 0} events older than 30 days. Accounts safely retained.`
+          text: `Cleanup finished. Purged ${data.purgedCount || 0} activity entries older than 30 days.`
         });
-        loadActivities(1, activeActSearch);
-      } else {
-        setStatusNotification({ type: "error", text: data.message || "Cleanup failed." });
+        loadActivities(true);
       }
     } catch (e: any) {
-      setStatusNotification({ type: "error", text: e.message || "Network error during cleanup." });
+      setStatusNotification({ type: "error", text: e.message || "Cleanup failed." });
     } finally {
       setIsCleaning(false);
     }
   };
 
-  const formatDate = (isoString?: string | null) => {
-    if (!isoString) return "Never";
-    try {
-      const d = new Date(isoString);
-      return d.toLocaleDateString("en-US", {
-        year: "numeric",
-        month: "short",
-        day: "numeric"
-      });
-    } catch {
-      return isoString;
-    }
-  };
-
-  const formatTimestamp = (isoString: string) => {
-    try {
-      const d = new Date(isoString);
-      return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} at ${d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`;
-    } catch {
-      return isoString;
-    }
-  };
-
-  const formatRelativeTime = (isoString?: string | null) => {
-    if (!isoString) return "Never";
-    try {
-      const now = new Date();
-      const past = new Date(isoString);
-      const diffMs = now.getTime() - past.getTime();
-      const diffMinutes = Math.floor(diffMs / (1000 * 60));
-      if (diffMinutes < 1) return "Just now";
-      if (diffMinutes < 60) return `${diffMinutes}m ago`;
-      const diffHours = Math.floor(diffMinutes / 60);
-      if (diffHours < 24) return `${diffHours}h ago`;
-      const diffDays = Math.floor(diffHours / 24);
-      if (diffDays === 1) return "Yesterday";
-      if (diffDays < 30) return `${diffDays}d ago`;
-      return formatDate(isoString);
-    } catch {
-      return "Recently";
-    }
-  };
-
   return (
     <AdminLayout
-      title="Customer Management & Login Activity"
-      subtitle="Audited login events, device telemetry, and customer accounts with permanent retention."
+      title="Customers"
+      titleClassName="text-[#2D5A4A]"
+      subtitle="Customer directory, verified contact information, associated database orders, and login activity."
+      mainClassName="bg-white"
+      breadcrumbs={[{ label: "Customers" }]}
       actions={
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            disabled={isRefreshing}
             onClick={() => {
-              loadCustomers(custPage, activeCustSearch);
-              loadActivities(actPage, activeActSearch);
+              loadCustomers(true);
+              loadActivities(true);
             }}
-            disabled={isLoadingCustomers || isLoadingActivities}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/20 text-xs font-bold text-white bg-[#0D4C3C] hover:bg-[#0D4C3C]/80 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] bg-white text-black text-xs font-bold cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={13} className={isLoadingCustomers || isLoadingActivities ? "animate-spin" : ""} />
-            <span>Refresh</span>
+            <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
           </button>
           <button
+            type="button"
             onClick={handleRun30DayCleanup}
             disabled={isCleaning}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C62828] hover:bg-[#B71C1C] text-white text-xs font-bold transition-colors shadow-sm cursor-pointer"
-            title="Clean up login activity older than 30 days"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-bold cursor-pointer"
           >
-            <Trash2 size={13} className={isCleaning ? "animate-spin" : ""} />
-            <span>Clean Expired Activity</span>
+            <Trash2 size={13} />
+            <span>Clean 30d Activity</span>
           </button>
         </div>
       }
-      breadcrumbs={[
-        { label: "Dashboard", href: "/admin" },
-        { label: "Customers" }
-      ]}
     >
-      <div className="space-y-6">
-        {/* Metric Badges */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-[#0D4C3C] p-5 rounded-2xl border border-white/20 shadow-lg text-white">
-            <div className="flex items-center justify-between text-white/70 mb-1">
-              <span className="text-xs font-bold font-mono uppercase tracking-wider">Permanent Accounts</span>
-              <Users size={16} className="text-[#FFD400]" />
-            </div>
-            <div className="text-3xl font-black font-mono text-white mt-2">{totalCustomers}</div>
-            <div className="text-[11px] text-white/70 mt-1">Stored permanently in database</div>
-          </div>
-
-          <div className="bg-[#0D4C3C] p-5 rounded-2xl border border-white/20 shadow-lg text-white">
-            <div className="flex items-center justify-between text-white/70 mb-1">
-              <span className="text-xs font-bold font-mono uppercase tracking-wider">Recent Login Events</span>
-              <Activity size={16} className="text-emerald-300" />
-            </div>
-            <div className="text-3xl font-black font-mono text-white mt-2">{totalActivities}</div>
-            <div className="text-[11px] text-white/70 mt-1">Logged within last 30 days</div>
-          </div>
-
-          <div className="bg-[#0D4C3C] p-5 rounded-2xl border border-white/20 shadow-lg text-white">
-            <div className="flex items-center justify-between text-white/70 mb-1">
-              <span className="text-xs font-bold font-mono uppercase tracking-wider">Retention Policy</span>
-              <ShieldCheck size={16} className="text-[#FFD400]" />
-            </div>
-            <div className="text-sm font-bold text-white mt-2">30-Day Activity Window</div>
-            <div className="text-[11px] text-white/70 mt-1">
-              Activity auto-purged; Customer profiles never deleted
-            </div>
-          </div>
-        </div>
-
-        {/* Tab Selector */}
-        <div className="flex items-center gap-2 border-b border-white/15 pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab("activity")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === "activity"
-                ? "bg-[#FFD400] text-black shadow-sm"
-                : "bg-[#0D4C3C] text-white/80 hover:text-white hover:bg-white/10 border border-white/20"
-            }`}
-          >
-            <Activity size={14} />
-            <span>Customer Login Activity ({totalActivities})</span>
-          </button>
+      <div className="space-y-5 bg-white text-black">
+        {/* Tabs */}
+        <div className="border-b border-neutral-200 flex items-center gap-1">
           <button
             type="button"
             onClick={() => setActiveTab("directory")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === "directory"
-                ? "bg-[#FFD400] text-black shadow-sm"
-                : "bg-[#0D4C3C] text-white/80 hover:text-white hover:bg-white/10 border border-white/20"
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 cursor-pointer ${
+              activeTab === "directory" ? "border-[#2D5A4A] text-[#2D5A4A]" : "border-transparent text-neutral-600 hover:text-black"
             }`}
           >
             <Users size={14} />
-            <span>Registered Accounts Directory ({totalCustomers})</span>
+            <span>Customers ({totalCustomers})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("activity")}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 cursor-pointer ${
+              activeTab === "activity" ? "border-[#2D5A4A] text-[#2D5A4A]" : "border-transparent text-neutral-600 hover:text-black"
+            }`}
+          >
+            <Activity size={14} />
+            <span>Login Activity ({totalActivities})</span>
           </button>
         </div>
 
-        {/* Status Notification */}
         {statusNotification && (
           <div
-            className={`p-3.5 rounded-xl text-xs flex items-center justify-between shadow-md ${
+            className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between border ${
               statusNotification.type === "success"
-                ? "bg-[#0D4C3C] text-white border border-[#FFD400]"
-                : "bg-[#C62828]/25 text-white border border-[#C62828]"
+                ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                : "bg-red-50 text-red-800 border-red-300"
             }`}
           >
-            <div className="flex items-center gap-2">
-              <CheckCircle2 size={16} className="text-[#FFD400] shrink-0" />
-              <span>{statusNotification.text}</span>
-            </div>
-            <button
-              onClick={() => setStatusNotification(null)}
-              className="text-white/70 hover:text-white text-xs font-bold cursor-pointer"
-            >
+            <span className="flex items-center gap-2">
+              <CheckCircle2 size={15} />
+              {statusNotification.text}
+            </span>
+            <button type="button" onClick={() => setStatusNotification(null)} className="cursor-pointer">
               ✕
             </button>
           </div>
         )}
 
         {errorMessage && (
-          <div className="p-3.5 bg-[#C62828]/25 border border-[#C62828] rounded-xl text-xs text-white flex items-center gap-2">
-            <AlertCircle size={15} className="shrink-0 text-red-300" />
+          <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl text-xs text-red-800 flex items-center gap-2">
+            <AlertCircle size={15} />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        {/* TAB 1: CUSTOMER LOGIN ACTIVITY (30-DAY RETENTION) */}
-        {activeTab === "activity" && (
+        {/* TAB 1: CUSTOMERS DIRECTORY */}
+        {activeTab === "directory" && (
           <div className="space-y-4">
-            {/* Search Bar */}
-            <div className="bg-[#0D4C3C] p-4 rounded-xl border border-white/20 shadow-md">
-              <form onSubmit={handleActSearchSubmit} className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
-                  <Search size={15} className="absolute left-3.5 top-3 text-neutral-400" />
-                  <input
-                    type="text"
-                    value={actSearch}
-                    onChange={(e) => setActSearch(e.target.value)}
-                    placeholder="Search activity by customer name, email, IP, or device..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black placeholder:text-neutral-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                  >
-                    Search Activity
-                  </button>
-                  {activeActSearch && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActSearch("");
-                        setActiveActSearch("");
-                        setActPage(1);
-                      }}
-                      className="px-3 py-2 border border-white/20 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </form>
+            <div className="border border-neutral-200 rounded-xl p-3.5 bg-white grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="relative lg:col-span-2">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  value={custSearch}
+                  onChange={(e) => {
+                    setCustSearch(e.target.value);
+                    setCustPage(1);
+                  }}
+                  placeholder="Search customers by name, email, phone, or institution..."
+                  className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs text-black focus:outline-none focus:border-[#2D5A4A]"
+                />
+              </div>
+              <select
+                value={custStatus}
+                onChange={(e) => {
+                  setCustStatus(e.target.value as any);
+                  setCustPage(1);
+                }}
+                aria-label="Filter customers"
+                className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+              >
+                <option value="all">All Accounts</option>
+                <option value="verified">Email Verified</option>
+                <option value="pending">Verification Pending</option>
+                <option value="with_orders">With Orders</option>
+              </select>
+              <select
+                value={custSortBy}
+                onChange={(e) => setCustSortBy(e.target.value as any)}
+                aria-label="Sort customers"
+                className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+              >
+                <option value="recent">Sort: Newest Registered</option>
+                <option value="orders">Sort: Most Orders</option>
+                <option value="name">Sort: Name A–Z</option>
+              </select>
             </div>
 
-            {/* Login Activity Table */}
-            <div className="bg-[#0D4C3C] text-white rounded-2xl border border-white/20 shadow-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-white/15 bg-black/20 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Clock size={15} className="text-[#FFD400]" />
-                  <span className="font-bold text-xs text-white">
-                    Recently Logged In (Latest Activity First)
-                  </span>
+            <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+              {isLoadingCustomers && customers.length === 0 ? (
+                <div className="py-16 flex flex-col items-center justify-center text-neutral-500">
+                  <Loader2 size={24} className="animate-spin text-[#2D5A4A] mb-2" />
+                  <p className="text-xs">Loading customers...</p>
                 </div>
-                <span className="text-[11px] text-white/60 font-medium">
-                  Retained for latest 30 days
-                </span>
-              </div>
-
-              {isLoadingActivities ? (
-                <div className="py-20 flex flex-col items-center justify-center text-white/60">
-                  <Loader2 size={24} className="animate-spin text-[#FFD400] mb-2" />
-                  <p className="text-xs font-semibold">Loading login activity...</p>
-                </div>
-              ) : activities.length === 0 ? (
-                <div className="py-16 text-center text-white/70">
-                  <Activity size={32} className="mx-auto text-white/30 mb-2" />
-                  <p className="text-sm font-bold text-white">No Login Activity Found</p>
-                  <p className="text-xs text-white/60 mt-1">
-                    {activeActSearch ? `No events matched "${activeActSearch}".` : "No login events recorded within the 30-day window."}
-                  </p>
+              ) : customers.length === 0 ? (
+                <div className="py-14 text-center text-xs text-neutral-500">
+                  No customer records matched your filters.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-white">
-                    <thead>
-                      <tr className="bg-black/20 border-b border-white/15 text-white/70 uppercase tracking-wider text-[11px] font-bold font-mono">
-                        <th
-                          className="py-3 px-4 cursor-pointer hover:text-white select-none transition-colors"
-                          onClick={() => {
-                            if (actSortBy === "customerId") {
-                              setActSortOrder((o) => (o === "asc" ? "desc" : "asc"));
-                            } else {
-                              setActSortBy("customerId");
-                              setActSortOrder("asc");
-                            }
-                          }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span>Customer</span>
-                            {actSortBy === "customerId" ? (
-                              actSortOrder === "asc" ? <ArrowUp size={12} className="text-[#FFD400]" /> : <ArrowDown size={12} className="text-[#FFD400]" />
-                            ) : (
-                              <ArrowUpDown size={11} className="text-white/40" />
-                            )}
-                          </div>
-                        </th>
-                        <th className="py-3 px-4">Email</th>
-                        <th className="py-3 px-4">Phone</th>
-                        <th
-                          className="py-3 px-4 cursor-pointer hover:text-white select-none transition-colors"
-                          onClick={() => {
-                            if (actSortBy === "date") {
-                              setActSortOrder((o) => (o === "asc" ? "desc" : "asc"));
-                            } else {
-                              setActSortBy("date");
-                              setActSortOrder("desc");
-                            }
-                          }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span>Timestamp</span>
-                            {actSortBy === "date" ? (
-                              actSortOrder === "asc" ? <ArrowUp size={12} className="text-[#FFD400]" /> : <ArrowDown size={12} className="text-[#FFD400]" />
-                            ) : (
-                              <ArrowUpDown size={11} className="text-white/40" />
-                            )}
-                          </div>
-                        </th>
-                        <th className="py-3 px-4">Auth Method</th>
-                        <th className="py-3 px-4">Device & IP</th>
-                        <th className="py-3 px-4">Outcome</th>
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                      <tr>
+                        <th className="py-3 px-4">Customer / Facility</th>
+                        <th className="py-3 px-4">Contact</th>
+                        <th className="py-3 px-4">Account Status</th>
+                        <th className="py-3 px-4 text-center">Orders</th>
+                        <th className="py-3 px-4">Registered</th>
+                        <th className="py-3 px-4 text-right">Profile &amp; Orders</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/10 text-white/90">
-                      {activities.map((act) => (
-                        <tr key={act.id} className="hover:bg-white/5 transition-colors">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-white text-xs">
-                              {act.fullName}
-                            </div>
-                            <div className="text-[10px] text-white/50 font-mono mt-0.5">
-                              ID: {act.customerId.substring(0, 16)}...
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5 text-white/80 font-mono text-[11px]">
-                              <Mail size={12} className="text-white/40 shrink-0" />
-                              <span>{act.email}</span>
+                    <tbody className="divide-y divide-neutral-200">
+                      {customers.map((customer) => (
+                        <tr key={customer.email || customer.id} className="hover:bg-neutral-50">
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-black">{customer.fullName}</div>
+                            <div className="text-[11px] text-neutral-500 flex items-center gap-1 mt-0.5">
+                              <Building size={11} />
+                              <span>{customer.institution || "Healthcare Provider"}</span>
                             </div>
                           </td>
-
-                          <td className="py-3 px-4 text-white/80 text-xs">
-                            {act.phone ? (
-                              <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/80">
-                                <Phone size={11} className="text-white/40 shrink-0" />
-                                <span>{act.phone}</span>
+                          <td className="py-3.5 px-4 space-y-0.5">
+                            <div className="flex items-center gap-1.5 font-mono text-[11px] text-neutral-800">
+                              <Mail size={11} className="text-neutral-400" />
+                              <span>{customer.email}</span>
+                            </div>
+                            {customer.phone && (
+                              <div className="flex items-center gap-1.5 font-mono text-[11px] text-neutral-600">
+                                <Phone size={11} className="text-neutral-400" />
+                                <span>{customer.phone}</span>
                               </div>
-                            ) : (
-                              <span className="text-white/30">—</span>
                             )}
                           </td>
-
-                          <td className="py-3 px-4 text-white/90">
-                            <div className="font-semibold text-xs text-white">
-                              {formatRelativeTime(act.timestamp)}
-                            </div>
-                            <div className="text-[10px] text-white/60 flex items-center gap-1 mt-0.5">
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                customer.emailConfirmed
+                                  ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                                  : "bg-amber-50 text-amber-800 border-amber-300"
+                              }`}
+                            >
+                              <ShieldCheck size={11} />
+                              <span>{customer.emailConfirmed ? "Verified Account" : "Pending"}</span>
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-center font-mono font-bold text-[#2D5A4A]">
+                            {customer.ordersCount ?? 0}
+                          </td>
+                          <td className="py-3.5 px-4 text-neutral-600 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
                               <Calendar size={11} />
-                              <span>{formatTimestamp(act.timestamp)}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-white/10 text-white/90 border border-white/15">
-                              <KeyRound size={10} className="text-white/60" />
-                              <span>{act.authMethod === "recovery_reset" ? "Password Recovery" : act.authMethod === "google" ? "Google OAuth" : "Email / Password"}</span>
+                              {customer.createdAt ? new Date(customer.createdAt).toLocaleDateString() : "—"}
                             </span>
                           </td>
-
-                          <td className="py-3 px-4 text-white/90">
-                            <div className="flex items-center gap-1.5 font-medium text-xs">
-                              <Laptop size={12} className="text-white/50 shrink-0" />
-                              <span>{act.device || "Desktop"}</span>
-                            </div>
-                            <div className="flex items-center gap-1 text-[10px] text-white/50 font-mono mt-0.5">
-                              <Globe size={10} />
-                              <span>{act.ip || "127.0.0.1"}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              <span>{act.outcome || "SUCCESS"}</span>
-                            </span>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleInspectCustomer(customer)}
+                              className="px-3 py-1.5 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer"
+                            >
+                              Inspect Profile →
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -547,26 +441,25 @@ export const AdminCustomersPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Activity Pagination Footer */}
-              {actTotalPages > 1 && (
-                <div className="p-3.5 bg-black/20 border-t border-white/15 flex items-center justify-between text-xs text-white/70">
+              {custTotalPages > 1 && (
+                <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
                   <div>
-                    Page <span className="font-bold text-white">{actPage}</span> of <span className="font-bold text-white">{actTotalPages}</span> ({totalActivities} events)
+                    Page <strong className="text-black">{custPage}</strong> of <strong className="text-black">{custTotalPages}</strong> ({totalCustomers} unique accounts)
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={actPage <= 1}
-                      onClick={() => setActPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      disabled={custPage <= 1}
+                      onClick={() => setCustPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded border border-neutral-300 bg-white disabled:opacity-40 cursor-pointer"
                     >
                       <ChevronLeft size={14} />
                     </button>
                     <button
                       type="button"
-                      disabled={actPage >= actTotalPages}
-                      onClick={() => setActPage((p) => Math.min(actTotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      disabled={custPage >= custTotalPages}
+                      onClick={() => setCustPage((p) => Math.min(custTotalPages, p + 1))}
+                      className="px-2.5 py-1 rounded border border-neutral-300 bg-white disabled:opacity-40 cursor-pointer"
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -577,124 +470,70 @@ export const AdminCustomersPage: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 2: REGISTERED ACCOUNTS DIRECTORY */}
-        {activeTab === "directory" && (
+        {/* TAB 2: LOGIN ACTIVITY */}
+        {activeTab === "activity" && (
           <div className="space-y-4">
-            {/* Search Bar */}
-            <div className="bg-[#0D4C3C] p-4 rounded-xl border border-white/20 shadow-md">
-              <form onSubmit={handleCustSearchSubmit} className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
-                  <Search size={15} className="absolute left-3.5 top-3 text-neutral-400" />
-                  <input
-                    type="text"
-                    value={custSearch}
-                    onChange={(e) => setCustSearch(e.target.value)}
-                    placeholder="Search by name, email, institution, or phone..."
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black placeholder:text-neutral-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                  >
-                    Search Accounts
-                  </button>
-                  {activeCustSearch && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustSearch("");
-                        setActiveCustSearch("");
-                        setCustPage(1);
-                      }}
-                      className="px-3 py-2 border border-white/20 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </form>
+            <div className="border border-neutral-200 rounded-xl p-3.5 bg-white">
+              <div className="relative">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  value={actSearch}
+                  onChange={(e) => {
+                    setActSearch(e.target.value);
+                    setActPage(1);
+                  }}
+                  placeholder="Search login activity by name, email, IP, or device..."
+                  className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs text-black focus:outline-none focus:border-[#2D5A4A]"
+                />
+              </div>
             </div>
 
-            {/* Customer Directory Table */}
-            <div className="bg-[#0D4C3C] text-white rounded-2xl border border-white/20 shadow-xl overflow-hidden">
-              {isLoadingCustomers ? (
-                <div className="py-20 flex flex-col items-center justify-center text-white/60">
-                  <Loader2 size={24} className="animate-spin text-[#FFD400] mb-2" />
-                  <p className="text-xs font-semibold">Loading customer accounts...</p>
+            <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+              {isLoadingActivities && activities.length === 0 ? (
+                <div className="py-16 flex flex-col items-center justify-center text-neutral-500">
+                  <Loader2 size={24} className="animate-spin text-[#2D5A4A] mb-2" />
+                  <p className="text-xs">Loading login activity...</p>
                 </div>
-              ) : customers.length === 0 ? (
-                <div className="py-16 text-center text-white/70">
-                  <Users size={32} className="mx-auto text-white/30 mb-2" />
-                  <p className="text-sm font-bold text-white">No Customers Found</p>
-                  <p className="text-xs text-white/60 mt-1">
-                    {activeCustSearch ? `No results matched "${activeCustSearch}".` : "No registered customer accounts yet."}
-                  </p>
+              ) : activities.length === 0 ? (
+                <div className="py-14 text-center text-xs text-neutral-500">
+                  No login events recorded in the 30-day window.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-white">
-                    <thead>
-                      <tr className="bg-black/20 border-b border-white/15 text-white/70 uppercase tracking-wider text-[11px] font-bold font-mono">
-                        <th className="py-3 px-4">Customer / Organization</th>
-                        <th className="py-3 px-4">Contact</th>
-                        <th className="py-3 px-4">Account Status</th>
-                        <th className="py-3 px-4">Registered</th>
-                        <th className="py-3 px-4">Last Sign In</th>
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                      <tr>
+                        <th className="py-3 px-4">Customer</th>
+                        <th className="py-3 px-4">Email</th>
+                        <th className="py-3 px-4">Timestamp</th>
+                        <th className="py-3 px-4">Device &amp; IP</th>
+                        <th className="py-3 px-4">Outcome</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/10 text-white/90">
-                      {customers.map((customer) => (
-                        <tr key={customer.id} className="hover:bg-white/5 transition-colors">
+                    <tbody className="divide-y divide-neutral-200">
+                      {activities.map((act) => (
+                        <tr key={act.id} className="hover:bg-neutral-50">
+                          <td className="py-3 px-4 font-bold text-black">{act.fullName}</td>
+                          <td className="py-3 px-4 font-mono text-[11px] text-neutral-700">{act.email}</td>
+                          <td className="py-3 px-4 text-neutral-700 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock size={11} />
+                              {new Date(act.timestamp).toLocaleString()}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-neutral-700">
+                            <span className="inline-flex items-center gap-1 mr-2">
+                              <Laptop size={11} /> {act.device || "Desktop"}
+                            </span>
+                            <span className="font-mono text-[11px] text-neutral-500 inline-flex items-center gap-1">
+                              <Globe size={11} /> {act.ip || "—"}
+                            </span>
+                          </td>
                           <td className="py-3 px-4">
-                            <div className="font-bold text-white text-xs">
-                              {customer.fullName}
-                            </div>
-                            <div className="text-[11px] text-white/70 flex items-center gap-1.5 mt-0.5">
-                              <Building size={12} className="text-white/40 shrink-0" />
-                              <span>{customer.institution || "Healthcare Professional"}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4 space-y-1">
-                            <div className="flex items-center gap-1.5 text-white/80 font-mono text-[11px]">
-                              <Mail size={12} className="text-white/40 shrink-0" />
-                              <span>{customer.email}</span>
-                            </div>
-                            {customer.phone && (
-                              <div className="flex items-center gap-1.5 text-white/70 font-mono text-[11px]">
-                                <Phone size={12} className="text-white/40 shrink-0" />
-                                <span>{customer.phone}</span>
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              <span>Permanent Account</span>
-                            </div>
-                            {customer.emailConfirmed && (
-                              <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-white/70 font-medium">
-                                <ShieldCheck size={11} className="text-emerald-300" />
-                                <span>Email Verified</span>
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4 text-white/70">
-                            <div className="flex items-center gap-1 text-[11px]">
-                              <Calendar size={12} className="text-white/40 shrink-0" />
-                              <span>{formatDate(customer.createdAt)}</span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4 text-white/70">
-                            <div className="flex items-center gap-1 text-[11px]">
-                              <Clock size={12} className="text-white/40 shrink-0" />
-                              <span>{formatRelativeTime(customer.lastSignInAt)}</span>
-                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F3F8EE] text-[#2D5A4A] border border-[#7AA05A]">
+                              {act.outcome || "SUCCESS"}
+                            </span>
                           </td>
                         </tr>
                       ))}
@@ -703,26 +542,25 @@ export const AdminCustomersPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Directory Pagination Footer */}
-              {custTotalPages > 1 && (
-                <div className="p-3.5 bg-black/20 border-t border-white/15 flex items-center justify-between text-xs text-white/70">
+              {actTotalPages > 1 && (
+                <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
                   <div>
-                    Page <span className="font-bold text-white">{custPage}</span> of <span className="font-bold text-white">{custTotalPages}</span> ({totalCustomers} accounts)
+                    Page <strong className="text-black">{actPage}</strong> of <strong className="text-black">{actTotalPages}</strong>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={custPage <= 1}
-                      onClick={() => setCustPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      disabled={actPage <= 1}
+                      onClick={() => setActPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded border border-neutral-300 bg-white disabled:opacity-40 cursor-pointer"
                     >
                       <ChevronLeft size={14} />
                     </button>
                     <button
                       type="button"
-                      disabled={custPage >= custTotalPages}
-                      onClick={() => setCustPage((p) => Math.min(custTotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                      disabled={actPage >= actTotalPages}
+                      onClick={() => setActPage((p) => Math.min(actTotalPages, p + 1))}
+                      className="px-2.5 py-1 rounded border border-neutral-300 bg-white disabled:opacity-40 cursor-pointer"
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -733,6 +571,98 @@ export const AdminCustomersPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Customer Profile & Associated Orders Inspector Modal */}
+      {selectedCustomer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col border border-neutral-300 shadow-2xl overflow-hidden text-xs">
+            <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <div>
+                <h3 className="text-sm font-extrabold text-black">{selectedCustomer.fullName}</h3>
+                <p className="text-[11px] font-mono text-neutral-500">{selectedCustomer.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCustomer(null)}
+                className="text-neutral-500 hover:text-black cursor-pointer"
+                aria-label="Close customer profile"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="border border-neutral-200 rounded-lg p-3">
+                  <span className="text-neutral-500 block">Contact &amp; Organization</span>
+                  <strong className="text-black block mt-0.5">{selectedCustomer.institution || "Healthcare Provider"}</strong>
+                  <div className="font-mono text-neutral-700 mt-0.5">{selectedCustomer.phone || "No phone saved"}</div>
+                </div>
+                <div className="border border-neutral-200 rounded-lg p-3">
+                  <span className="text-neutral-500 block">Account &amp; Registration</span>
+                  <strong className="text-[#2D5A4A] block mt-0.5">
+                    {selectedCustomer.emailConfirmed ? "Email Verified" : "Pending Verification"}
+                  </strong>
+                  <div className="text-neutral-600 mt-0.5">
+                    Registered: {selectedCustomer.createdAt ? new Date(selectedCustomer.createdAt).toLocaleDateString() : "—"}
+                  </div>
+                </div>
+                <div className="border border-neutral-200 rounded-lg p-3">
+                  <span className="text-neutral-500 block">Total Database Orders</span>
+                  <strong className="text-lg font-mono text-black">{customerOrders.length || selectedCustomer.ordersCount || 0}</strong>
+                </div>
+                <div className="border border-neutral-200 rounded-lg p-3">
+                  <span className="text-neutral-500 block">Aggregate Spend (Base INR)</span>
+                  <strong className="text-lg font-mono text-[#2D5A4A]">
+                    ₹{Number(selectedCustomer.totalSpentINR || 0).toLocaleString()}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-bold text-black flex items-center gap-1.5">
+                  <ShoppingBag size={14} className="text-[#2D5A4A]" />
+                  <span>Associated Order History ({customerOrders.length})</span>
+                </div>
+                {loadingProfile ? (
+                  <div className="p-6 text-center text-neutral-500">Loading customer order history...</div>
+                ) : customerOrders.length === 0 ? (
+                  <div className="p-5 border border-neutral-200 rounded-lg bg-neutral-50 text-neutral-600 text-center">
+                    No database orders associated with this customer account yet.
+                  </div>
+                ) : (
+                  <div className="border border-neutral-200 rounded-lg overflow-hidden">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                        <tr>
+                          <th className="py-2 px-3">Order #</th>
+                          <th className="py-2 px-3">Date</th>
+                          <th className="py-2 px-3">Total</th>
+                          <th className="py-2 px-3">Payment</th>
+                          <th className="py-2 px-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200">
+                        {customerOrders.map((o: any) => (
+                          <tr key={o.orderNumber}>
+                            <td className="py-2 px-3 font-mono font-bold">#{o.orderNumber}</td>
+                            <td className="py-2 px-3">{o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "—"}</td>
+                            <td className="py-2 px-3 font-mono">
+                              {o.pricing?.currency || "INR"} {Number(o.pricing?.grandTotal || 0).toLocaleString()}
+                            </td>
+                            <td className="py-2 px-3">{o.payment?.status || "PENDING"}</td>
+                            <td className="py-2 px-3 font-bold">{o.orderStatus || o.status || "PLACED"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 };

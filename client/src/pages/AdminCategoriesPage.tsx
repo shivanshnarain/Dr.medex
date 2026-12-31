@@ -4,27 +4,27 @@ import {
   Layers,
   CheckCircle2,
   AlertCircle,
-  AlertTriangle,
   RefreshCw,
   Power,
   Edit2,
   Trash2,
-  Package,
   Plus,
-  ExternalLink,
-  ShieldCheck,
   X,
   Search,
-  Filter,
-  ChevronRight,
   FolderTree,
-  Tag,
-  Stethoscope
+  Stethoscope,
+  ArrowRight
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Category } from "../types";
 import { clearCategoriesCache, clearProductsCache } from "../services/productService";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+
+interface CategoryWithCounts extends Category {
+  totalProducts?: number;
+  publishedProducts?: number;
+}
 
 interface SubcategoryRecord {
   id: string;
@@ -49,19 +49,21 @@ export const AdminCategoriesPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Tabs: primary | subcategories | equipment-types
   const tabParam = searchParams.get("tab");
-  const initialTab = (tabParam === "subcategories" || tabParam === "equipment-types") ? tabParam : "primary";
+  const initialTab = tabParam === "subcategories" || tabParam === "equipment-types" ? tabParam : "primary";
   const [activeTab, setActiveTab] = useState<"primary" | "subcategories" | "equipment-types">(initialTab);
 
-  // Search query within the page
-  const initialSearch = searchParams.get("search") || "";
-  const [filterQuery, setFilterQuery] = useState(initialSearch);
+  const [filterQuery, setFilterQuery] = useState(searchParams.get("search") || "");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [sortBy, setSortBy] = useState<"name_asc" | "name_desc" | "products_desc" | "subs_desc">("name_asc");
 
-  // Catalogue data state
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [hierarchy, setHierarchy] = useState<Record<string, any>>({});
-  const [isLoading, setIsLoading] = useState(true);
+  const cachedCats = useMemo(() => readAdminCache<CategoryWithCounts[]>("categories_admin_stats") || [], []);
+  const cachedHier = useMemo(() => readAdminCache<Record<string, any>>("catalogue_hierarchy") || {}, []);
+
+  const [categories, setCategories] = useState<CategoryWithCounts[]>(cachedCats);
+  const [hierarchy, setHierarchy] = useState<Record<string, any>>(cachedHier);
+  const [isLoading, setIsLoading] = useState(cachedCats.length === 0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: "success" | "error" | "warning"; text: string } | null>(null);
 
@@ -105,50 +107,70 @@ export const AdminCategoriesPage: React.FC = () => {
   const [deleteInspection, setDeleteInspection] = useState<any>(null);
   const [isLoadingInspection, setIsLoadingInspection] = useState(false);
 
-  // Fetch full taxonomy data
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const [hierRes, catRes] = await Promise.all([
-        adminFetch("/api/admin/catalogue/hierarchy"),
-        adminFetch("/api/admin/categories")
-      ]);
-
-      if (hierRes.ok) {
-        const hData = await hierRes.json();
-        if (hData.success && hData.hierarchy) {
-          setHierarchy(hData.hierarchy);
+  const fetchData = useCallback(
+    async (forceRefresh = false) => {
+      if (categories.length === 0) setIsLoading(true);
+      if (forceRefresh) setIsRefreshing(true);
+      try {
+        const [hierData, catData] = await Promise.all([
+          fetchWithAdminCache(
+            "catalogue_hierarchy",
+            async () => {
+              const res = await adminFetch("/api/admin/catalogue/hierarchy");
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const json = await res.json();
+              return json.success && json.hierarchy ? json.hierarchy : {};
+            },
+            { forceRefresh }
+          ),
+          fetchWithAdminCache(
+            "categories_admin_stats",
+            async () => {
+              const res = await adminFetch("/api/admin/categories");
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const json = await res.json();
+              return json.success && Array.isArray(json.categories) ? json.categories : [];
+            },
+            { forceRefresh }
+          )
+        ]);
+        setHierarchy(hierData || {});
+        setCategories(catData || []);
+        if (forceRefresh) {
+          setBanner({ type: "success", text: `Refreshed ${(catData || []).length} categories from database.` });
         }
+      } catch (err: any) {
+        setBanner({ type: "error", text: err?.message || "Failed to load category taxonomy." });
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-
-      if (catRes.ok) {
-        const cData = await catRes.json();
-        if (cData.success && Array.isArray(cData.categories)) {
-          setCategories(cData.categories);
-        }
-      }
-    } catch (err) {
-      console.error("Failed to load category taxonomy:", err);
-      setBanner({ type: "error", text: "Failed to load category taxonomy from server." });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [adminFetch]);
+    },
+    [adminFetch, categories.length]
+  );
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
 
-  // Sync tab with URL
+  const invalidateAllTaxonomyCaches = () => {
+    clearCategoriesCache();
+    clearProductsCache();
+    invalidateAdminCache("categories");
+    invalidateAdminCache("catalogue_hierarchy");
+    invalidateAdminCache("products_all");
+    invalidateAdminCache("dashboard_overview");
+    window.dispatchEvent(new CustomEvent("drmedex_catalogue_updated"));
+  };
+
   const handleTabChange = (tab: "primary" | "subcategories" | "equipment-types") => {
     setActiveTab(tab);
-    setSearchParams(prev => {
+    setSearchParams((prev) => {
       prev.set("tab", tab);
       return prev;
     });
   };
 
-  // Flatten subcategories
   const flatSubcategories: SubcategoryRecord[] = useMemo(() => {
     const list: SubcategoryRecord[] = [];
     for (const [catKey, cat] of Object.entries(hierarchy)) {
@@ -170,7 +192,6 @@ export const AdminCategoriesPage: React.FC = () => {
     return list;
   }, [hierarchy]);
 
-  // Flatten equipment types
   const flatEquipmentTypes: EquipmentTypeRecord[] = useMemo(() => {
     const list: EquipmentTypeRecord[] = [];
     for (const [catKey, cat] of Object.entries(hierarchy)) {
@@ -197,76 +218,92 @@ export const AdminCategoriesPage: React.FC = () => {
     return list;
   }, [hierarchy]);
 
-  // Filtered lists based on filterQuery
   const q = filterQuery.trim().toLowerCase();
 
   const filteredPrimaryCategories = useMemo(() => {
-    if (!q) return categories;
-    return categories.filter(c =>
-      c.name.toLowerCase().includes(q) ||
-      c.id.toLowerCase().includes(q) ||
-      (c.shortDescription && c.shortDescription.toLowerCase().includes(q))
-    );
-  }, [categories, q]);
+    let list = categories.filter((c) => {
+      const isAct = c.status === "ACTIVE" || c.active === true;
+      if (statusFilter === "ACTIVE" && !isAct) return false;
+      if (statusFilter === "INACTIVE" && isAct) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q) ||
+        (c.shortDescription && c.shortDescription.toLowerCase().includes(q))
+      );
+    });
+    list = [...list].sort((a, b) => {
+      if (sortBy === "name_desc") return b.name.localeCompare(a.name);
+      if (sortBy === "products_desc") return (b.totalProducts || 0) - (a.totalProducts || 0);
+      if (sortBy === "subs_desc") {
+        const subA = (hierarchy[a.id]?.subcategories?.length ?? a.subcategories?.length) || 0;
+        const subB = (hierarchy[b.id]?.subcategories?.length ?? b.subcategories?.length) || 0;
+        return subB - subA;
+      }
+      return a.name.localeCompare(b.name);
+    });
+    return list;
+  }, [categories, statusFilter, sortBy, q, hierarchy]);
 
   const filteredSubcategories = useMemo(() => {
-    if (!q) return flatSubcategories;
-    return flatSubcategories.filter(s =>
-      s.name.toLowerCase().includes(q) ||
-      s.id.toLowerCase().includes(q) ||
-      s.parentCategoryName.toLowerCase().includes(q)
+    const list = flatSubcategories.filter(
+      (s) =>
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        s.parentCategoryName.toLowerCase().includes(q)
     );
-  }, [flatSubcategories, q]);
+    return [...list].sort((a, b) =>
+      sortBy === "name_desc" ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
+    );
+  }, [flatSubcategories, q, sortBy]);
 
   const filteredEquipmentTypes = useMemo(() => {
-    if (!q) return flatEquipmentTypes;
-    return flatEquipmentTypes.filter(e =>
-      e.name.toLowerCase().includes(q) ||
-      (e.defaultCode && e.defaultCode.toLowerCase().includes(q)) ||
-      e.parentSubcategoryName.toLowerCase().includes(q) ||
-      e.parentCategoryName.toLowerCase().includes(q)
+    const list = flatEquipmentTypes.filter(
+      (e) =>
+        !q ||
+        e.name.toLowerCase().includes(q) ||
+        (e.defaultCode && e.defaultCode.toLowerCase().includes(q)) ||
+        e.parentSubcategoryName.toLowerCase().includes(q) ||
+        e.parentCategoryName.toLowerCase().includes(q)
     );
-  }, [flatEquipmentTypes, q]);
+    return [...list].sort((a, b) =>
+      sortBy === "name_desc" ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)
+    );
+  }, [flatEquipmentTypes, q, sortBy]);
 
-  // Storefront visibility status toggle
-  const handleToggleStatus = async (cat: Category) => {
+  const handleToggleStatus = async (cat: CategoryWithCounts) => {
     const isCurrentlyActive = cat.status === "ACTIVE" || cat.active === true;
     const newStatus = isCurrentlyActive ? "INACTIVE" : "ACTIVE";
     const newActive = !isCurrentlyActive;
 
     setTogglingId(cat.id);
     setBanner(null);
-
     try {
       const res = await adminFetch(`/api/admin/categories/${cat.id}/status`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus, active: newActive })
       });
-
       if (res.ok) {
         const data = await res.json();
         if (data.success) {
-          setCategories(prev =>
-            prev.map(c => (c.id === cat.id ? { ...c, status: newStatus, active: newActive } : c))
+          setCategories((prev) =>
+            prev.map((c) => (c.id === cat.id ? { ...c, status: newStatus, active: newActive } : c))
           );
-          setBanner({
-            type: "success",
-            text: `Primary category "${cat.name}" storefront status updated to ${newStatus}.`
-          });
+          invalidateAllTaxonomyCaches();
+          setBanner({ type: "success", text: `Category "${cat.name}" status updated to ${newStatus}.` });
         }
       } else {
-        setBanner({ type: "error", text: "Failed to update category storefront status." });
+        setBanner({ type: "error", text: "Failed to update category status." });
       }
-    } catch (err) {
-      console.error("Toggle error:", err);
+    } catch {
       setBanner({ type: "error", text: "Network error updating category status." });
     } finally {
       setTogglingId(null);
     }
   };
 
-  // Open Add modal with preset
   const handleOpenAdd = (type: "primary" | "subcategory" | "equipment", defaultParent?: string, defaultSub?: string) => {
     setAddType(type);
     setAddName("");
@@ -278,13 +315,20 @@ export const AdminCategoriesPage: React.FC = () => {
     setIsAddModalOpen(true);
   };
 
-  // Handle Add submit
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddError(null);
+    const clean = addName.trim();
+    if (clean.length < 2) {
+      setAddError("Name must be at least 2 characters.");
+      return;
+    }
 
-    if (!addName.trim()) {
-      setAddError("Name is required.");
+    if (
+      addType === "primary" &&
+      categories.some((c) => c.name.trim().toLowerCase() === clean.toLowerCase())
+    ) {
+      setAddError(`Category "${clean}" already exists.`);
       return;
     }
 
@@ -296,33 +340,26 @@ export const AdminCategoriesPage: React.FC = () => {
       if (addType === "primary") {
         endpoint = "/api/admin/catalogue/primary-category";
         body = {
-          name: addName.trim(),
+          name: clean,
           code: addCode.trim() || undefined,
           shortDescription: addDescription.trim() || undefined
         };
       } else if (addType === "subcategory") {
         if (!addParentCategory) {
-          setAddError("Please select a parent primary category.");
+          setAddError("Select a parent primary category.");
           setIsSubmittingAdd(false);
           return;
         }
         endpoint = "/api/admin/catalogue/subcategory";
-        body = {
-          parentCategory: addParentCategory,
-          name: addName.trim()
-        };
+        body = { parentCategory: addParentCategory, name: clean };
       } else {
         if (!addParentCategory || !addParentSubcategory) {
-          setAddError("Please select both parent primary category and subcategory.");
+          setAddError("Select both parent category and subcategory.");
           setIsSubmittingAdd(false);
           return;
         }
         endpoint = "/api/admin/catalogue/equipment-type";
-        body = {
-          parentCategory: addParentCategory,
-          subcategory: addParentSubcategory,
-          name: addName.trim()
-        };
+        body = { parentCategory: addParentCategory, subcategory: addParentSubcategory, name: clean };
       }
 
       const res = await adminFetch(endpoint, {
@@ -330,26 +367,22 @@ export const AdminCategoriesPage: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-
       const data = await res.json().catch(() => ({}));
-
       if (res.ok && data.success) {
         setIsAddModalOpen(false);
-        setBanner({ type: "success", text: data.message || "Taxonomy record created successfully." });
-        if (data.hierarchy) setHierarchy(data.hierarchy);
-        if (data.categories) setCategories(data.categories);
-        await fetchData();
+        invalidateAllTaxonomyCaches();
+        setBanner({ type: "success", text: data.message || `"${clean}" created successfully.` });
+        await fetchData(true);
       } else {
         setAddError(data.message || "Failed to create category record.");
       }
     } catch (err: any) {
-      setAddError(err.message || "Network error while creating category record.");
+      setAddError(err?.message || "Network error creating record.");
     } finally {
       setIsSubmittingAdd(false);
     }
   };
 
-  // Open Edit modal
   const handleOpenEdit = (item: {
     type: "primary" | "subcategory" | "equipment";
     id: string;
@@ -366,14 +399,21 @@ export const AdminCategoriesPage: React.FC = () => {
     setEditError(null);
   };
 
-  // Handle Edit submit
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem) return;
     setEditError(null);
+    const clean = editName.trim();
+    if (clean.length < 2) {
+      setEditError("Name must be at least 2 characters.");
+      return;
+    }
 
-    if (!editName.trim()) {
-      setEditError("Name is required.");
+    if (
+      editingItem.type === "primary" &&
+      categories.some((c) => c.id !== editingItem.id && c.name.trim().toLowerCase() === clean.toLowerCase())
+    ) {
+      setEditError(`Another category named "${clean}" already exists.`);
       return;
     }
 
@@ -385,15 +425,16 @@ export const AdminCategoriesPage: React.FC = () => {
       if (editingItem.type === "primary") {
         endpoint = `/api/admin/catalogue/primary-category/${editingItem.id}`;
         body = {
-          name: editName.trim(),
-          shortDescription: editDescription.trim() || undefined
+          name: clean,
+          shortDescription: editDescription.trim(),
+          code: editCode.trim() || undefined
         };
       } else if (editingItem.type === "subcategory") {
         endpoint = `/api/admin/catalogue/subcategory/${editingItem.parentCategory}/${editingItem.id}`;
-        body = { name: editName.trim() };
+        body = { name: clean };
       } else {
         endpoint = `/api/admin/catalogue/equipment-type/${editingItem.parentCategory}/${editingItem.parentSubcategory}/${editingItem.id}`;
-        body = { name: editName.trim(), code: editCode.trim() || undefined };
+        body = { name: clean, code: editCode.trim() || undefined };
       }
 
       const res = await adminFetch(endpoint, {
@@ -401,26 +442,22 @@ export const AdminCategoriesPage: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-
       const data = await res.json().catch(() => ({}));
-
       if (res.ok && data.success) {
         setEditingItem(null);
-        setBanner({ type: "success", text: data.message || "Record updated successfully." });
-        if (data.hierarchy) setHierarchy(data.hierarchy);
-        if (data.categories) setCategories(data.categories);
-        await fetchData();
+        invalidateAllTaxonomyCaches();
+        setBanner({ type: "success", text: data.message || "Updated successfully." });
+        await fetchData(true);
       } else {
         setEditError(data.message || "Failed to update record.");
       }
     } catch (err: any) {
-      setEditError(err.message || "Network error updating record.");
+      setEditError(err?.message || "Network error updating record.");
     } finally {
       setIsSubmittingEdit(false);
     }
   };
 
-  // Open Dependency-Aware Safe Delete Confirmation
   const handleOpenDelete = async (item: {
     type: "primary" | "subcategory" | "equipment";
     id: string;
@@ -432,31 +469,23 @@ export const AdminCategoriesPage: React.FC = () => {
     setDeleteError(null);
     setDeleteInspection(null);
     setIsLoadingInspection(true);
-
     try {
-      const parentParams = new URLSearchParams();
-      if (item.parentCategory) parentParams.set("parentCategory", item.parentCategory);
-      if (item.parentSubcategory) parentParams.set("parentSubcategory", item.parentSubcategory);
-      const qs = parentParams.toString() ? `?${parentParams.toString()}` : "";
-
+      const params = new URLSearchParams();
+      if (item.parentCategory) params.set("parentCategory", item.parentCategory);
+      if (item.parentSubcategory) params.set("parentSubcategory", item.parentSubcategory);
+      const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await adminFetch(`/api/admin/catalogue/dependencies/${item.type}/${encodeURIComponent(item.id)}${qs}`);
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        setDeleteInspection(data.inspection);
-      }
-    } catch (e: any) {
-      console.warn("Failed to load dependency inspection:", e.message);
+      if (res.ok && data.success) setDeleteInspection(data.inspection);
     } finally {
       setIsLoadingInspection(false);
     }
   };
 
-  // Confirm & Delete Category / Subcategory / Equipment Type
   const handleConfirmDelete = async () => {
     if (!deletingItem) return;
     setDeleteError(null);
     setIsSubmittingDelete(true);
-
     try {
       const res = await adminFetch("/api/admin/catalogue/delete-cascade", {
         method: "POST",
@@ -471,35 +500,26 @@ export const AdminCategoriesPage: React.FC = () => {
           confirmed: true
         })
       });
-
       const data = await res.json().catch(() => ({}));
-
       if (res.ok && data.success) {
         const deletedName = deletingItem.name;
         setDeletingItem(null);
-        clearCategoriesCache();
-        clearProductsCache();
-        window.dispatchEvent(new CustomEvent("drmedex_catalogue_updated"));
-        setBanner({ type: "success", text: data.message || `"${deletedName}" deleted successfully. Products safely preserved.` });
-        if (data.hierarchy) setHierarchy(data.hierarchy);
-        if (data.categories) setCategories(data.categories);
-        await fetchData();
+        invalidateAllTaxonomyCaches();
+        setBanner({
+          type: "success",
+          text: data.message || `"${deletedName}" deleted safely. Assigned products remain intact in the catalogue.`
+        });
+        await fetchData(true);
       } else {
-        const errorText = data.message || `Server error (${res.status}): Deletion could not be completed.`;
-        setDeleteError(errorText);
+        setDeleteError(data.message || `Deletion failed (HTTP ${res.status}).`);
       }
     } catch (err: any) {
-      const errorMsg =
-        err?.message === "Load failed"
-          ? "Network connection interrupted or request timed out. Please check your network and retry."
-          : (err?.message || "Network error while attempting deletion.");
-      setDeleteError(errorMsg);
+      setDeleteError(err?.message || "Network error during deletion.");
     } finally {
       setIsSubmittingDelete(false);
     }
   };
 
-  // Available subcategories for add modal parent selection
   const availableSubcategoriesForSelectedCat = useMemo(() => {
     if (!addParentCategory) return [];
     const cat = hierarchy[addParentCategory] || Object.values(hierarchy).find((c: any) => c.id === addParentCategory);
@@ -508,637 +528,449 @@ export const AdminCategoriesPage: React.FC = () => {
 
   return (
     <AdminLayout
-      title="Catalogue Taxonomy & Category Management"
-      subtitle="Manage Primary Categories (L1), Subcategories (L2), and Verified Equipment Types (L3) with safe dependency protection."
-      breadcrumbs={[{ label: "Categories" }]}
+      title="Categories & Taxonomy"
+      titleClassName="text-[#2D5A4A]"
+      subtitle="Manage primary categories, subcategories, equipment types, storefront visibility, and product assignments."
+      mainClassName="bg-white"
+      breadcrumbs={[{ label: "Products", href: "/admin/products" }, { label: "Categories" }]}
       actions={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={fetchData}
-            disabled={isLoading}
-            className="px-3.5 py-2 bg-[#0D4C3C] border border-white/20 hover:border-white text-white rounded-lg text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
+            onClick={() => fetchData(true)}
+            disabled={isRefreshing}
+            className="px-3.5 py-2 border border-neutral-300 hover:border-[#2D5A4A] bg-white text-black rounded-lg text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
-            <span>Refresh</span>
+            <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => handleOpenAdd("subcategory")}
-            className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 border border-white/20 transition-colors cursor-pointer"
-            title="Create a new subcategory under an existing primary category"
+            onClick={() =>
+              handleOpenAdd(
+                activeTab === "equipment-types" ? "equipment" : activeTab === "subcategories" ? "subcategory" : "primary"
+              )
+            }
+            className="px-4 py-2 bg-[#2D5A4A] hover:bg-[#23473A] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus size={14} className="stroke-[2.5]" />
-            <span>Add Subcategory</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenAdd(
-              activeTab === "equipment-types" ? "equipment" : activeTab === "subcategories" ? "subcategory" : "primary"
-            )}
-            className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors cursor-pointer"
-          >
-            <Plus size={14} className="stroke-[2.5]" />
+            <Plus size={14} />
             <span>
               {activeTab === "equipment-types"
                 ? "Add Equipment Type"
                 : activeTab === "subcategories"
                 ? "Add Subcategory"
-                : "Add Primary Category"}
+                : "Add Category"}
             </span>
           </button>
         </div>
       }
     >
-      {/* Status Notification Banner */}
-      {banner && (
-        <div
-          className={`mb-6 p-4 rounded-xl border text-xs font-semibold flex items-center justify-between shadow-md ${
-            banner.type === "error"
-              ? "bg-[#C62828]/20 text-white border-[#C62828]"
-              : "bg-[#0D4C3C] text-white border-[#FFD400]"
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {banner.type === "error" ? (
-              <AlertCircle size={16} className="text-[#FF6B6B] shrink-0" />
-            ) : (
-              <CheckCircle2 size={16} className="text-[#FFD400] shrink-0" />
-            )}
-            <span>{banner.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-white/70 hover:text-white p-1 cursor-pointer"
+      <div className="space-y-5 bg-white text-black">
+        {banner && (
+          <div
+            className={`p-3.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${
+              banner.type === "error"
+                ? "bg-red-50 text-red-800 border-red-300"
+                : "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+            }`}
           >
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* Overview Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mb-8">
-        <div
-          onClick={() => handleTabChange("primary")}
-          className={`p-5 rounded-2xl border transition-all cursor-pointer ${
-            activeTab === "primary"
-              ? "bg-[#0D4C3C] border-[#FFD400] shadow-lg ring-1 ring-[#FFD400]"
-              : "bg-[#0D4C3C] border-white/15 hover:border-white/30"
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/70">
-              Primary Categories (L1)
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-[#FFD400]">
-              <Layers size={16} />
-            </div>
-          </div>
-          <div className="text-3xl font-black text-white font-mono mt-3">
-            {categories.length}
-          </div>
-          <div className="text-[11px] text-white/70 mt-1">
-            {categories.filter(c => c.status !== "INACTIVE" && c.active !== false).length} active on storefront
-          </div>
-        </div>
-
-        <div
-          onClick={() => handleTabChange("subcategories")}
-          className={`p-5 rounded-2xl border transition-all cursor-pointer ${
-            activeTab === "subcategories"
-              ? "bg-[#0D4C3C] border-[#FFD400] shadow-lg ring-1 ring-[#FFD400]"
-              : "bg-[#0D4C3C] border-white/15 hover:border-white/30"
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/70">
-              Subcategories (L2)
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-emerald-300">
-              <FolderTree size={16} />
-            </div>
-          </div>
-          <div className="text-3xl font-black text-white font-mono mt-3">
-            {flatSubcategories.length}
-          </div>
-          <div className="text-[11px] text-white/70 mt-1">
-            Grouped across {categories.length} primary divisions
-          </div>
-        </div>
-
-        <div
-          onClick={() => handleTabChange("equipment-types")}
-          className={`p-5 rounded-2xl border transition-all cursor-pointer ${
-            activeTab === "equipment-types"
-              ? "bg-[#0D4C3C] border-[#FFD400] shadow-lg ring-1 ring-[#FFD400]"
-              : "bg-[#0D4C3C] border-white/15 hover:border-white/30"
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/70">
-              Equipment Types (L3)
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-amber-300">
-              <Stethoscope size={16} />
-            </div>
-          </div>
-          <div className="text-3xl font-black text-white font-mono mt-3">
-            {flatEquipmentTypes.length}
-          </div>
-          <div className="text-[11px] text-white/70 mt-1">
-            Verified equipment classifications with SKU prefixes
-          </div>
-        </div>
-      </div>
-
-      {/* Main Taxonomy Management Card */}
-      <div className="bg-[#0D4C3C] rounded-2xl border border-white/20 shadow-xl overflow-hidden">
-        {/* Navigation Tabs Bar & Filter Search */}
-        <div className="p-4 sm:p-5 border-b border-white/15 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#0D4C3C]">
-          {/* Tab Buttons */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
-            <button
-              type="button"
-              onClick={() => handleTabChange("primary")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeTab === "primary"
-                  ? "bg-[#FFD400] text-black shadow-sm"
-                  : "bg-white/10 text-white/80 hover:text-white hover:bg-white/15"
-              }`}
-            >
-              <Layers size={14} />
-              <span>1. Primary Categories</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-black ${
-                activeTab === "primary" ? "bg-black/20 text-black" : "bg-white/10 text-white"
-              }`}>
-                {categories.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleTabChange("subcategories")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeTab === "subcategories"
-                  ? "bg-[#FFD400] text-black shadow-sm"
-                  : "bg-white/10 text-white/80 hover:text-white hover:bg-white/15"
-              }`}
-            >
-              <FolderTree size={14} />
-              <span>2. Subcategories</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-black ${
-                activeTab === "subcategories" ? "bg-black/20 text-black" : "bg-white/10 text-white"
-              }`}>
-                {flatSubcategories.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleTabChange("equipment-types")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeTab === "equipment-types"
-                  ? "bg-[#FFD400] text-black shadow-sm"
-                  : "bg-white/10 text-white/80 hover:text-white hover:bg-white/15"
-              }`}
-            >
-              <Stethoscope size={14} />
-              <span>3. Verified Equipment Types</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-black ${
-                activeTab === "equipment-types" ? "bg-black/20 text-black" : "bg-white/10 text-white"
-              }`}>
-                {flatEquipmentTypes.length}
-              </span>
+            <span>{banner.text}</span>
+            <button type="button" onClick={() => setBanner(null)} className="cursor-pointer" aria-label="Dismiss">
+              <X size={14} />
             </button>
           </div>
+        )}
 
-          {/* Search Filter input */}
-          <div className="relative w-full md:w-64">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/60" />
+        {/* Navigation Tabs */}
+        <div className="border-b border-neutral-200 overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {[
+              { key: "primary" as const, label: `Primary Categories (${categories.length})`, icon: Layers },
+              { key: "subcategories" as const, label: `Subcategories (${flatSubcategories.length})`, icon: FolderTree },
+              { key: "equipment-types" as const, label: `Equipment Types (${flatEquipmentTypes.length})`, icon: Stethoscope }
+            ].map((t) => {
+              const Icon = t.icon;
+              const active = activeTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => handleTabChange(t.key)}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition cursor-pointer ${
+                    active ? "border-[#2D5A4A] text-[#2D5A4A]" : "border-transparent text-neutral-600 hover:text-black"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Search, Filter & Sort Toolbar */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border border-neutral-200 rounded-xl p-3.5 bg-white">
+          <div className="relative flex-1">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
             <input
               type="text"
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
-              placeholder={`Filter ${
-                activeTab === "primary"
-                  ? "categories..."
-                  : activeTab === "subcategories"
-                  ? "subcategories..."
-                  : "equipment types..."
-              }`}
-              className="w-full pl-9 pr-8 py-1.5 bg-white text-black placeholder:text-neutral-500 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+              placeholder={`Search ${activeTab === "primary" ? "categories" : activeTab === "subcategories" ? "subcategories" : "equipment types"}...`}
+              className="w-full pl-9 pr-8 py-2 border border-neutral-300 rounded-lg text-xs text-black focus:outline-none focus:border-[#2D5A4A]"
             />
             {filterQuery && (
               <button
                 type="button"
                 onClick={() => setFilterQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-black p-0.5"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-black cursor-pointer"
               >
-                <X size={12} />
+                <X size={13} />
               </button>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {activeTab === "primary" && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as any)}
+                aria-label="Filter categories by status"
+                className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="ACTIVE">Active on Storefront</option>
+                <option value="INACTIVE">Inactive</option>
+              </select>
+            )}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              aria-label="Sort categories"
+              className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="name_asc">Name (A–Z)</option>
+              <option value="name_desc">Name (Z–A)</option>
+              {activeTab === "primary" && <option value="products_desc">Most Products</option>}
+              {activeTab === "primary" && <option value="subs_desc">Most Subcategories</option>}
+            </select>
+          </div>
         </div>
 
-        {/* Tab 1: Primary Categories Table */}
-        {activeTab === "primary" && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-white">
-              <thead className="bg-black/20 border-b border-white/15 text-[10px] font-bold font-mono uppercase text-white/70 tracking-wider">
-                <tr>
-                  <th className="py-3.5 px-6">Category Name</th>
-                  <th className="py-3.5 px-4">Database Slug / ID</th>
-                  <th className="py-3.5 px-4 text-center">SKU Code</th>
-                  <th className="py-3.5 px-4 text-center">Subcategories</th>
-                  <th className="py-3.5 px-4 text-center">Storefront Status</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {isLoading ? (
+        {/* Tables */}
+        <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+          {activeTab === "primary" && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
                   <tr>
-                    <td colSpan={6} className="py-12 text-center text-white/60">
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-4 h-4 border-2 border-[#FFD400] border-t-transparent rounded-full animate-spin" />
-                        <span>Loading primary categories...</span>
-                      </div>
-                    </td>
+                    <th className="py-3 px-4">Category</th>
+                    <th className="py-3 px-4">SKU Code</th>
+                    <th className="py-3 px-4 text-center">Products</th>
+                    <th className="py-3 px-4 text-center">Subcategories</th>
+                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
-                ) : filteredPrimaryCategories.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-white/60">
-                      No primary categories match &ldquo;{filterQuery}&rdquo;.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredPrimaryCategories.map((cat) => {
-                    const isActive = cat.status === "ACTIVE" || cat.active === true;
-                    const isToggling = togglingId === cat.id;
-                    const hierItem = hierarchy[cat.id] || hierarchy[cat.slug] || {};
-                    const code = hierItem.code || "MED";
-                    const subCount = hierItem.subcategories?.length || cat.subcategories?.length || 0;
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-neutral-500">
+                        Loading categories...
+                      </td>
+                    </tr>
+                  ) : filteredPrimaryCategories.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-neutral-500">
+                        No categories match your current filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPrimaryCategories.map((cat) => {
+                      const isActive = cat.status === "ACTIVE" || cat.active === true;
+                      const isToggling = togglingId === cat.id;
+                      const hierItem = hierarchy[cat.id] || hierarchy[cat.slug] || {};
+                      const code = hierItem.code || "MED";
+                      const subCount = hierItem.subcategories?.length ?? cat.subcategories?.length ?? 0;
 
-                    return (
-                      <tr key={cat.id} className="hover:bg-white/5 transition-colors">
-                        <td className="py-4 px-6 font-semibold">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-[#FFD400] shrink-0">
-                              <Layers size={14} />
+                      return (
+                        <tr key={cat.id} className="hover:bg-neutral-50">
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-black">{cat.name}</div>
+                            <div className="text-[11px] font-mono text-neutral-500">/{cat.slug || cat.id}</div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-bold text-[#2D5A4A]">{code}</td>
+                          <td className="py-3.5 px-4 text-center">
+                            <Link
+                              to={`/admin/products?category=${encodeURIComponent(cat.slug || cat.id)}`}
+                              className="inline-flex items-center gap-1 font-mono font-bold text-[#2D5A4A] hover:underline"
+                              title="View products assigned to this category"
+                            >
+                              <span>{cat.totalProducts ?? 0}</span>
+                              <span className="text-neutral-500 font-normal">({cat.publishedProducts ?? 0} live)</span>
+                              <ArrowRight size={11} />
+                            </Link>
+                          </td>
+                          <td className="py-3.5 px-4 text-center font-mono font-bold">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleTabChange("subcategories");
+                                setFilterQuery(cat.name);
+                              }}
+                              className="hover:text-[#2D5A4A] hover:underline cursor-pointer"
+                            >
+                              {subCount}
+                            </button>
+                          </td>
+                          <td className="py-3.5 px-4 text-center">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                isActive
+                                  ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                                  : "bg-neutral-100 text-neutral-600 border-neutral-300"
+                              }`}
+                            >
+                              {isActive ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenAdd("subcategory", cat.id)}
+                                className="px-2.5 py-1 rounded border border-neutral-300 text-[11px] font-bold hover:border-[#2D5A4A] cursor-pointer"
+                              >
+                                + Subcategory
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStatus(cat)}
+                                disabled={isToggling}
+                                title={isActive ? "Deactivate category" : "Activate category"}
+                                className="p-1.5 rounded border border-neutral-300 hover:border-[#2D5A4A] cursor-pointer"
+                              >
+                                <Power size={13} className={isToggling ? "animate-spin" : isActive ? "text-[#2D5A4A]" : "text-neutral-500"} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOpenEdit({
+                                    type: "primary",
+                                    id: cat.id,
+                                    name: cat.name,
+                                    description: cat.shortDescription,
+                                    code
+                                  })
+                                }
+                                title="Edit category"
+                                className="p-1.5 rounded border border-neutral-300 hover:border-[#2D5A4A] cursor-pointer"
+                              >
+                                <Edit2 size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOpenDelete({
+                                    type: "primary",
+                                    id: cat.id,
+                                    name: cat.name
+                                  })
+                                }
+                                title="Delete category safely"
+                                className="p-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
+                              >
+                                <Trash2 size={13} />
+                              </button>
                             </div>
-                            <div>
-                              <div className="font-bold text-white text-sm">{cat.name}</div>
-                              {cat.shortDescription && (
-                                <div className="text-[11px] text-white/70 line-clamp-1 max-w-sm mt-0.5">
-                                  {cat.shortDescription}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-4 px-4 font-mono text-[11px] text-white/80">
-                          {cat.slug || cat.id}
-                        </td>
-                        <td className="py-4 px-4 text-center">
-                          <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-white/10 text-[#FFD400] border border-white/20">
-                            {code}
-                          </span>
-                        </td>
-                        <td className="py-4 px-4 text-center font-mono font-bold text-white">
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {activeTab === "subcategories" && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Subcategory</th>
+                    <th className="py-3 px-4">Parent Category</th>
+                    <th className="py-3 px-4">Slug</th>
+                    <th className="py-3 px-4 text-center">Equipment Types</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {filteredSubcategories.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-neutral-500">
+                        No subcategories found.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSubcategories.map((sub) => (
+                      <tr key={`${sub.parentCategoryId}-${sub.id}`} className="hover:bg-neutral-50">
+                        <td className="py-3.5 px-4 font-bold text-black">{sub.name}</td>
+                        <td className="py-3.5 px-4 text-neutral-700">{sub.parentCategoryName}</td>
+                        <td className="py-3.5 px-4 font-mono text-neutral-500">{sub.id}</td>
+                        <td className="py-3.5 px-4 text-center font-mono font-bold">
                           <button
                             type="button"
                             onClick={() => {
-                              handleTabChange("subcategories");
-                              setFilterQuery(cat.name);
+                              handleTabChange("equipment-types");
+                              setFilterQuery(sub.name);
                             }}
-                            className="hover:text-[#FFD400] hover:underline cursor-pointer"
-                            title="View subcategories under this primary category"
+                            className="hover:text-[#2D5A4A] hover:underline cursor-pointer"
                           >
-                            {subCount}
+                            {sub.equipmentTypesCount}
                           </button>
                         </td>
-                        <td className="py-4 px-4 text-center">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                              isActive
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                : "bg-neutral-500/20 text-neutral-300 border border-neutral-500/30"
-                            }`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${isActive ? "bg-emerald-400" : "bg-neutral-400"}`} />
-                            {isActive ? "Active" : "Hidden"}
-                          </span>
-                        </td>
-                        <td className="py-4 px-6 text-right">
-                          <div className="flex items-center justify-end gap-2">
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleOpenAdd("subcategory", cat.id)}
-                              title={`Add Subcategory under ${cat.name}`}
-                              className="px-2.5 py-1 text-2xs font-bold text-black bg-[#FFD400] hover:bg-[#ffe033] rounded-md transition-colors flex items-center gap-1 cursor-pointer"
+                              onClick={() => handleOpenAdd("equipment", sub.parentCategoryId, sub.id)}
+                              className="p-1.5 rounded border border-neutral-300 hover:border-[#2D5A4A] cursor-pointer"
+                              title="Add equipment type"
                             >
-                              <Plus size={11} className="stroke-[3]" />
-                              <span>Add Subcategory</span>
+                              <Plus size={13} />
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleToggleStatus(cat)}
-                              disabled={isToggling}
-                              title={isActive ? "Deactivate storefront visibility" : "Activate storefront visibility"}
-                              className={`p-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
-                                isActive
-                                  ? "border-white/20 text-white/70 hover:text-white hover:bg-white/10"
-                                  : "border-emerald-500/30 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
-                              }`}
-                            >
-                              <Power size={13} className={isToggling ? "animate-spin" : ""} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit({
-                                type: "primary",
-                                id: cat.id,
-                                name: cat.name,
-                                description: cat.shortDescription,
-                                code
-                              })}
-                              title="Edit Category Details"
-                              className="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded-md border border-white/20 transition-colors cursor-pointer"
+                              onClick={() =>
+                                handleOpenEdit({
+                                  type: "subcategory",
+                                  id: sub.id,
+                                  name: sub.name,
+                                  parentCategory: sub.parentCategoryId
+                                })
+                              }
+                              className="p-1.5 rounded border border-neutral-300 hover:border-[#2D5A4A] cursor-pointer"
+                              title="Edit subcategory"
                             >
                               <Edit2 size={13} />
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleOpenDelete({
-                                type: "primary",
-                                id: cat.id,
-                                name: cat.name
-                              })}
-                              title="Delete Category (Safe Dependency Protected)"
-                              className="p-1.5 text-red-300 hover:text-red-100 hover:bg-[#C62828] rounded-md border border-red-500/30 transition-colors cursor-pointer"
+                              onClick={() =>
+                                handleOpenDelete({
+                                  type: "subcategory",
+                                  id: sub.id,
+                                  name: sub.name,
+                                  parentCategory: sub.parentCategoryId
+                                })
+                              }
+                              className="p-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
+                              title="Delete subcategory"
                             >
                               <Trash2 size={13} />
                             </button>
                           </div>
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
 
-        {/* Tab 2: Subcategories Table */}
-        {activeTab === "subcategories" && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-white">
-              <thead className="bg-black/20 border-b border-white/15 text-[10px] font-bold font-mono uppercase text-white/70 tracking-wider">
-                <tr>
-                  <th className="py-3.5 px-6">Subcategory Name</th>
-                  <th className="py-3.5 px-4">Parent Primary Category</th>
-                  <th className="py-3.5 px-4 font-mono">Slug / Identifier</th>
-                  <th className="py-3.5 px-4 text-center">Equipment Types</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {isLoading ? (
+          {activeTab === "equipment-types" && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
                   <tr>
-                    <td colSpan={5} className="py-12 text-center text-white/60">
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-4 h-4 border-2 border-[#FFD400] border-t-transparent rounded-full animate-spin" />
-                        <span>Loading subcategories...</span>
-                      </div>
-                    </td>
+                    <th className="py-3 px-4">Equipment Type</th>
+                    <th className="py-3 px-4">SKU Prefix</th>
+                    <th className="py-3 px-4">Subcategory</th>
+                    <th className="py-3 px-4">Primary Category</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
-                ) : filteredSubcategories.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-white/60">
-                      No subcategories match &ldquo;{filterQuery}&rdquo;.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredSubcategories.map((sub) => (
-                    <tr key={`${sub.parentCategoryId}-${sub.id}`} className="hover:bg-white/5 transition-colors">
-                      <td className="py-4 px-6 font-semibold">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-emerald-300 shrink-0">
-                            <FolderTree size={14} />
-                          </div>
-                          <div>
-                            <div className="font-bold text-white text-sm">{sub.name}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-4 px-4 font-semibold">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 text-white text-xs border border-white/15">
-                          <Layers size={11} className="text-[#FFD400]" />
-                          <span>{sub.parentCategoryName}</span>
-                        </span>
-                      </td>
-                      <td className="py-4 px-4 font-mono text-[11px] text-white/80">
-                        {sub.id}
-                      </td>
-                      <td className="py-4 px-4 text-center font-mono font-bold text-white">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleTabChange("equipment-types");
-                            setFilterQuery(sub.name);
-                          }}
-                          className="hover:text-[#FFD400] hover:underline cursor-pointer"
-                          title="View verified equipment types under this subcategory"
-                        >
-                          {sub.equipmentTypesCount}
-                        </button>
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenAdd("equipment", sub.parentCategoryId, sub.id)}
-                            title="Add Equipment Type under this subcategory"
-                            className="p-1.5 text-[#FFD400] hover:bg-white/10 rounded-md border border-[#FFD400]/40 transition-colors cursor-pointer"
-                          >
-                            <Plus size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit({
-                              type: "subcategory",
-                              id: sub.id,
-                              name: sub.name,
-                              parentCategory: sub.parentCategoryId
-                            })}
-                            title="Edit Subcategory"
-                            className="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded-md border border-white/20 transition-colors cursor-pointer"
-                          >
-                            <Edit2 size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDelete({
-                              type: "subcategory",
-                              id: sub.id,
-                              name: sub.name,
-                              parentCategory: sub.parentCategoryId
-                            })}
-                            title="Delete Subcategory (Safe Dependency Protected)"
-                            className="p-1.5 text-red-300 hover:text-red-100 hover:bg-[#C62828] rounded-md border border-red-500/30 transition-colors cursor-pointer"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {filteredEquipmentTypes.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-neutral-500">
+                        No equipment types found.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Tab 3: Verified Equipment Types Table */}
-        {activeTab === "equipment-types" && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-white">
-              <thead className="bg-black/20 border-b border-white/15 text-[10px] font-bold font-mono uppercase text-white/70 tracking-wider">
-                <tr>
-                  <th className="py-3.5 px-6">Equipment Type</th>
-                  <th className="py-3.5 px-4 text-center">SKU Prefix</th>
-                  <th className="py-3.5 px-4">Parent Subcategory</th>
-                  <th className="py-3.5 px-4">Primary Category</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-white/60">
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-4 h-4 border-2 border-[#FFD400] border-t-transparent rounded-full animate-spin" />
-                        <span>Loading verified equipment types...</span>
-                      </div>
-                    </td>
-                  </tr>
-                ) : filteredEquipmentTypes.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-white/60">
-                      No verified equipment types match &ldquo;{filterQuery}&rdquo;.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredEquipmentTypes.map((eq) => (
-                    <tr key={`${eq.parentCategoryId}-${eq.parentSubcategoryId}-${eq.id}`} className="hover:bg-white/5 transition-colors">
-                      <td className="py-4 px-6 font-semibold">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-amber-300 shrink-0">
-                            <Stethoscope size={14} />
+                  ) : (
+                    filteredEquipmentTypes.map((eq) => (
+                      <tr key={`${eq.parentCategoryId}-${eq.parentSubcategoryId}-${eq.id}`} className="hover:bg-neutral-50">
+                        <td className="py-3.5 px-4 font-bold text-black">{eq.name}</td>
+                        <td className="py-3.5 px-4 font-mono font-bold text-[#2D5A4A]">{eq.defaultCode || "EQP"}</td>
+                        <td className="py-3.5 px-4 text-neutral-800">{eq.parentSubcategoryName}</td>
+                        <td className="py-3.5 px-4 text-neutral-600">{eq.parentCategoryName}</td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenEdit({
+                                  type: "equipment",
+                                  id: eq.id,
+                                  name: eq.name,
+                                  code: eq.defaultCode,
+                                  parentCategory: eq.parentCategoryId,
+                                  parentSubcategory: eq.parentSubcategoryId
+                                })
+                              }
+                              className="p-1.5 rounded border border-neutral-300 hover:border-[#2D5A4A] cursor-pointer"
+                            >
+                              <Edit2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenDelete({
+                                  type: "equipment",
+                                  id: eq.id,
+                                  name: eq.name,
+                                  parentCategory: eq.parentCategoryId,
+                                  parentSubcategory: eq.parentSubcategoryId
+                                })
+                              }
+                              className="p-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
                           </div>
-                          <div>
-                            <div className="font-bold text-white text-sm">{eq.name}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-4 px-4 text-center">
-                        <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-white/10 text-[#FFD400] border border-white/20">
-                          {eq.defaultCode || "EQP"}
-                        </span>
-                      </td>
-                      <td className="py-4 px-4 font-semibold text-white/90">
-                        {eq.parentSubcategoryName}
-                      </td>
-                      <td className="py-4 px-4">
-                        <span className="text-[11px] text-white/70 font-mono">
-                          {eq.parentCategoryName}
-                        </span>
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit({
-                              type: "equipment",
-                              id: eq.id,
-                              name: eq.name,
-                              code: eq.defaultCode,
-                              parentCategory: eq.parentCategoryId,
-                              parentSubcategory: eq.parentSubcategoryId
-                            })}
-                            title="Edit Equipment Type"
-                            className="p-1.5 text-white/80 hover:text-white hover:bg-white/10 rounded-md border border-white/20 transition-colors cursor-pointer"
-                          >
-                            <Edit2 size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDelete({
-                              type: "equipment",
-                              id: eq.id,
-                              name: eq.name,
-                              parentCategory: eq.parentCategoryId,
-                              parentSubcategory: eq.parentSubcategoryId
-                            })}
-                            title="Delete Equipment Type (Safe Dependency Protected)"
-                            className="p-1.5 text-red-300 hover:text-red-100 hover:bg-[#C62828] rounded-md border border-red-500/30 transition-colors cursor-pointer"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* ============================================================ */}
-      {/* ADD MODAL                                                    */}
-      {/* ============================================================ */}
+      {/* Add Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
-          <div className="bg-[#0D4C3C] text-white rounded-2xl max-w-lg w-full border border-white/20 shadow-2xl overflow-hidden flex flex-col">
-            <div className="px-6 py-4 border-b border-white/15 flex items-center justify-between bg-[#0D4C3C]">
-              <div className="flex items-center gap-2">
-                <Plus size={16} className="text-[#FFD400]" />
-                <h3 className="font-bold text-sm uppercase tracking-wider font-mono text-white">
-                  {addType === "primary"
-                    ? "Add New Primary Category (L1)"
-                    : addType === "subcategory"
-                    ? "Add New Subcategory (L2)"
-                    : "Add Verified Equipment Type (L3)"}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAddModalOpen(false)}
-                className="text-white/60 hover:text-white p-1 rounded cursor-pointer"
-              >
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white text-black rounded-2xl max-w-lg w-full border border-neutral-300 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <h3 className="font-bold text-sm text-black">
+                {addType === "primary" ? "Add Category" : addType === "subcategory" ? "Add Subcategory" : "Add Equipment Type"}
+              </h3>
+              <button type="button" onClick={() => setIsAddModalOpen(false)} className="text-neutral-500 hover:text-black cursor-pointer">
                 <X size={18} />
               </button>
             </div>
-
-            <form onSubmit={handleAddSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleAddSubmit} className="p-6 space-y-4 text-xs">
               {addError && (
-                <div className="p-3 bg-[#C62828]/20 border border-[#C62828] rounded-lg text-xs text-red-200 flex items-center gap-2">
-                  <AlertCircle size={14} className="shrink-0 text-red-300" />
-                  <span>{addError}</span>
-                </div>
+                <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-red-800 font-semibold">{addError}</div>
               )}
-
-              {/* Subcategory & Equipment Type: Parent Primary Category Selector */}
               {(addType === "subcategory" || addType === "equipment") && (
                 <div>
-                  <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                    Parent Primary Category *
-                  </label>
+                  <label className="block font-bold mb-1">Parent Category *</label>
                   <select
                     value={addParentCategory}
                     onChange={(e) => {
@@ -1146,9 +978,9 @@ export const AdminCategoriesPage: React.FC = () => {
                       setAddParentSubcategory("");
                     }}
                     required
-                    className="w-full px-3 py-2 bg-white text-black text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
                   >
-                    <option value="" disabled>Select Primary Category</option>
+                    <option value="" disabled>Select Category</option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -1157,18 +989,14 @@ export const AdminCategoriesPage: React.FC = () => {
                   </select>
                 </div>
               )}
-
-              {/* Equipment Type: Parent Subcategory Selector */}
               {addType === "equipment" && (
                 <div>
-                  <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                    Parent Subcategory *
-                  </label>
+                  <label className="block font-bold mb-1">Parent Subcategory *</label>
                   <select
                     value={addParentSubcategory}
                     onChange={(e) => setAddParentSubcategory(e.target.value)}
                     required
-                    className="w-full px-3 py-2 bg-white text-black text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white"
                   >
                     <option value="" disabled>Select Subcategory</option>
                     {availableSubcategoriesForSelectedCat.map((s: any) => (
@@ -1179,79 +1007,45 @@ export const AdminCategoriesPage: React.FC = () => {
                   </select>
                 </div>
               )}
-
-              {/* Name Input */}
               <div>
-                <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                  {addType === "primary" ? "Category Name *" : addType === "subcategory" ? "Subcategory Name *" : "Equipment Type Name *"}
-                </label>
+                <label className="block font-bold mb-1">Name *</label>
                 <input
                   type="text"
                   value={addName}
                   onChange={(e) => setAddName(e.target.value)}
-                  placeholder={
-                    addType === "primary"
-                      ? "e.g. Diagnostic Ultrasound Systems"
-                      : addType === "subcategory"
-                      ? "e.g. Doppler Ultrasound"
-                      : "e.g. Color 4D Doppler Ultrasound"
-                  }
                   required
-                  className="w-full px-3 py-2 bg-white text-black placeholder:text-neutral-400 text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg"
                 />
               </div>
-
-              {/* Primary: Optional SKU prefix code */}
               {addType === "primary" && (
-                <div>
-                  <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                    Taxonomy / SKU Prefix Code (Optional, e.g. DUS)
-                  </label>
-                  <input
-                    type="text"
-                    value={addCode}
-                    onChange={(e) => setAddCode(e.target.value.toUpperCase())}
-                    maxLength={4}
-                    placeholder="e.g. DUS"
-                    className="w-full px-3 py-2 bg-white text-black placeholder:text-neutral-400 font-mono text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
-                  />
-                  <p className="text-[10px] text-white/60 mt-1">
-                    Auto-generated from name if left empty. Used for SKU sequencing.
-                  </p>
-                </div>
+                <>
+                  <div>
+                    <label className="block font-bold mb-1">SKU Prefix Code (optional)</label>
+                    <input
+                      type="text"
+                      value={addCode}
+                      onChange={(e) => setAddCode(e.target.value.toUpperCase())}
+                      maxLength={4}
+                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Description (optional)</label>
+                    <textarea
+                      value={addDescription}
+                      onChange={(e) => setAddDescription(e.target.value)}
+                      rows={2}
+                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg"
+                    />
+                  </div>
+                </>
               )}
-
-              {/* Primary: Short description */}
-              {addType === "primary" && (
-                <div>
-                  <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                    Short Description (Optional)
-                  </label>
-                  <textarea
-                    value={addDescription}
-                    onChange={(e) => setAddDescription(e.target.value)}
-                    rows={2}
-                    placeholder="Clinical equipment description for catalog browsing..."
-                    className="w-full px-3 py-2 bg-white text-black placeholder:text-neutral-400 text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
-                  />
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-white/15 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold cursor-pointer"
-                >
+              <div className="pt-3 border-t border-neutral-200 flex justify-end gap-2">
+                <button type="button" onClick={() => setIsAddModalOpen(false)} className="px-4 py-2 border border-neutral-300 rounded-lg font-semibold cursor-pointer">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingAdd}
-                  className="px-5 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                >
-                  {isSubmittingAdd && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-                  <span>Save Record</span>
+                <button type="submit" disabled={isSubmittingAdd} className="px-4 py-2 bg-[#2D5A4A] text-white rounded-lg font-bold cursor-pointer disabled:opacity-50">
+                  {isSubmittingAdd ? "Saving..." : "Save"}
                 </button>
               </div>
             </form>
@@ -1259,93 +1053,71 @@ export const AdminCategoriesPage: React.FC = () => {
         </div>
       )}
 
-      {/* ============================================================ */}
-      {/* EDIT MODAL                                                   */}
-      {/* ============================================================ */}
+      {/* Edit Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
-          <div className="bg-[#0D4C3C] text-white rounded-2xl max-w-lg w-full border border-white/20 shadow-2xl overflow-hidden flex flex-col">
-            <div className="px-6 py-4 border-b border-white/15 flex items-center justify-between bg-[#0D4C3C]">
-              <div className="flex items-center gap-2">
-                <Edit2 size={16} className="text-[#FFD400]" />
-                <h3 className="font-bold text-sm uppercase tracking-wider font-mono text-white">
-                  Edit {editingItem.type === "primary" ? "Primary Category" : editingItem.type === "subcategory" ? "Subcategory" : "Equipment Type"}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingItem(null)}
-                className="text-white/60 hover:text-white p-1 rounded cursor-pointer"
-              >
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white text-black rounded-2xl max-w-lg w-full border border-neutral-300 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <h3 className="font-bold text-sm text-black">Edit {editingItem.name}</h3>
+              <button type="button" onClick={() => setEditingItem(null)} className="text-neutral-500 hover:text-black cursor-pointer">
                 <X size={18} />
               </button>
             </div>
-
-            <form onSubmit={handleEditSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleEditSubmit} className="p-6 space-y-4 text-xs">
               {editError && (
-                <div className="p-3 bg-[#C62828]/20 border border-[#C62828] rounded-lg text-xs text-red-200 flex items-center gap-2">
-                  <AlertCircle size={14} className="shrink-0 text-red-300" />
-                  <span>{editError}</span>
-                </div>
+                <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-red-800 font-semibold">{editError}</div>
               )}
-
               <div>
-                <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                  Record Name *
-                </label>
+                <label className="block font-bold mb-1">Name *</label>
                 <input
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   required
-                  className="w-full px-3 py-2 bg-white text-black text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg"
                 />
               </div>
-
               {editingItem.type === "primary" && (
-                <div>
-                  <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                    Short Description
-                  </label>
-                  <textarea
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    rows={3}
-                    className="w-full px-3 py-2 bg-white text-black text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="block font-bold mb-1">SKU Prefix Code</label>
+                    <input
+                      type="text"
+                      value={editCode}
+                      onChange={(e) => setEditCode(e.target.value.toUpperCase())}
+                      maxLength={4}
+                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Short Description</label>
+                    <textarea
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      rows={3}
+                      className="w-full px-3 py-2 border border-neutral-300 rounded-lg"
+                    />
+                  </div>
+                </>
               )}
-
               {editingItem.type === "equipment" && (
                 <div>
-                  <label className="block text-[11px] font-bold font-mono uppercase text-white/80 mb-1.5">
-                    Default SKU Prefix / Code
-                  </label>
+                  <label className="block font-bold mb-1">Default SKU Prefix</label>
                   <input
                     type="text"
                     value={editCode}
                     onChange={(e) => setEditCode(e.target.value.toUpperCase())}
                     maxLength={4}
-                    className="w-full px-3 py-2 bg-white text-black font-mono text-xs rounded-lg border border-white/30 focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono"
                   />
                 </div>
               )}
-
-              <div className="pt-3 border-t border-white/15 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setEditingItem(null)}
-                  className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold cursor-pointer"
-                >
+              <div className="pt-3 border-t border-neutral-200 flex justify-end gap-2">
+                <button type="button" onClick={() => setEditingItem(null)} className="px-4 py-2 border border-neutral-300 rounded-lg font-semibold cursor-pointer">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingEdit}
-                  className="px-5 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                >
-                  {isSubmittingEdit && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-                  <span>Save Changes</span>
+                <button type="submit" disabled={isSubmittingEdit} className="px-4 py-2 bg-[#2D5A4A] text-white rounded-lg font-bold cursor-pointer disabled:opacity-50">
+                  {isSubmittingEdit ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>
@@ -1353,123 +1125,44 @@ export const AdminCategoriesPage: React.FC = () => {
         </div>
       )}
 
-      {/* ============================================================ */}
-      {/* DEPENDENCY-AWARE PERMANENT DELETION MODAL                    */}
-      {/* ============================================================ */}
+      {/* Safe Dependency-Aware Delete Modal */}
       {deletingItem && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-2xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white text-neutral-900 rounded-2xl max-w-lg w-full border border-neutral-300 shadow-2xl overflow-hidden flex flex-col my-8 animate-in fade-in zoom-in-95 duration-200">
-            {/* Header */}
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white text-black rounded-2xl max-w-lg w-full border border-neutral-300 shadow-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-red-100 text-[#C62828] flex items-center justify-center">
-                  <Trash2 size={16} />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm uppercase tracking-wider font-mono text-neutral-900">
-                    Delete {deletingItem.name}?
-                  </h3>
-                  <div className="text-[11px] text-neutral-500 font-mono">
-                    Type: {deletingItem.type === "primary" ? "Primary Category" : deletingItem.type === "subcategory" ? "Subcategory" : "Equipment Type"}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDeletingItem(null)}
-                className="text-neutral-400 hover:text-black p-1.5 rounded-lg transition-colors cursor-pointer"
-              >
+              <h3 className="font-bold text-sm text-black">Delete {deletingItem.name}?</h3>
+              <button type="button" onClick={() => setDeletingItem(null)} className="text-neutral-500 hover:text-black cursor-pointer">
                 <X size={18} />
               </button>
             </div>
-
-            <div className="p-6 space-y-4">
-              {/* Dependency Inspection Summary */}
-              <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-xl space-y-3">
-                <div className="text-xs font-bold text-neutral-800 flex items-center justify-between font-mono">
-                  <span>Dependency Summary:</span>
-                  {isLoadingInspection && (
-                    <span className="flex items-center gap-1.5 text-neutral-500 font-normal">
-                      <RefreshCw size={12} className="animate-spin text-[#7AA05A]" />
-                      Scanning database...
-                    </span>
-                  )}
-                </div>
-
+            <div className="p-6 space-y-4 text-xs">
+              <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-xl space-y-2">
+                <div className="font-bold text-black">Assigned Product Protection Check</div>
                 {isLoadingInspection ? (
-                  <p className="text-xs text-neutral-500 italic">
-                    Scanning MongoDB Atlas, catalogue taxonomy and media assets for dependencies...
-                  </p>
+                  <p className="text-neutral-600">Scanning affected products and child categories...</p>
                 ) : deleteInspection ? (
-                  <div className="space-y-3 text-xs text-neutral-700">
-                    <p className="text-xs text-neutral-800 leading-relaxed font-medium">
-                      This {deletingItem.type === "primary" ? "category" : deletingItem.type === "subcategory" ? "subcategory" : "equipment type"} contains{" "}
-                      <strong>
-                        {deleteInspection.subcategoryCount > 0 ? `${deleteInspection.subcategoryCount} dependent subcategory/subcategories` : ""}
-                        {deleteInspection.subcategoryCount > 0 && deleteInspection.equipmentTypeCount > 0 ? " and " : ""}
-                        {deleteInspection.equipmentTypeCount > 0 ? `${deleteInspection.equipmentTypeCount} dependent equipment type(s)` : ""}
-                        {(deleteInspection.subcategoryCount > 0 || deleteInspection.equipmentTypeCount > 0) ? " and " : ""}
-                        {deleteInspection.productCount} associated product(s)
-                      </strong>
-                      . Deleting it will safely detach all associated products (preserving them in the catalogue) and permanently delete this taxonomy node.
-                    </p>
-
-                    <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-                      <div className="p-2.5 bg-white border border-neutral-200 rounded-lg">
-                        <span className="text-neutral-500 block">Preserved Products:</span>
-                        <strong className={`text-sm ${deleteInspection.productCount > 0 ? "text-emerald-700" : "text-[#2D5A4A]"}`}>
-                          {deleteInspection.productCount} product(s) (Intact)
-                        </strong>
-                      </div>
-                      <div className="p-2.5 bg-white border border-neutral-200 rounded-lg">
-                        <span className="text-neutral-500 block">Removed Taxonomy Records:</span>
-                        <strong className="text-sm text-neutral-900">
-                          {(deleteInspection.subcategoryCount || 0) + (deleteInspection.equipmentTypeCount || 0) + 1} item(s)
-                        </strong>
-                      </div>
-                    </div>
-
-                    <p className="text-[11px] text-neutral-500 leading-relaxed">
-                      Safe Product Preservation: All products remain in the catalogue. Only the category/subcategory link is detached.
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-neutral-500">
-                    Inspecting category records...
+                  <p className="text-neutral-800 leading-relaxed">
+                    Assigned products affected: <strong>{deleteInspection.productCount}</strong>. Subcategories affected:{" "}
+                    <strong>{deleteInspection.subcategoryCount || 0}</strong>. Confirming will safely remove only this category node while preserving all existing product records and images.
                   </p>
+                ) : (
+                  <p className="text-neutral-600">Ready to safely delete category node while preserving products.</p>
                 )}
               </div>
-
-              {/* Error Alert */}
               {deleteError && (
-                <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-900 flex items-start gap-2.5">
-                  <AlertCircle size={16} className="text-[#C62828] shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <div className="font-bold text-red-900">Deletion Notice:</div>
-                    <div className="leading-relaxed text-[11px] text-red-850 font-mono">{deleteError}</div>
-                  </div>
-                </div>
+                <div className="p-3 bg-red-50 border border-red-300 rounded-lg text-red-800 font-semibold">{deleteError}</div>
               )}
-
-              {/* Action Buttons */}
-              <div className="pt-2 flex items-center justify-end gap-3 border-t border-neutral-200">
-                <button
-                  type="button"
-                  onClick={() => setDeletingItem(null)}
-                  className="px-4 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 rounded-lg text-xs font-semibold cursor-pointer"
-                >
+              <div className="pt-2 border-t border-neutral-200 flex justify-end gap-2">
+                <button type="button" onClick={() => setDeletingItem(null)} className="px-4 py-2 border border-neutral-300 rounded-lg font-semibold cursor-pointer">
                   Cancel
                 </button>
                 <button
                   type="button"
                   disabled={isSubmittingDelete || isLoadingInspection}
                   onClick={handleConfirmDelete}
-                  className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2 shadow-xs"
+                  className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {isSubmittingDelete && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-                  <span>
-                    {isSubmittingDelete ? "Deleting..." : "Delete Category & Associated Data"}
-                  </span>
+                  {isSubmittingDelete ? "Deleting..." : "Confirm Safe Delete"}
                 </button>
               </div>
             </div>

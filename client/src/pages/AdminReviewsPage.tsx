@@ -6,35 +6,60 @@ import {
   CheckCircle,
   XCircle,
   Trash2,
-  Filter,
   Sparkles,
   Loader2,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  Search,
+  AlertTriangle,
+  X
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Review } from "../types";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
 
 export const AdminReviewsPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [counts, setCounts] = useState({ total: 0, pending: 0, quarantined: 0, approved: 0, rejected: 0 });
+  const cachedAll = readAdminCache<any>("reviews_ALL");
+  const [reviews, setReviews] = useState<Review[]>(() => cachedAll?.reviews || []);
+  const [counts, setCounts] = useState(() => cachedAll?.counts || { total: 0, pending: 0, quarantined: 0, approved: 0, rejected: 0 });
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
-  const [isLoading, setIsLoading] = useState(true);
+  const [ratingFilter, setRatingFilter] = useState<string>("ALL");
+  const [searchTerm, setSearchTerm] = useState<string>("");
+  const [inspectedReview, setInspectedReview] = useState<Review | null>(null);
+  const [isLoading, setIsLoading] = useState(!cachedAll);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const loadReviews = useCallback(async () => {
-    setIsLoading(true);
+  const loadReviews = useCallback(async (forceRefresh = false) => {
+    const cacheKey = `reviews_${filterStatus}`;
+    const cached = !forceRefresh ? readAdminCache<any>(cacheKey) : null;
+    if (cached) {
+      setReviews(cached.reviews || []);
+      if (cached.counts) setCounts(cached.counts);
+      setIsLoading(false);
+    } else if (reviews.length === 0) {
+      setIsLoading(true);
+    }
+    if (forceRefresh) setIsRefreshing(true);
+
     try {
-      const url = `/api/admin/reviews?status=${filterStatus}`;
-      const res = await adminFetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setReviews(data.reviews || []);
-          if (data.counts) setCounts(data.counts);
+      const data = await fetchWithAdminCache(
+        cacheKey,
+        async () => {
+          const res = await adminFetch(`/api/admin/reviews?status=${filterStatus}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        },
+        { forceRefresh }
+      );
+      if (data?.success) {
+        setReviews(data.reviews || []);
+        if (data.counts) setCounts(data.counts);
+        if (forceRefresh) {
+          setStatusMessage({ type: "success", text: `Refreshed ${(data.reviews || []).length} customer reviews.` });
         }
       }
     } catch (err) {
@@ -42,15 +67,26 @@ export const AdminReviewsPage: React.FC = () => {
       setStatusMessage({ type: "error", text: "Failed to load reviews from server." });
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
-  }, [adminFetch, filterStatus]);
+  }, [adminFetch, filterStatus, reviews.length]);
 
   useEffect(() => {
-    loadReviews();
+    loadReviews(false);
   }, [loadReviews]);
 
-  // Update status (Approve / Reject)
-  const handleUpdateStatus = async (reviewId: string, newStatus: "APPROVED" | "REJECTED") => {
+  const filteredReviews = React.useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return reviews.filter((rev) => {
+      if (ratingFilter !== "ALL" && Number(rev.rating) !== Number(ratingFilter)) return false;
+      if (!q) return true;
+      const hay = `${rev.customerName || rev.author || ""} ${rev.facility || ""} ${rev.productId || ""} ${rev.reviewTitle || ""} ${rev.reviewText || rev.comment || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [reviews, ratingFilter, searchTerm]);
+
+  // Update status (Approve / Reject / Quarantine)
+  const handleUpdateStatus = async (reviewId: string, newStatus: "APPROVED" | "REJECTED" | "QUARANTINED") => {
     setActionLoadingId(reviewId);
     setStatusMessage(null);
     try {
@@ -61,11 +97,12 @@ export const AdminReviewsPage: React.FC = () => {
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        invalidateAdminCache("reviews_");
         setStatusMessage({
           type: "success",
           text: `Review status updated to ${newStatus}.`
         });
-        loadReviews();
+        loadReviews(true);
       } else {
         setStatusMessage({ type: "error", text: data.message || "Failed to update review status." });
       }
@@ -88,11 +125,12 @@ export const AdminReviewsPage: React.FC = () => {
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        invalidateAdminCache("reviews_");
         setStatusMessage({
           type: "success",
           text: `Verified purchase set to ${!currentVal ? "True" : "False"}.`
         });
-        loadReviews();
+        loadReviews(true);
       } else {
         setStatusMessage({ type: "error", text: data.message || "Failed to toggle verified purchase." });
       }
@@ -114,8 +152,9 @@ export const AdminReviewsPage: React.FC = () => {
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        invalidateAdminCache("reviews_");
         setStatusMessage({ type: "success", text: "Review permanently deleted." });
-        loadReviews();
+        loadReviews(true);
       } else {
         setStatusMessage({ type: "error", text: data.message || "Failed to delete review." });
       }
@@ -133,12 +172,12 @@ export const AdminReviewsPage: React.FC = () => {
       actions={
         <button
           type="button"
-          onClick={loadReviews}
-          disabled={isLoading}
-          className="px-3.5 py-2 bg-neutral-100 border border-neutral-300 hover:border-black text-neutral-800 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+          onClick={() => loadReviews(true)}
+          disabled={isRefreshing}
+          className="px-3.5 py-2 bg-white border border-neutral-300 hover:border-[#2D5A4A] text-neutral-800 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
-          <span>Refresh</span>
+          <RefreshCw size={14} className={isRefreshing ? "animate-spin" : ""} />
+          <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
         </button>
       }
     >
@@ -188,35 +227,61 @@ export const AdminReviewsPage: React.FC = () => {
           ))}
         </div>
 
+        {/* Search & Rating Filter Bar */}
+        <div className="bg-white rounded-xl border border-neutral-300 p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <div className="relative flex-1">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search reviews by author, facility, product ID, or keyword..."
+              className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs text-black focus:outline-none focus:border-[#2D5A4A]"
+            />
+          </div>
+          <select
+            value={ratingFilter}
+            onChange={(e) => setRatingFilter(e.target.value)}
+            aria-label="Filter reviews by rating"
+            className="px-3 py-2 border border-neutral-300 rounded-lg bg-white text-xs font-bold"
+          >
+            <option value="ALL">All Star Ratings</option>
+            <option value="5">5 Stars</option>
+            <option value="4">4 Stars</option>
+            <option value="3">3 Stars</option>
+            <option value="2">2 Stars</option>
+            <option value="1">1 Star</option>
+          </select>
+        </div>
+
         {/* Reviews Table / Card List */}
         <div className="bg-white text-neutral-900 rounded-2xl border border-neutral-300 shadow-xs overflow-hidden">
           <div className="p-5 border-b border-neutral-200 flex items-center justify-between flex-wrap gap-3 bg-neutral-50">
             <div className="flex items-center gap-2">
-              <Filter size={16} className="text-neutral-700" />
               <h3 className="text-xs font-bold uppercase text-neutral-900 tracking-tight">
-                Showing: {filterStatus} Reviews ({reviews.length})
+                Showing: {filterStatus} Reviews ({filteredReviews.length})
               </h3>
             </div>
             <span className="text-2xs text-neutral-500 font-mono">
-              Database: Cloud Firestore (default) • Collection: reviews
+              Firebase Cloud Firestore · Duplicate reviews prevented per customer/product
             </span>
           </div>
 
           {isLoading ? (
             <div className="p-12 text-center text-neutral-500 flex flex-col items-center justify-center gap-2">
-              <Loader2 size={24} className="animate-spin text-[#FFD400]" />
+              <Loader2 size={24} className="animate-spin text-[#2D5A4A]" />
               <span className="text-xs">Loading reviews...</span>
             </div>
-          ) : reviews.length === 0 ? (
+          ) : filteredReviews.length === 0 ? (
             <div className="p-12 text-center text-neutral-600 space-y-1">
-              <div className="font-bold text-sm text-neutral-900">No reviews found for status: {filterStatus}</div>
+              <div className="font-bold text-sm text-neutral-900">No reviews found matching active filters</div>
               <p className="text-xs text-neutral-500">
-                Customer evaluations submitted through the product detail page will appear here for verification.
+                Customer evaluations submitted through product detail pages appear here for verification.
               </p>
             </div>
           ) : (
             <div className="divide-y divide-neutral-200">
-              {reviews.map((rev) => {
+              {filteredReviews.map((rev) => {
                 const isActionBusy = actionLoadingId === rev.id;
                 const authorDisplay = rev.customerName || rev.author || "Practitioner";
                 const commentDisplay = rev.reviewText || rev.comment || "";
@@ -302,7 +367,14 @@ export const AdminReviewsPage: React.FC = () => {
                         </div>
 
                         {/* Actions */}
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setInspectedReview(rev)}
+                            className="px-2.5 py-1.5 border border-neutral-300 hover:border-[#2D5A4A] rounded-lg text-2xs font-bold cursor-pointer"
+                          >
+                            View Details
+                          </button>
                           {rev.status !== "APPROVED" && (
                             <button
                               type="button"
@@ -312,6 +384,18 @@ export const AdminReviewsPage: React.FC = () => {
                             >
                               <CheckCircle size={12} />
                               <span>Approve</span>
+                            </button>
+                          )}
+
+                          {rev.status !== "QUARANTINED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateStatus(rev.id, "QUARANTINED")}
+                              disabled={isActionBusy}
+                              className="px-2.5 py-1.5 border border-amber-300 text-amber-800 hover:bg-amber-50 rounded-lg text-2xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <AlertTriangle size={12} />
+                              <span>Quarantine</span>
                             </button>
                           )}
 
@@ -374,6 +458,69 @@ export const AdminReviewsPage: React.FC = () => {
           )}
         </div>
       </div>
+      {/* Review Details & Moderation Modal */}
+      {inspectedReview && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full border border-neutral-300 shadow-2xl overflow-hidden text-xs">
+            <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <strong className="text-sm text-black">Review Details &amp; Moderation</strong>
+              <button type="button" onClick={() => setInspectedReview(null)} className="text-neutral-500 hover:text-black cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-6 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="border border-neutral-200 rounded-lg p-2.5">
+                  <span className="text-neutral-500 block">Author</span>
+                  <strong className="text-black">{inspectedReview.customerName || inspectedReview.author || "Practitioner"}</strong>
+                </div>
+                <div className="border border-neutral-200 rounded-lg p-2.5">
+                  <span className="text-neutral-500 block">Rating / Status</span>
+                  <strong className="text-black">{inspectedReview.rating}/5 ★ · {inspectedReview.status}</strong>
+                </div>
+                <div className="border border-neutral-200 rounded-lg p-2.5 col-span-2">
+                  <span className="text-neutral-500 block">Product / Facility</span>
+                  <strong className="text-black font-mono">{inspectedReview.productId}</strong>
+                  {inspectedReview.facility && <span className="text-neutral-600 ml-2">({inspectedReview.facility})</span>}
+                </div>
+              </div>
+              {inspectedReview.reviewTitle && <div className="font-bold text-black">{inspectedReview.reviewTitle}</div>}
+              <div className="p-3 rounded-lg bg-neutral-50 border border-neutral-200 text-neutral-800 leading-relaxed">
+                {inspectedReview.reviewText || inspectedReview.comment}
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-neutral-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleUpdateStatus(inspectedReview.id, "APPROVED");
+                    setInspectedReview(null);
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-[#2D5A4A] text-white font-bold cursor-pointer"
+                >
+                  Approve Review
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleUpdateStatus(inspectedReview.id, "QUARANTINED");
+                    setInspectedReview(null);
+                  }}
+                  className="px-3.5 py-2 rounded-lg border border-amber-300 text-amber-800 font-bold cursor-pointer"
+                >
+                  Quarantine
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectedReview(null)}
+                  className="px-3.5 py-2 rounded-lg border border-neutral-300 font-semibold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 };

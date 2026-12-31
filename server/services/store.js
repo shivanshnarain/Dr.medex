@@ -810,7 +810,26 @@ module.exports = {
     checkReload();
     const idx = state.categories.findIndex(c => c.id === id || c.slug === id);
     if (idx !== -1) {
-      state.categories[idx] = { ...state.categories[idx], ...updates };
+      const current = state.categories[idx];
+      if (updates.name && typeof updates.name === "string") {
+        const cleanLower = updates.name.trim().toLowerCase();
+        const dup = state.categories.find(
+          (c, i) => i !== idx && (c.name || "").trim().toLowerCase() === cleanLower
+        );
+        if (dup) {
+          throw new Error(`Category "${updates.name.trim()}" already exists.`);
+        }
+      }
+      state.categories[idx] = { ...current, ...updates };
+      if (!state.catalogueHierarchy) {
+        state.catalogueHierarchy = JSON.parse(JSON.stringify(initialCatalogueHierarchy));
+      }
+      const hierKey = current.slug || current.id;
+      if (state.catalogueHierarchy[hierKey]) {
+        if (updates.name) state.catalogueHierarchy[hierKey].name = updates.name.trim();
+        if (updates.code) state.catalogueHierarchy[hierKey].code = String(updates.code).trim().toUpperCase();
+        if (updates.status !== undefined) state.catalogueHierarchy[hierKey].status = updates.status;
+      }
       persistTaxonomySync();
       if (mongoService.isConfigured()) {
         saveTaxonomyToMongoAsync();

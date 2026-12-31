@@ -310,11 +310,14 @@ router.get("/dashboard", requireAdmin, async (req, res) => {
 
 router.get("/orders", requireAdmin, async (req, res) => {
   try {
-    const { search, status, paymentStatus, page, limit, includeArchived } = req.query;
+    const { search, status, paymentStatus, dateFrom, dateTo, sortBy, page, limit, includeArchived } = req.query;
     const result = await orderService.getAllOrdersAdmin({
       search,
       status,
       paymentStatus,
+      dateFrom,
+      dateTo,
+      sortBy: sortBy || "newest",
       page: parseInt(page, 10) || 1,
       limit: parseInt(limit, 10) || 20,
       includeArchived: includeArchived === "true"
@@ -370,10 +373,10 @@ router.put("/orders/:id/status", requireAdmin, async (req, res) => {
 
 router.put("/orders/:id/payment-status", requireAdmin, async (req, res) => {
   try {
-    const { paymentStatus, note } = req.body;
+    const { paymentStatus, note, verificationProof } = req.body || {};
     const orderId = req.params.id;
     const adminUser = req.admin?.email || "Admin";
-    const updated = await orderService.updatePaymentStatusAdmin(orderId, paymentStatus, adminUser, note);
+    const updated = await orderService.updatePaymentStatusAdmin(orderId, paymentStatus, adminUser, note, verificationProof);
 
     auditService.log({
       action: "UPDATE_PAYMENT_STATUS",
@@ -997,14 +1000,24 @@ router.post("/categories", requireAdmin, (req, res) => {
 // Update Primary Category
 router.put("/catalogue/primary-category/:id", requireAdmin, (req, res) => {
   try {
-    const { name, shortDescription, code } = req.body;
+    const { name, shortDescription, code, status, active } = req.body || {};
     const cat = store.getAllCategories().find(c => c.id === req.params.id || c.slug === req.params.id);
     if (!cat) {
       return res.status(404).json({ success: false, message: "Category not found." });
     }
     const updates = {};
     if (name && typeof name === "string" && name.trim()) updates.name = name.trim();
-    if (shortDescription !== undefined) updates.shortDescription = shortDescription;
+    if (shortDescription !== undefined) updates.shortDescription = String(shortDescription).trim();
+    if (code && typeof code === "string" && code.trim()) {
+      updates.code = code.trim().replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase();
+    }
+    if (status !== undefined) {
+      updates.status = status === "INACTIVE" ? "INACTIVE" : "ACTIVE";
+      updates.active = updates.status === "ACTIVE";
+    } else if (active !== undefined) {
+      updates.active = Boolean(active);
+      updates.status = updates.active ? "ACTIVE" : "INACTIVE";
+    }
     const updated = store.updateCategory(cat.id, updates);
     auditService.logAction(req.admin?.email || "ADMIN", "PRIMARY_CATEGORY_UPDATED", cat.id, updates);
     res.json({
@@ -3727,15 +3740,131 @@ router.delete("/reviews/:id", requireAdmin, async (req, res) => {
 // 9. CUSTOMER ACCOUNTS & DIRECTORY (SUPABASE AUTH)
 // ==========================================
 
+function sanitizeAdminCustomerRecord(c) {
+  if (!c) return null;
+  const { passwordHash, passwordSalt, password, token, resetToken, sessionToken, ...safe } = c;
+  return safe;
+}
+
 router.get("/customers", requireAdmin, async (req, res) => {
   try {
-    const { search, page, limit } = req.query;
-    const result = await supabaseService.getCustomers({
-      search,
-      page: parseInt(page, 10) || 1,
-      limit: parseInt(limit, 10) || 20
+    const { search = "", status = "all", sortBy = "recent", page = 1, limit = 20 } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const supaRes = await supabaseService.getCustomers({ search, page: 1, limit: 100 });
+
+    const ordersRes = await orderService.getAllOrdersAdmin({ page: 1, limit: 1000, includeArchived: false });
+    const allOrders = Array.isArray(ordersRes?.orders) ? ordersRes.orders : [];
+
+    // Deduplicate customers by lowercase email across Supabase Auth, MongoDB customer_profiles, and order buyers
+    const customerMap = new Map();
+    const upsertCustomer = (raw) => {
+      const clean = sanitizeAdminCustomerRecord(raw);
+      if (!clean) return;
+      const emailKey = String(clean.email || "").trim().toLowerCase();
+      if (!emailKey) return;
+      const prev = customerMap.get(emailKey) || {};
+      customerMap.set(emailKey, {
+        ...prev,
+        ...clean,
+        id: clean.id || prev.id || emailKey,
+        email: emailKey,
+        fullName: clean.fullName && clean.fullName !== emailKey.split("@")[0] ? clean.fullName : (prev.fullName || clean.fullName || emailKey.split("@")[0]),
+        phone: clean.phone || prev.phone || "",
+        institution: clean.institution || prev.institution || "Independent Healthcare Provider",
+        createdAt: prev.createdAt || clean.createdAt || new Date().toISOString(),
+        lastSignInAt: clean.lastSignInAt || prev.lastSignInAt || null,
+        emailConfirmed: Boolean(clean.emailConfirmed || prev.emailConfirmed),
+        ordersCount: 0,
+        totalSpentINR: 0,
+        lastOrderAt: null
+      });
+    };
+
+    (supaRes?.customers || []).forEach(upsertCustomer);
+
+    try {
+      const client = await mongoService.getClient();
+      if (client) {
+        const db = client.db(process.env.MONGODB_DB || "drmedex");
+        const mongoProfiles = await db
+          .collection("customer_profiles")
+          .find({}, { projection: { passwordHash: 0, passwordSalt: 0, sessionToken: 0 } })
+          .limit(500)
+          .toArray();
+        mongoProfiles.forEach((p) =>
+          upsertCustomer({
+            id: p.customerId || String(p._id),
+            email: p.email,
+            fullName: p.fullName || [p.firstName, p.lastName].filter(Boolean).join(" ").trim(),
+            phone: p.phone || "",
+            institution: p.institution || p.company || "",
+            createdAt: p.createdAt,
+            lastSignInAt: p.lastSignInAt || null,
+            emailConfirmed: p.emailConfirmed !== false
+          })
+        );
+      }
+    } catch {}
+
+    // Enrich with real database order counts and totals
+    for (const o of allOrders) {
+      const emailKey = String(o.customer?.email || "").trim().toLowerCase();
+      if (!emailKey) continue;
+      if (!customerMap.has(emailKey)) {
+        upsertCustomer({
+          id: o.customerId || emailKey,
+          email: emailKey,
+          fullName: o.customer?.fullName || emailKey.split("@")[0],
+          phone: o.customer?.phone || "",
+          institution: o.customer?.institution || "",
+          createdAt: o.createdAt,
+          emailConfirmed: true
+        });
+      }
+      const rec = customerMap.get(emailKey);
+      rec.ordersCount += 1;
+      rec.totalSpentINR = Number((rec.totalSpentINR + Number(o.pricing?.baseSubtotalINR || o.pricing?.grandTotal || 0)).toFixed(2));
+      if (!rec.lastOrderAt || String(o.createdAt) > String(rec.lastOrderAt)) {
+        rec.lastOrderAt = o.createdAt;
+      }
+    }
+
+    let list = Array.from(customerMap.values());
+    const q = String(search || "").trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (c) =>
+          c.fullName.toLowerCase().includes(q) ||
+          c.email.toLowerCase().includes(q) ||
+          (c.phone || "").toLowerCase().includes(q) ||
+          c.id.toLowerCase().includes(q) ||
+          (c.institution || "").toLowerCase().includes(q)
+      );
+    }
+    if (status === "verified") list = list.filter((c) => c.emailConfirmed);
+    else if (status === "pending") list = list.filter((c) => !c.emailConfirmed);
+    else if (status === "with_orders") list = list.filter((c) => c.ordersCount > 0);
+
+    if (sortBy === "name") list.sort((a, b) => a.fullName.localeCompare(b.fullName));
+    else if (sortBy === "orders") list.sort((a, b) => b.ordersCount - a.ordersCount);
+    else list.sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || ""));
+
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / limitNum));
+    const startIdx = (pageNum - 1) * limitNum;
+    const paginated = list.slice(startIdx, startIdx + limitNum);
+
+    res.json({
+      success: true,
+      customers: paginated,
+      total,
+      totalCount: total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages,
+      isLive: Boolean(supaRes?.isLive)
     });
-    res.json({ success: true, ...result });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -3743,11 +3872,48 @@ router.get("/customers", requireAdmin, async (req, res) => {
 
 router.get("/customers/:id", requireAdmin, async (req, res) => {
   try {
-    const customer = await supabaseService.getCustomerById(req.params.id);
-    if (!customer) {
+    const rawParam = decodeURIComponent(String(req.params.id || "")).trim();
+    let customer = await supabaseService.getCustomerById(rawParam);
+    if (!customer && rawParam.includes("@")) {
+      const all = await supabaseService.getCustomers({ search: rawParam, page: 1, limit: 50 });
+      customer = (all?.customers || []).find((c) => c.email.toLowerCase() === rawParam.toLowerCase()) || null;
+    }
+
+    const ordersRes = await orderService.getAllOrdersAdmin({ search: customer?.email || rawParam, page: 1, limit: 100 });
+    const matchedOrders = (ordersRes?.orders || []).filter(
+      (o) =>
+        o.customerId === rawParam ||
+        (customer?.email && String(o.customer?.email || "").toLowerCase() === customer.email.toLowerCase()) ||
+        (rawParam.includes("@") && String(o.customer?.email || "").toLowerCase() === rawParam.toLowerCase())
+    );
+
+    if (!customer && matchedOrders.length === 0) {
       return res.status(404).json({ success: false, message: "Customer not found" });
     }
-    res.json({ success: true, customer });
+
+    const baseCustomer = sanitizeAdminCustomerRecord(
+      customer || {
+        id: rawParam,
+        email: matchedOrders[0]?.customer?.email || rawParam,
+        fullName: matchedOrders[0]?.customer?.fullName || "Customer",
+        phone: matchedOrders[0]?.customer?.phone || "",
+        institution: matchedOrders[0]?.customer?.institution || "Independent Healthcare Provider",
+        createdAt: matchedOrders[0]?.createdAt || null,
+        emailConfirmed: true
+      }
+    );
+
+    res.json({
+      success: true,
+      customer: {
+        ...baseCustomer,
+        ordersCount: matchedOrders.length,
+        totalSpentINR: Number(
+          matchedOrders.reduce((acc, o) => acc + Number(o.pricing?.baseSubtotalINR || o.pricing?.grandTotal || 0), 0).toFixed(2)
+        )
+      },
+      orders: matchedOrders
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -3869,6 +4035,141 @@ router.put("/shipping-config", requireAdmin, async (req, res) => {
     res.json({ success: true, config: updated });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// PRODUCT CONFIGURATION SETTINGS (Persistent MongoDB Atlas - Authenticated Admin Only)
+router.get("/product-configuration", requireAdmin, async (req, res) => {
+  try {
+    const config = await siteSettingsService.getProductConfig(req.query.refresh === "1");
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-configuration", requireAdmin, async (req, res) => {
+  try {
+    const updated = await siteSettingsService.updateProductConfig(req.body || {}, req.admin?.email || "Admin");
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "UPDATE_PRODUCT_CONFIGURATION", null, updated);
+    }
+    res.json({ success: true, config: updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// WEBSITE POLICY PAGES MANAGEMENT (Persistent MongoDB Atlas - Authenticated Admin Only)
+router.get("/policy-pages", requireAdmin, async (req, res) => {
+  try {
+    const pages = await siteSettingsService.getPolicyPages(true, req.query.refresh === "1");
+    res.json({ success: true, pages });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/policy-pages/:slug", requireAdmin, async (req, res) => {
+  try {
+    const page = await siteSettingsService.updatePolicyPage(req.params.slug, req.body || {}, req.admin?.email || "Admin");
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "UPDATE_POLICY_PAGE", req.params.slug, { status: page.status });
+    }
+    res.json({ success: true, page });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// POLICIES GLOBAL BANNER & SUPPORT CONTACTS (Authenticated Admin Save)
+router.put("/policies", requireAdmin, (req, res) => {
+  try {
+    const updated = store.updatePolicies(req.body || {});
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(req.admin?.email || "Admin", "UPDATE_WEBSITE_POLICIES_BAR", null, updated);
+    }
+    res.json({ success: true, policies: updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// PUSH NOTIFICATIONS ADMIN MANAGEMENT (Authenticated Admin Only)
+const notificationService = require("../services/notificationService");
+
+router.get("/notifications/stats", requireAdmin, async (req, res) => {
+  try {
+    const stats = await notificationService.getSubscribersStats();
+    res.json({ success: true, stats });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/notifications/history", requireAdmin, async (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit, 10) || 50;
+    const history = await notificationService.getNotificationHistory(limit);
+    res.json({ success: true, history });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/notifications/subscribers", requireAdmin, async (req, res) => {
+  try {
+    const subscribers = await notificationService.getSubscribersList({
+      page: req.query.page,
+      limit: req.query.limit,
+      category: req.query.category
+    });
+    res.json({ success: true, subscribers });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete("/notifications/subscribers", requireAdmin, async (req, res) => {
+  try {
+    const { endpoint } = req.body || {};
+    if (!endpoint) return res.status(400).json({ success: false, message: "Subscriber endpoint is required." });
+    const result = await notificationService.deleteSubscription(endpoint);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/notifications/send", requireAdmin, async (req, res) => {
+  try {
+    const { title, message, url, image, category, targetAudience, userId, sentBy } = req.body || {};
+    if (!title || !message) {
+      return res.status(400).json({ success: false, message: "Notification title and message are required." });
+    }
+    const result = await notificationService.sendPushNotification({
+      title,
+      message,
+      url,
+      image,
+      category: category || "website",
+      targetAudience: targetAudience || "all",
+      userId,
+      sentBy: sentBy || req.admin?.email || "DR.MEDEX Medical Operations Admin"
+    });
+    res.json(result);
+  } catch (err) {
+    const status = String(err.message || "").includes("Duplicate broadcast") ? 429 : 400;
+    res.status(status).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/notifications/retry/:notificationId", requireAdmin, async (req, res) => {
+  try {
+    const result = await notificationService.retryFailedNotification(req.params.notificationId);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
   }
 });
 

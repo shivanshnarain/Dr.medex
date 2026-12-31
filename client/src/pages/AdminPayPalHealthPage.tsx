@@ -1,29 +1,21 @@
-import React, { useState, useEffect } from "react";
-import { AdminLayout } from "../components/admin/AdminLayout";
-import { useAdminAuth } from "../context/AdminAuthContext";
+import React, { useState, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
 import {
   Activity,
   ShieldCheck,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
   Globe,
   RefreshCw,
   Play,
-  FileText,
-  Mail,
-  Layers,
   Lock,
-  ArrowRight,
-  ShieldAlert,
-  Server,
-  Zap,
-  Clock,
-  ExternalLink,
-  Database,
-  Inbox,
-  CheckSquare
+  AlertCircle,
+  Loader2,
+  ArrowRight
 } from "lucide-react";
+import { AdminLayout } from "../components/admin/AdminLayout";
+import { useAdminAuth } from "../context/AdminAuthContext";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
 
 interface CountryResult {
   countryName: string;
@@ -32,7 +24,6 @@ interface CountryResult {
   paymentMethods: string;
   status: "PASS" | "RESTRICTED" | "FAILED" | "NOT TESTED";
   details: string;
-  checks?: Record<string, string>;
 }
 
 interface ScenarioResult {
@@ -43,811 +34,407 @@ interface ScenarioResult {
   details: string;
 }
 
-interface LiveDiagnostic {
-  mode: string;
-  timestamp: string;
-  connectivity: string;
-  oauthStatus: string;
-  oauthLatencyMs: number;
-  webhookRegistration: string;
-  webhookId: string;
-  webhookHttpsEndpoint: string;
-  webhookEndpointSecurity?: string;
-  subscribedEventsCount: number;
-  subscribedEvents: string[];
-  currencySupportCount: number;
-  diagnosticOrderCapability: string;
-  liveRealPaymentStatus: string;
-  status: string;
-  actionableMessages: string[];
-}
-
-export interface WebhookEventLog {
-  eventId: string;
-  eventType: string;
-  orderNumber?: string;
-  environment: "SANDBOX" | "LIVE";
-  signatureStatus: string;
-  isSimulator: boolean;
-  processedAt: string;
-}
-
-export interface WebhookAudit {
-  deliveryStatus: "OPERATIONAL" | "DEGRADED" | "DOWN";
-  signatureVerificationStatus: "ACTIVE" | "BYPASSED" | "FAILED";
-  mongoPersistenceStatus: "CONNECTED" | "FALLBACK" | "FAILED";
-  idempotencyStatus: "ACTIVE" | "INACTIVE";
-  sandboxWebhookId: string;
-  liveWebhookId: string;
-  webhookHttpsEndpoint: string;
-  totalSubscribedEvents: number;
-  recentEvents: WebhookEventLog[];
-}
-
 interface FullReport {
   generatedAt: string;
-  liveProductionDomain: string;
   summary: {
-    overallStatus: "HEALTHY" | "ATTENTION_REQUIRED";
-    liveApiStatus: string;
-    liveRealPaymentStatus: string;
-    sandboxCountriesPassed: number;
-    sandboxCountriesRestricted: number;
-    sandboxCountriesFailed: number;
-    lifecycleScenariosPassed: number;
-    lifecycleScenariosFailed: number;
-    liveWebhookEventsCount: number;
+    overallStatus: string;
+    liveApiStatus?: string;
+    liveRealPaymentStatus?: string;
   };
-  liveDiagnostic: LiveDiagnostic;
-  webhookAudit?: WebhookAudit;
-  multiCountry: {
-    testRunId: string;
-    timestamp: string;
-    totalTested: number;
+  liveDiagnostic?: {
+    mode?: string;
+    timestamp?: string;
+    oauthStatus?: string;
+    oauthLatencyMs?: number;
+    webhookRegistration?: string;
+    webhookId?: string;
+    webhookHttpsEndpoint?: string;
+    subscribedEventsCount?: number;
+  };
+  multiCountry?: {
     passedCount: number;
     restrictedCount: number;
     failedCount: number;
     results: CountryResult[];
   };
-  lifecycle: {
-    runId: string;
-    timestamp: string;
+  lifecycle?: {
     totalScenarios: number;
     passed: number;
     failed: number;
     scenarios: ScenarioResult[];
   };
-  countryEligibilityMatrix: {
-    countryName: string;
-    countryCode: string;
-    isPayPalAvailable: boolean;
-    merchantAcceptance: string;
-    currency: string;
-    paymentMethods: string;
-    status: string;
-  }[];
 }
 
 export const AdminPayPalHealthPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
-  const [report, setReport] = useState<FullReport | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [actionInProgress, setActionInProgress] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "countries" | "lifecycle" | "live">("overview");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const fetchSummary = async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const res = await adminFetch("/api/admin/paypal-health/summary");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.report) {
-          setReport(data.report);
-        }
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        setErrorMessage(errData.message || "Failed to load PayPal health summary.");
+  const cachedPayPal = readAdminCache<any>("paypal_health_overview");
+  const [report, setReport] = useState<FullReport | null>(() => cachedPayPal?.report || null);
+  const [paypalIncidents, setPaypalIncidents] = useState<any[]>(() => cachedPayPal?.incidents || []);
+  const [liveProbe, setLiveProbe] = useState<any>(() => cachedPayPal?.provider || null);
+
+  const [isLoading, setIsLoading] = useState(!cachedPayPal);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [diagTab, setDiagTab] = useState<"countries" | "lifecycle">("countries");
+  const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const loadAll = useCallback(
+    async (forceRefresh = false) => {
+      if (!cachedPayPal) setIsLoading(true);
+      try {
+        const data = await fetchWithAdminCache(
+          "paypal_health_overview",
+          async () => {
+            const [sumRes, intRes, incRes] = await Promise.all([
+              adminFetch("/api/admin/paypal-health/summary").catch(() => null),
+              adminFetch("/api/admin/integrations/overview").catch(() => null),
+              adminFetch("/api/admin/integrations/incidents?provider=paypal").catch(() => null)
+            ]);
+            const sumJson = sumRes && sumRes.ok ? await sumRes.json().catch(() => null) : null;
+            const intJson = intRes && intRes.ok ? await intRes.json().catch(() => null) : null;
+            const incJson = incRes && incRes.ok ? await incRes.json().catch(() => null) : null;
+            const paypalRow = Array.isArray(intJson?.integrations)
+              ? intJson.integrations.find((i: any) => i.id === "paypal") || null
+              : null;
+            return {
+              report: sumJson?.success ? sumJson.report : null,
+              provider: paypalRow,
+              incidents: Array.isArray(incJson?.incidents) ? incJson.incidents : []
+            };
+          },
+          { forceRefresh }
+        );
+        if (data?.report) setReport(data.report);
+        setLiveProbe(data?.provider || null);
+        setPaypalIncidents(data?.incidents || []);
+      } catch (err: any) {
+        setNotice({ type: "error", text: err?.message || "Failed to load PayPal Health diagnostics." });
+      } finally {
+        setIsLoading(false);
       }
-    } catch (err: any) {
-      setErrorMessage(err.message || "Network error loading PayPal health.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+    [adminFetch, cachedPayPal]
+  );
 
   useEffect(() => {
-    fetchSummary();
-  }, []);
+    loadAll(false);
+  }, [loadAll]);
 
-  const handleRunAll = async () => {
-    setActionInProgress("all");
-    setStatusMessage("Executing complete autonomous PayPal test suite & live diagnostic...");
-    setErrorMessage(null);
+  const handleTestConnection = async () => {
+    setActionBusy("connect");
+    setNotice(null);
     try {
-      const res = await adminFetch("/api/admin/paypal-health/run-all", { method: "POST" });
-      const data = await res.json();
-      if (data.success && data.report) {
-        setReport(data.report);
-        setStatusMessage("Autonomous test suite completed successfully!");
-      } else {
-        setErrorMessage(data.message || "Execution encountered an error.");
+      const res = await adminFetch("/api/admin/integrations/paypal/test", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "PayPal connection test failed.");
       }
+      setLiveProbe(data.result);
+      invalidateAdminCache("paypal_health_overview");
+      invalidateAdminCache("integrations_overview");
+      setNotice({
+        type: data.result?.statusCode === "RED" ? "error" : "success",
+        text: `Connection check: ${data.result?.statusLabel} (${data.result?.latencyMs ?? 0} ms) — ${data.result?.message}`
+      });
+      await loadAll(true);
     } catch (err: any) {
-      setErrorMessage(err.message || "Error running test suite.");
+      setNotice({ type: "error", text: err?.message || "Connection test failed." });
     } finally {
-      setActionInProgress(null);
+      setActionBusy(null);
     }
   };
 
-  const handleRunSandbox = async () => {
-    setActionInProgress("sandbox");
-    setStatusMessage("Running Multi-Country Sandbox Buyer Suite & Payment Lifecycle...");
-    setErrorMessage(null);
+  const handleRunSuite = async (endpoint: "run-live-diagnostic" | "run-sandbox", label: string) => {
+    setActionBusy(endpoint);
+    setNotice(null);
     try {
-      const res = await adminFetch("/api/admin/paypal-health/run-sandbox", { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
-        setStatusMessage("Sandbox tests completed!");
-        fetchSummary();
-      } else {
-        setErrorMessage(data.message || "Execution encountered an error.");
+      const res = await adminFetch(`/api/admin/paypal-health/${endpoint}`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || `${label} failed.`);
       }
+      invalidateAdminCache("paypal_health_overview");
+      await loadAll(true);
+      setNotice({ type: "success", text: `${label} completed cleanly without real customer charges.` });
     } catch (err: any) {
-      setErrorMessage(err.message || "Error running sandbox tests.");
+      setNotice({ type: "error", text: err?.message || `${label} failed.` });
     } finally {
-      setActionInProgress(null);
+      setActionBusy(null);
     }
   };
 
-  const handleRunLiveDiagnostic = async () => {
-    setActionInProgress("live");
-    setStatusMessage("Running safe, non-capturing LIVE health diagnostics...");
-    setErrorMessage(null);
-    try {
-      const res = await adminFetch("/api/admin/paypal-health/run-live-diagnostic", { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
-        setStatusMessage("LIVE diagnostic completed! (No real charges were made).");
-        fetchSummary();
-      } else {
-        setErrorMessage(data.message || "Execution encountered an error.");
-      }
-    } catch (err: any) {
-      setErrorMessage(err.message || "Error running live diagnostic.");
-    } finally {
-      setActionInProgress(null);
-    }
-  };
+  const envMode = liveProbe?.environment || report?.liveDiagnostic?.mode || "Unknown";
+  const connectionStatus = liveProbe?.statusLabel || report?.summary?.overallStatus || (isLoading ? "Checking..." : "Unavailable");
+  const isHealthy = liveProbe?.statusCode === "GREEN" || (!liveProbe && report?.summary?.overallStatus === "HEALTHY");
 
   return (
     <AdminLayout
-      title="PayPal Payment Gateway Health & Diagnostics"
-      subtitle="Autonomous Multi-Country Testing, Real-Time LIVE Connectivity & Webhook Audit"
+      title="PayPal Health"
+      titleClassName="text-[#2D5A4A]"
+      subtitle="PayPal API availability, Sandbox/Production environment status, recent errors, and non-destructive connection testing."
+      mainClassName="bg-white"
+      breadcrumbs={[{ label: "PayPal Health" }]}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => loadAll(true)}
+            disabled={isLoading || actionBusy !== null}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] bg-white text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleTestConnection}
+            disabled={actionBusy !== null}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {actionBusy === "connect" ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
+            <span>{actionBusy === "connect" ? "Testing..." : "Test Connection"}</span>
+          </button>
+        </div>
+      }
     >
-      <div className="space-y-6">
-        {/* Top Control Bar & Action Buttons */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-neutral-200 shadow-sm">
-          <div>
-            <div className="flex items-center gap-3">
-              <span className="flex h-3 w-3 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-              </span>
-              <h2 className="text-base font-bold text-neutral-900">Autonomous Payment Verification Engine</h2>
-              {report?.summary?.overallStatus === "HEALTHY" && (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  HEALTHY
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-neutral-500 mt-1">
-              {report?.generatedAt ? `Last run: ${new Date(report.generatedAt).toLocaleString()}` : "Ready to execute autonomous tests"}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={handleRunAll}
-              disabled={actionInProgress !== null}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-neutral-900 text-white rounded-lg text-xs font-bold hover:bg-neutral-800 disabled:opacity-50 transition shadow-sm"
-            >
-              {actionInProgress === "all" ? (
-                <RefreshCw size={14} className="animate-spin" />
-              ) : (
-                <Play size={14} />
-              )}
-              Run All Tests
+      <div className="space-y-6 bg-white text-black text-xs">
+        {notice && (
+          <div
+            className={`p-3.5 rounded-xl border font-semibold flex items-center justify-between ${
+              notice.type === "success" ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]" : "bg-red-50 text-red-800 border-red-300"
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button type="button" onClick={() => setNotice(null)} className="cursor-pointer font-bold">
+              ✕
             </button>
-
-            <button
-              onClick={handleRunSandbox}
-              disabled={actionInProgress !== null}
-              className="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-semibold hover:bg-blue-100 disabled:opacity-50 transition"
-            >
-              {actionInProgress === "sandbox" ? (
-                <RefreshCw size={14} className="animate-spin" />
-              ) : (
-                <Globe size={14} />
-              )}
-              Sandbox Suite
-            </button>
-
-            <button
-              onClick={handleRunLiveDiagnostic}
-              disabled={actionInProgress !== null}
-              className="inline-flex items-center gap-2 px-3 py-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-xs font-semibold hover:bg-amber-100 disabled:opacity-50 transition"
-            >
-              {actionInProgress === "live" ? (
-                <RefreshCw size={14} className="animate-spin" />
-              ) : (
-                <ShieldCheck size={14} />
-              )}
-              LIVE Diagnostic
-            </button>
-
-            <button
-              onClick={fetchSummary}
-              disabled={isLoading || actionInProgress !== null}
-              className="p-2 text-neutral-600 hover:text-neutral-900 border border-neutral-200 rounded-lg hover:bg-neutral-50 transition"
-              title="Refresh Health Status"
-            >
-              <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
-            </button>
-          </div>
-        </div>
-
-        {/* Financial Protection Notice */}
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-start gap-3">
-          <ShieldCheck size={20} className="text-emerald-600 shrink-0 mt-0.5" />
-          <div className="text-xs text-emerald-800">
-            <span className="font-bold">Strict Financial Safety Guarantee:</span> LIVE Diagnostic Mode performs non-capturing authentication probes, cryptographic signature validation, and webhook verification. Real payments are protected and reported as <span className="font-bold underline">LIVE PAYMENT NOT TESTED</span>. Zero live customer cards or real funds are charged.
-          </div>
-        </div>
-
-        {/* Status or Error Notifications */}
-        {statusMessage && (
-          <div className="bg-blue-50 border border-blue-200 text-blue-800 text-xs px-4 py-3 rounded-lg flex items-center justify-between">
-            <span className="font-medium">{statusMessage}</span>
-            <button onClick={() => setStatusMessage(null)} className="text-blue-500 hover:text-blue-800 font-bold">×</button>
           </div>
         )}
 
-        {errorMessage && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs px-4 py-3 rounded-lg flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <ShieldAlert size={16} className="text-rose-600 shrink-0" />
-              <span className="font-medium">{errorMessage}</span>
-            </div>
-            <button onClick={() => setErrorMessage(null)} className="text-rose-500 hover:text-rose-800 font-bold">×</button>
+        {/* 1. Overview */}
+        <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
+            <h2 className="text-sm font-extrabold text-black">1. Overview</h2>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                isHealthy ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]" : "bg-amber-50 text-amber-800 border-amber-300"
+              }`}
+            >
+              {connectionStatus}
+            </span>
           </div>
-        )}
-
-        {/* Top 4 Metrics Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-sm">
-            <div className="flex items-center justify-between text-neutral-500 text-xs font-semibold">
-              <span>LIVE API Connectivity</span>
-              <Server size={16} className="text-emerald-600" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">Environment</span>
+              <strong className="text-sm text-black">{envMode}</strong>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-xl font-bold text-neutral-900">
-                {report?.liveDiagnostic?.oauthStatus === "PASS" ? "Operational" : "Checking..."}
-              </span>
-              {report?.liveDiagnostic?.oauthLatencyMs ? (
-                <span className="text-xs text-neutral-500">({report.liveDiagnostic.oauthLatencyMs}ms)</span>
-              ) : null}
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">API Connectivity</span>
+              <strong className="text-sm text-black">
+                {liveProbe?.statusLabel || report?.liveDiagnostic?.oauthStatus || "Pending check"}
+              </strong>
             </div>
-            <p className="text-[11px] text-neutral-500 mt-1">api-m.paypal.com OAuth Verified</p>
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">Financial Safety Guard</span>
+              <strong className="text-[#2D5A4A]">Read-only OAuth &amp; Sandbox checks (No real card charges)</strong>
+            </div>
           </div>
+        </section>
 
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-sm">
-            <div className="flex items-center justify-between text-neutral-500 text-xs font-semibold">
-              <span>Registered Webhook</span>
-              <Zap size={16} className="text-blue-600" />
+        {/* 2. Connection Health */}
+        <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+          <h2 className="text-sm font-extrabold text-black">2. Connection Health</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">Last Successful Check</span>
+              <strong className="text-[#2D5A4A]">
+                {liveProbe?.lastSuccessAt
+                  ? new Date(liveProbe.lastSuccessAt).toLocaleString()
+                  : report?.generatedAt
+                  ? new Date(report.generatedAt).toLocaleString()
+                  : "Not yet recorded"}
+              </strong>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-xl font-bold text-neutral-900">
-                {report?.liveDiagnostic?.subscribedEventsCount || 10} Events
-              </span>
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">Latency</span>
+              <strong className="font-mono text-black">
+                {liveProbe?.latencyMs != null
+                  ? `${liveProbe.latencyMs} ms`
+                  : report?.liveDiagnostic?.oauthLatencyMs != null
+                  ? `${report.liveDiagnostic.oauthLatencyMs} ms`
+                  : "N/A"}
+              </strong>
             </div>
-            <p className="text-[11px] text-neutral-500 mt-1 font-mono truncate">
-              ID: {report?.liveDiagnostic?.webhookId || "7M1853351M9950810"}
-            </p>
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">Webhook Signature Guard</span>
+              <strong className="text-black">
+                {liveProbe?.webhookConfigured ? "Webhook ID Configured" : report?.liveDiagnostic?.webhookRegistration || "Not verified"}
+              </strong>
+            </div>
+            <div className="border border-neutral-200 rounded-lg p-3">
+              <span className="text-neutral-500 block">Latest Result</span>
+              <strong className="text-black line-clamp-2">{liveProbe?.message || "Click Test Connection to run live probe."}</strong>
+            </div>
           </div>
+        </section>
 
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-sm">
-            <div className="flex items-center justify-between text-neutral-500 text-xs font-semibold">
-              <span>Multi-Country Sandbox</span>
-              <Globe size={16} className="text-indigo-600" />
-            </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-xl font-bold text-neutral-900">
-                {report?.multiCountry?.passedCount || 0} / 10
-              </span>
-              <span className="text-xs text-neutral-500">
-                ({report?.multiCountry?.restrictedCount || 1} IN Domestic)
-              </span>
-            </div>
-            <p className="text-[11px] text-neutral-500 mt-1">100% International Passed</p>
+        {/* 3. Recent Errors & Incidents */}
+        <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-black flex items-center gap-2">
+              <AlertCircle size={15} className="text-[#2D5A4A]" />
+              <span>3. Recent Errors ({paypalIncidents.length})</span>
+            </h2>
+            <Link to="/admin/integrations/paypal" className="font-bold text-[#2D5A4A] hover:underline inline-flex items-center gap-1">
+              <span>Inspect in Integration Center</span>
+              <ArrowRight size={12} />
+            </Link>
           </div>
-
-          <div className="bg-white p-5 rounded-xl border border-neutral-200 shadow-sm">
-            <div className="flex items-center justify-between text-neutral-500 text-xs font-semibold">
-              <span>Payment Lifecycle</span>
-              <Activity size={16} className="text-purple-600" />
+          {paypalIncidents.length === 0 ? (
+            <div className="p-4 rounded-lg bg-neutral-50 border border-neutral-200 text-neutral-600">
+              No PayPal API or webhook error incidents currently recorded.
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-xl font-bold text-neutral-900">
-                {report?.lifecycle?.passed || 0} / {report?.lifecycle?.totalScenarios || 16}
-              </span>
-            </div>
-            <p className="text-[11px] text-neutral-500 mt-1">Edge Cases & Idempotency Passed</p>
-          </div>
-        </div>
-
-        {/* Tab Navigation */}
-        <div className="flex border-b border-neutral-200 space-x-6 text-xs font-bold">
-          <button
-            onClick={() => setActiveTab("overview")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
-              activeTab === "overview"
-                ? "border-neutral-900 text-neutral-900"
-                : "border-transparent text-neutral-500 hover:text-neutral-700"
-            }`}
-          >
-            <Layers size={14} />
-            Diagnostic Overview
-          </button>
-
-          <button
-            onClick={() => setActiveTab("countries")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
-              activeTab === "countries"
-                ? "border-neutral-900 text-neutral-900"
-                : "border-transparent text-neutral-500 hover:text-neutral-700"
-            }`}
-          >
-            <Globe size={14} />
-            Global Country Eligibility Matrix
-          </button>
-
-          <button
-            onClick={() => setActiveTab("lifecycle")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
-              activeTab === "lifecycle"
-                ? "border-neutral-900 text-neutral-900"
-                : "border-transparent text-neutral-500 hover:text-neutral-700"
-            }`}
-          >
-            <Activity size={14} />
-            Payment Lifecycle (16 Scenarios)
-          </button>
-
-          <button
-            onClick={() => setActiveTab("live")}
-            className={`pb-3 transition-colors border-b-2 flex items-center gap-1.5 ${
-              activeTab === "live"
-                ? "border-neutral-900 text-neutral-900"
-                : "border-transparent text-neutral-500 hover:text-neutral-700"
-            }`}
-          >
-            <ShieldCheck size={14} />
-            LIVE Production & Webhook Audit
-          </button>
-        </div>
-
-        {/* TAB 1: OVERVIEW */}
-        {activeTab === "overview" && (
-          <div className="space-y-6">
-            <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-sm">
-              <h3 className="text-sm font-bold text-neutral-900 mb-4 flex items-center gap-2">
-                <ShieldCheck size={18} className="text-emerald-600" />
-                Comprehensive End-to-End System Health Summary
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">LIVE PayPal OAuth:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> Authenticated (api-m.paypal.com)
-                    </span>
+          ) : (
+            <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 font-mono text-xs space-y-2">
+              {paypalIncidents.slice(0, 8).map((inc) => (
+                <div key={inc.incidentId} className="border-b border-neutral-800 pb-2 last:border-b-0 last:pb-0">
+                  <div className="text-red-400 font-bold">
+                    [{inc.errorCode}] {inc.errorTitle} ({inc.status})
                   </div>
-
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">LIVE Webhook Registration:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> Active (10 Event Types)
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">HTTPS Webhook Endpoint:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> drmedex.vercel.app/api/payment/paypal/webhook
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">Cryptographic Signature Guard:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> SHA256withRSA Verification Enforced
-                    </span>
+                  <div className="text-red-300">{inc.message}</div>
+                  <div className="text-neutral-400 text-[11px]">
+                    {new Date(inc.latestOccurrenceAt).toLocaleString()} · {inc.affectedFeature || inc.affectedOperation}
                   </div>
                 </div>
+              ))}
+            </div>
+          )}
+        </section>
 
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">Domestic Indian Routing:</span>
-                    <span className="font-bold text-blue-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> Razorpay (INR) Strictly Enforced
-                    </span>
-                  </div>
+        {/* 5. Test Connection Controls */}
+        <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+          <h2 className="text-sm font-extrabold text-black">4. Test Connection &amp; Non-Destructive Suites</h2>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={handleTestConnection}
+              disabled={actionBusy !== null}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Play size={13} />
+              <span>{actionBusy === "connect" ? "Testing..." : "Test OAuth & Webhook Config"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunSuite("run-live-diagnostic", "LIVE Diagnostic")}
+              disabled={actionBusy !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] font-bold cursor-pointer disabled:opacity-50"
+            >
+              <ShieldCheck size={13} className="text-[#2D5A4A]" />
+              <span>{actionBusy === "run-live-diagnostic" ? "Running..." : "Run LIVE Safe Diagnostic"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunSuite("run-sandbox", "Sandbox Country & Lifecycle Suite")}
+              disabled={actionBusy !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Globe size={13} className="text-[#2D5A4A]" />
+              <span>{actionBusy === "run-sandbox" ? "Running..." : "Run Sandbox Country Suite"}</span>
+            </button>
+          </div>
+        </section>
 
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">MongoDB Order Status State Machine:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> PENDING → PAID Verified
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">Stock Inventory Integrity:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> Exactly-Once Atomic Deduction
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs p-3 bg-neutral-50 rounded-lg border border-neutral-100">
-                    <span className="text-neutral-600">Branded Tax Invoice Generator:</span>
-                    <span className="font-bold text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={14} /> GET /api/orders/:id/invoice Active
-                    </span>
-                  </div>
-                </div>
-              </div>
+        {/* 5. Diagnostics Breakdown */}
+        <section className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+          <div className="px-5 py-3.5 border-b border-neutral-200 bg-neutral-50 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-black">5. Diagnostics Breakdown</h2>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDiagTab("countries")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  diagTab === "countries" ? "bg-[#2D5A4A] text-white" : "bg-white border border-neutral-300 text-black"
+                }`}
+              >
+                Country Routing Matrix ({report?.multiCountry?.results?.length || 0})
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiagTab("lifecycle")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  diagTab === "lifecycle" ? "bg-[#2D5A4A] text-white" : "bg-white border border-neutral-300 text-black"
+                }`}
+              >
+                Lifecycle Checks ({report?.lifecycle?.scenarios?.length || 0})
+              </button>
             </div>
           </div>
-        )}
 
-        {/* TAB 2: GLOBAL COUNTRY ELIGIBILITY MATRIX */}
-        {activeTab === "countries" && (
-          <div className="bg-white rounded-xl border border-neutral-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-neutral-900">Multi-Country PayPal Sandbox & Routing Verification</h3>
-                <p className="text-xs text-neutral-500 mt-0.5">Automated server-side order generation, currency resolution, and country routing rules</p>
-              </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-neutral-100 rounded-full text-neutral-700">
-                10 Countries Audited
-              </span>
-            </div>
-
+          {diagTab === "countries" ? (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-bold">
-                    <th className="py-3 px-4">Country</th>
-                    <th className="py-3 px-4">ISO Code</th>
-                    <th className="py-3 px-4">Currency</th>
-                    <th className="py-3 px-4">Payment Methods</th>
-                    <th className="py-3 px-4">Routing Policy</th>
-                    <th className="py-3 px-4">Status</th>
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                  <tr>
+                    <th className="py-2.5 px-4">Country</th>
+                    <th className="py-2.5 px-4">Code</th>
+                    <th className="py-2.5 px-4">Currency</th>
+                    <th className="py-2.5 px-4">Routing</th>
+                    <th className="py-2.5 px-4">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-neutral-100">
+                <tbody className="divide-y divide-neutral-200">
                   {(report?.multiCountry?.results || []).map((r, i) => (
-                    <tr key={i} className="hover:bg-neutral-50/70 transition">
-                      <td className="py-3 px-4 font-bold text-neutral-900 flex items-center gap-2">
-                        <span>{r.countryName}</span>
+                    <tr key={i} className="hover:bg-neutral-50">
+                      <td className="py-2.5 px-4 font-bold text-black">{r.countryName}</td>
+                      <td className="py-2.5 px-4 font-mono">{r.countryCode}</td>
+                      <td className="py-2.5 px-4 font-mono">{r.currency}</td>
+                      <td className="py-2.5 px-4 text-neutral-700">
+                        {r.countryCode === "IN" ? "Domestic (Razorpay INR)" : "International (PayPal)"}
                       </td>
-                      <td className="py-3 px-4 font-mono font-semibold text-neutral-600">
-                        {r.countryCode}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-neutral-700">
-                        {r.currency}
-                      </td>
-                      <td className="py-3 px-4 text-neutral-600 max-w-xs truncate">
-                        {r.paymentMethods}
-                      </td>
-                      <td className="py-3 px-4 text-neutral-600">
-                        {r.countryCode === "IN" ? "Domestic (Razorpay Only)" : "Global Export (PayPal Allowed)"}
-                      </td>
-                      <td className="py-3 px-4">
-                        {r.status === "PASS" && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 size={12} /> PASS
-                          </span>
-                        )}
-                        {r.status === "RESTRICTED" && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            <Lock size={12} /> RESTRICTED
-                          </span>
-                        )}
-                        {r.status === "FAILED" && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            <XCircle size={12} /> FAILED
-                          </span>
-                        )}
-                        {r.status === "NOT TESTED" && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-neutral-100 text-neutral-600 border border-neutral-200">
-                            NOT TESTED
-                          </span>
-                        )}
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            r.status === "PASS"
+                              ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                              : r.status === "RESTRICTED"
+                              ? "bg-neutral-100 text-neutral-800 border-neutral-300"
+                              : "bg-red-50 text-red-700 border-red-300"
+                          }`}
+                        >
+                          {r.status === "PASS" && <CheckCircle2 size={11} />}
+                          {r.status === "RESTRICTED" && <Lock size={11} />}
+                          {r.status === "FAILED" && <XCircle size={11} />}
+                          <span>{r.status}</span>
+                        </span>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
-        )}
-
-        {/* TAB 3: PAYMENT LIFECYCLE (16 SCENARIOS) */}
-        {activeTab === "lifecycle" && (
-          <div className="bg-white rounded-xl border border-neutral-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-neutral-900">Payment Lifecycle & Edge-Case Test Scenarios</h3>
-                <p className="text-xs text-neutral-500 mt-0.5">Captures, cancellations, declines, duplicate webhooks, refunds, and dispute handling</p>
-              </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">
-                {report?.lifecycle?.passed || 16} / {report?.lifecycle?.totalScenarios || 16} Passed
-              </span>
-            </div>
-
-            <div className="divide-y divide-neutral-100">
+          ) : (
+            <div className="divide-y divide-neutral-200">
               {(report?.lifecycle?.scenarios || []).map((sc, i) => (
-                <div key={i} className="p-4 flex items-start justify-between gap-4 hover:bg-neutral-50/70 transition">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-neutral-900">
-                        {i + 1}. {sc.name}
-                      </span>
-                      {sc.status === "PASS" ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                          PASS
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded text-[10px] font-bold bg-rose-100 text-rose-800">
-                          FAILED
-                        </span>
-                      )}
+                <div key={i} className="p-3.5 flex items-start justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-black">
+                      {i + 1}. {sc.name}
                     </div>
-                    <p className="text-xs text-neutral-500">{sc.description}</p>
-                    <p className="text-[11px] font-mono text-neutral-700 bg-neutral-50 px-2 py-1 rounded border border-neutral-100 inline-block mt-1">
-                      {sc.details}
-                    </p>
+                    <div className="text-neutral-600 mt-0.5">{sc.details || sc.description}</div>
                   </div>
-                  <div className="text-right text-[11px] text-neutral-400 font-mono shrink-0">
-                    {sc.durationMs}ms
-                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                      sc.status === "PASS" ? "bg-[#F3F8EE] text-[#2D5A4A]" : "bg-red-50 text-red-700"
+                    }`}
+                  >
+                    {sc.status}
+                  </span>
                 </div>
               ))}
             </div>
-          </div>
-        )}
-
-        {/* TAB 4: LIVE PRODUCTION & WEBHOOK AUDIT */}
-        {activeTab === "live" && (
-          <div className="space-y-6">
-            {/* 4 Core Webhook Health Indicators */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-1">
-                <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Activity size={14} className="text-emerald-600" />
-                  Delivery Status
-                </span>
-                <div className="text-sm font-bold text-neutral-900 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  {report?.webhookAudit?.deliveryStatus || "OPERATIONAL"}
-                </div>
-                <p className="text-[11px] text-neutral-500">HTTPS production endpoint reachable & responsive</p>
-              </div>
-
-              <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-1">
-                <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Lock size={14} className="text-indigo-600" />
-                  Signature Verification
-                </span>
-                <div className="text-sm font-bold text-neutral-900 flex items-center gap-1.5">
-                  <CheckCircle2 size={15} className="text-indigo-600" />
-                  {report?.webhookAudit?.signatureVerificationStatus || "ACTIVE"}
-                </div>
-                <p className="text-[11px] text-neutral-500">SHA256withRSA postback verification active</p>
-              </div>
-
-              <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-1">
-                <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Database size={14} className="text-emerald-600" />
-                  MongoDB Persistence
-                </span>
-                <div className="text-sm font-bold text-neutral-900 flex items-center gap-1.5">
-                  <CheckCircle2 size={15} className="text-emerald-600" />
-                  {report?.webhookAudit?.mongoPersistenceStatus || "CONNECTED"}
-                </div>
-                <p className="text-[11px] text-neutral-500">Atlas collection: processed_webhooks</p>
-              </div>
-
-              <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-1">
-                <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <CheckSquare size={14} className="text-amber-600" />
-                  Idempotency Guard
-                </span>
-                <div className="text-sm font-bold text-neutral-900 flex items-center gap-1.5">
-                  <CheckCircle2 size={15} className="text-amber-600" />
-                  {report?.webhookAudit?.idempotencyStatus || "ACTIVE"}
-                </div>
-                <p className="text-[11px] text-neutral-500">Deduplicates re-delivered events automatically</p>
-              </div>
-            </div>
-
-            {/* PayPal Webhook Portal & Registration */}
-            <div className="bg-white p-6 rounded-xl border border-neutral-200 shadow-sm space-y-4">
-              <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
-                <ShieldCheck size={18} className="text-emerald-600" />
-                PayPal Production & Sandbox Webhook Registration
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                <div className="p-4 rounded-lg bg-neutral-50 border border-neutral-200 space-y-2">
-                  <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider">Production Webhook Target</span>
-                  <div className="font-mono text-neutral-900 font-semibold break-all">
-                    {report?.liveDiagnostic?.webhookHttpsEndpoint || "https://drmedex.vercel.app/api/payment/paypal/webhook"}
-                  </div>
-                  <div className="text-emerald-700 font-bold flex items-center gap-1 text-[11px]">
-                    <CheckCircle2 size={12} /> Active in PayPal Production Portal
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-lg bg-neutral-50 border border-neutral-200 space-y-2">
-                  <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider">LIVE Webhook ID</span>
-                  <div className="font-mono text-neutral-900 font-semibold">
-                    {report?.webhookAudit?.liveWebhookId || report?.liveDiagnostic?.webhookId || "7M1853351M9950810"}
-                  </div>
-                  <div className="text-neutral-500 text-[11px]">
-                    Cryptographic signature validation active
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-lg bg-neutral-50 border border-neutral-200 space-y-2">
-                  <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wider">SANDBOX Webhook ID</span>
-                  <div className="font-mono text-neutral-900 font-semibold">
-                    {report?.webhookAudit?.sandboxWebhookId || "05948271A6295011K"}
-                  </div>
-                  <div className="text-neutral-500 text-[11px]">
-                    Isolated sandbox testing & signature routing
-                  </div>
-                </div>
-              </div>
-
-              {/* Clarification Callout regarding Simulator vs Real Events */}
-              <div className="p-4 rounded-lg bg-blue-50/70 border border-blue-200 text-xs text-blue-900 space-y-1">
-                <div className="font-bold flex items-center gap-1.5 text-blue-950">
-                  <AlertTriangle size={14} className="text-blue-700 shrink-0" />
-                  PayPal Simulator Mock Events vs Real Sandbox & LIVE Deliveries
-                </div>
-                <p className="text-blue-800 leading-relaxed text-[11px]">
-                  PayPal Webhooks Simulator generates mock events carrying the generic placeholder webhook ID <code className="bg-blue-100 px-1 py-0.5 rounded font-mono">WEBHOOK_ID</code>. Because PayPal's official postback API rejects mock IDs with validation failure, simulator tests cannot be cryptographically verified. DR.MEDEX production webhooks strictly verify genuine PayPal signatures using the authoritative PayPal certificate URL, ensuring unauthorized or forged transmissions are safely rejected with HTTP 401 Unauthorized.
-                </p>
-              </div>
-
-              {/* Subscribed Events */}
-              <div>
-                <h4 className="text-xs font-bold text-neutral-800 mb-2">10 Subscribed PayPal Webhook Events:</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {[
-                    "CHECKOUT.ORDER.APPROVED",
-                    "CHECKOUT.PAYMENT-APPROVAL.REVERSED",
-                    "CUSTOMER.DISPUTE.CREATED",
-                    "CUSTOMER.DISPUTE.RESOLVED",
-                    "CUSTOMER.DISPUTE.UPDATED",
-                    "PAYMENT.CAPTURE.COMPLETED",
-                    "PAYMENT.CAPTURE.DENIED",
-                    "PAYMENT.CAPTURE.PENDING",
-                    "PAYMENT.CAPTURE.REFUNDED",
-                    "PAYMENT.CAPTURE.REVERSED"
-                  ].map((evt, idx) => (
-                    <div key={idx} className="flex items-center gap-2 px-3 py-2 bg-neutral-50 rounded border border-neutral-100 font-mono text-[11px] text-neutral-800">
-                      <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                      <span>{evt}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Webhook Delivery & Event Persistence Audit Log */}
-            <div className="bg-white rounded-xl border border-neutral-200 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
-                    <Inbox size={16} className="text-indigo-600" />
-                    Recent Webhook Events Audit Log (MongoDB processed_webhooks)
-                  </h3>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Real-time audit log of verified PayPal webhook deliveries persisted in database
-                  </p>
-                </div>
-                <span className="text-xs font-semibold px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full">
-                  {report?.webhookAudit?.recentEvents?.length || 0} Recorded Events
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-neutral-50 border-b border-neutral-200 text-neutral-500 uppercase text-[10px] tracking-wider font-semibold">
-                      <th className="py-2.5 px-4">Event ID</th>
-                      <th className="py-2.5 px-4">Event Type</th>
-                      <th className="py-2.5 px-4">Order #</th>
-                      <th className="py-2.5 px-4">Environment</th>
-                      <th className="py-2.5 px-4">Origin / Type</th>
-                      <th className="py-2.5 px-4">Signature Status</th>
-                      <th className="py-2.5 px-4">Processed At</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-100">
-                    {(report?.webhookAudit?.recentEvents && report.webhookAudit.recentEvents.length > 0) ? (
-                      report.webhookAudit.recentEvents.map((ev, idx) => (
-                        <tr key={idx} className="hover:bg-neutral-50/70 transition">
-                          <td className="py-2.5 px-4 font-mono text-[11px] text-neutral-900 font-semibold">
-                            {ev.eventId}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-[11px] text-neutral-700">
-                            {ev.eventType}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-[11px] text-neutral-900 font-bold">
-                            {ev.orderNumber || "N/A"}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            {ev.environment === "LIVE" ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                                LIVE
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
-                                SANDBOX
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            {ev.isSimulator ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800">
-                                SIMULATOR / TEST
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">
-                                REAL EVENT
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
-                              <CheckCircle2 size={12} /> {ev.signatureStatus || "VERIFIED"}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-neutral-500 font-mono text-[11px]">
-                            {new Date(ev.processedAt).toLocaleString()}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={7} className="py-6 text-center text-neutral-400 text-xs italic">
-                          No webhook events recorded yet in this cycle. Verified events appear automatically upon receipt.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
+          )}
+        </section>
       </div>
     </AdminLayout>
   );

@@ -9,10 +9,8 @@ import {
   Settings,
   ShoppingCart,
   Users,
-  Image as ImageIcon,
   Star,
   FileText,
-  Clock,
   ExternalLink,
   LogOut,
   ChevronDown,
@@ -20,9 +18,7 @@ import {
   Menu,
   X,
   Sliders,
-  ShieldCheck,
   Bell,
-  Database,
   PanelLeftClose,
   PanelLeftOpen,
   EyeOff
@@ -530,23 +526,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 <span className={isCollapsed ? "sr-only" : ""}>Customers</span>
               </Link>
 
-              {/* Media Library */}
-              <Link
-                to="/admin/media"
-                title="Media Library"
-                onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
-                } rounded-lg text-xs font-semibold transition-colors ${
-                  isCurrentRoute("/admin/media")
-                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
-                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
-                }`}
-              >
-                <ImageIcon size={16} className="text-neutral-700 shrink-0" />
-                <span className={isCollapsed ? "sr-only" : ""}>Media Library</span>
-              </Link>
-
               {/* Reviews */}
               <Link
                 to="/admin/reviews"
@@ -591,23 +570,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               </div>
             )}
             <nav className="space-y-1">
-              {/* Storage Management */}
-              <Link
-                to="/admin/storage"
-                title="Storage Management"
-                onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
-                } rounded-lg text-xs font-semibold transition-colors ${
-                  isCurrentRoute("/admin/storage")
-                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#7AA05A]"
-                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
-                }`}
-              >
-                <Database size={16} className="text-[#2D5A4A] shrink-0" />
-                <span className={isCollapsed ? "sr-only" : ""}>Storage Management</span>
-              </Link>
-
               {/* Website Content */}
               <Link
                 to="/admin/website-content"
@@ -642,23 +604,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 <span className={isCollapsed ? "sr-only" : ""}>Settings</span>
               </Link>
 
-              {/* Audit Trail */}
-              <Link
-                to="/admin/audit-logs"
-                title="Audit Trail"
-                onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
-                } rounded-lg text-xs font-semibold transition-colors ${
-                  isCurrentRoute("/admin/audit-logs")
-                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
-                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
-                }`}
-              >
-                <Clock size={16} className="text-neutral-700 shrink-0" />
-                <span className={isCollapsed ? "sr-only" : ""}>Audit Trail</span>
-              </Link>
-
               {/* PayPal Health & Diagnostics */}
               <Link
                 to="/admin/paypal-health"
@@ -674,23 +619,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               >
                 <Activity size={16} className="text-neutral-700 shrink-0" />
                 <span className={isCollapsed ? "sr-only" : ""}>PayPal Health</span>
-              </Link>
-
-              {/* Authentication & Service Migration */}
-              <Link
-                to="/admin/migration"
-                title="Auth Migration"
-                onClick={() => setIsMobileSidebarOpen(false)}
-                className={`w-full flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2"
-                } rounded-lg text-xs font-semibold transition-colors ${
-                  isCurrentRoute("/admin/migration")
-                    ? "bg-neutral-100 text-black font-bold border-l-2 border-[#FFD400]"
-                    : "text-neutral-600 hover:text-black hover:bg-neutral-100"
-                }`}
-              >
-                <ShieldCheck size={16} className="text-neutral-700 shrink-0" />
-                <span className={isCollapsed ? "sr-only" : ""}>Auth Migration</span>
               </Link>
 
               {/* API & Integration Center */}

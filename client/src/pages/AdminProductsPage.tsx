@@ -35,6 +35,14 @@ import {
   clearProductsCache,
   invalidateProductCaches
 } from "../services/productService";
+import {
+  readAdminCache,
+  writeAdminCache,
+  invalidateAdminCache,
+  fetchWithAdminCache,
+  getAdminCacheTimestamp,
+  DEFAULT_ADMIN_CACHE_TTL_MS
+} from "../lib/adminDataCache";
 import { detectImageExtension } from "../lib/zipBuilder";
 
 const ADMIN_PRODUCTS_CACHE_KEY = "drmedex_admin_products_cache_v3";
@@ -57,6 +65,10 @@ function dedupeProductsById(list: Product[]): Product[] {
 }
 
 function readAdminProductsCache(): Product[] {
+  const mem = readAdminCache<any>("products_all");
+  if (mem && Array.isArray(mem.products) && mem.products.length > 0) {
+    return dedupeProductsById(mem.products);
+  }
   try {
     localStorage.removeItem(LEGACY_ADMIN_PRODUCTS_CACHE_KEY);
     const raw = localStorage.getItem(ADMIN_PRODUCTS_CACHE_KEY);
@@ -70,6 +82,9 @@ function readAdminProductsCache(): Product[] {
 }
 
 function writeAdminProductsCache(list: Product[], authoritative = true): void {
+  const deduped = dedupeProductsById(list);
+  writeAdminCache("products_all", { success: true, products: deduped, authoritative });
+  invalidateAdminCache("dashboard_overview");
   try {
     localStorage.removeItem(LEGACY_ADMIN_PRODUCTS_CACHE_KEY);
     localStorage.setItem(
@@ -78,7 +93,7 @@ function writeAdminProductsCache(list: Product[], authoritative = true): void {
         version: 3,
         authoritative,
         syncedAt: new Date().toISOString(),
-        products: dedupeProductsById(list)
+        products: deduped
       })
     );
   } catch {}
@@ -90,13 +105,21 @@ export const AdminProductsPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const lastAuthoritativeSourceRef = useRef<"mongodb" | "fallback" | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const initialCachedProducts = useMemo(() => readAdminProductsCache(), []);
+  const [products, setProducts] = useState<Product[]>(initialCachedProducts);
+  const lastAuthoritativeSourceRef = useRef<"mongodb" | "fallback" | null>(
+    initialCachedProducts.length > 0 ? "mongodb" : null
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => {
+    const ts = getAdminCacheTimestamp("products_all");
+    return ts ? new Date(ts).toISOString() : null;
+  });
   const [categories, setCategories] = useState<Category[]>(() => {
+    const cachedCats = readAdminCache<Category[]>("categories_all");
+    if (Array.isArray(cachedCats) && cachedCats.length > 0) return cachedCats;
     return fallbackCategories && fallbackCategories.length > 0 ? (fallbackCategories as Category[]) : [];
   });
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(initialCachedProducts.length === 0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const isFetchingProductsRef = useRef(false);
   const categoryScrollRef = useRef<HTMLDivElement>(null);
@@ -392,51 +415,78 @@ export const AdminProductsPage: React.FC = () => {
 
   const fetchProducts = async (isManualRefresh = false) => {
     if (isFetchingProductsRef.current || isRefreshing) return;
-    isFetchingProductsRef.current = true;
-    setIsLoading(true);
-    setIsRefreshing(true);
-    try {
-      const cacheBuster = `_t=${Date.now()}&refresh=1`;
-      const statusParam = selectedStatus === "ARCHIVED" ? "&status=ARCHIVED" : "";
-      const url = `/api/admin/products?limit=1000${statusParam}&${cacheBuster}`;
-      const catUrl = getApiUrl(`/api/categories?includeInactive=true&${cacheBuster}`);
 
-      let [prodRes, catRes] = await Promise.all([
-        adminFetch(url),
-        fetch(catUrl)
-      ]);
-
-      // Automatic single cold-start retry on initial load if first request fails
-      if (!isManualRefresh && !prodRes.ok) {
-        await new Promise((r) => setTimeout(r, 450));
-        prodRes = await adminFetch(`/api/admin/products?limit=1000${statusParam}&_t=${Date.now()}&refresh=1`);
+    // If not a manual refresh and we already have fresh cached catalogue data, avoid redundant DB fetch
+    if (!isManualRefresh && selectedStatus !== "ARCHIVED") {
+      const freshCached = readAdminCache<any>("products_all", DEFAULT_ADMIN_CACHE_TTL_MS);
+      const freshCats = readAdminCache<Category[]>("categories_all", DEFAULT_ADMIN_CACHE_TTL_MS);
+      if (freshCached && Array.isArray(freshCached.products) && freshCached.products.length > 0) {
+        if (products.length === 0) {
+          setProducts(dedupeProductsById(freshCached.products));
+        }
+        if (Array.isArray(freshCats) && freshCats.length > 0) {
+          setCategories(freshCats);
+        }
+        setIsLoading(false);
+        return;
       }
+    }
+
+    isFetchingProductsRef.current = true;
+    // Never replace visible cached rows with a full-page loading screen
+    if (products.length === 0) setIsLoading(true);
+    if (isManualRefresh) setIsRefreshing(true);
+
+    try {
+      const statusParam = selectedStatus === "ARCHIVED" ? "&status=ARCHIVED" : "";
+      const cacheKey = selectedStatus === "ARCHIVED" ? "products_archived" : "products_all";
+
+      const [pData, cData] = await Promise.all([
+        fetchWithAdminCache(
+          cacheKey,
+          async () => {
+            const url = `/api/admin/products?limit=1000${statusParam}${isManualRefresh ? `&_t=${Date.now()}&refresh=1` : ""}`;
+            let prodRes = await adminFetch(url);
+            if (!isManualRefresh && !prodRes.ok) {
+              await new Promise((r) => setTimeout(r, 400));
+              prodRes = await adminFetch(`/api/admin/products?limit=1000${statusParam}&refresh=1`);
+            }
+            if (!prodRes.ok) {
+              throw new Error(`HTTP ${prodRes.status}`);
+            }
+            return prodRes.json();
+          },
+          { forceRefresh: isManualRefresh }
+        ).catch((err) => ({ success: false, error: err?.message })),
+        fetchWithAdminCache(
+          "categories_all",
+          async () => {
+            const catRes = await fetch(getApiUrl(`/api/categories?includeInactive=true${isManualRefresh ? `&_t=${Date.now()}` : ""}`));
+            if (!catRes.ok) return null;
+            const json = await catRes.json();
+            return json?.success && Array.isArray(json.categories) ? json.categories : null;
+          },
+          { forceRefresh: isManualRefresh }
+        ).catch(() => null)
+      ]);
 
       let loadedFromLive = false;
       let loadedAuthoritative = false;
       let loadedProducts: Product[] = [];
       let responseSyncedAt: string | null = null;
 
-      if (prodRes.ok) {
-        try {
-          const pData = await prodRes.json();
-          if (pData && pData.success && Array.isArray(pData.products)) {
-            loadedProducts = dedupeProductsById(pData.products);
-            loadedAuthoritative = Boolean(pData.authoritative);
-            responseSyncedAt = pData.syncedAt || new Date().toISOString();
-            // Do not overwrite an already loaded authoritative MongoDB catalogue with a non-authoritative fallback snapshot
-            if (lastAuthoritativeSourceRef.current === "mongodb" && !loadedAuthoritative && products.length > 0) {
-              loadedFromLive = false;
-            } else {
-              loadedFromLive = true;
-              if (loadedAuthoritative) {
-                lastAuthoritativeSourceRef.current = "mongodb";
-                writeAdminProductsCache(loadedProducts, true);
-              }
-            }
+      if (pData && pData.success && Array.isArray(pData.products)) {
+        loadedProducts = dedupeProductsById(pData.products);
+        loadedAuthoritative = Boolean(pData.authoritative);
+        responseSyncedAt = pData.syncedAt || new Date().toISOString();
+        if (lastAuthoritativeSourceRef.current === "mongodb" && !loadedAuthoritative && products.length > 0) {
+          loadedFromLive = false;
+        } else {
+          loadedFromLive = true;
+          if (loadedAuthoritative) {
+            lastAuthoritativeSourceRef.current = "mongodb";
+            writeAdminProductsCache(loadedProducts, true);
           }
-        } catch (parseErr) {
-          console.warn("Error parsing products response:", parseErr);
         }
       }
 
@@ -444,15 +494,16 @@ export const AdminProductsPage: React.FC = () => {
         setProducts(loadedProducts);
         setLastSyncedAt(responseSyncedAt || new Date().toISOString());
         if (isManualRefresh) {
-          setBannerMessage({
-            text: `Refreshed catalogue: ${loadedProducts.length} products synced from ${loadedAuthoritative ? "authoritative database" : "backend"}.`,
-            type: "success"
-          });
+          setBannerMessage(null);
+          showToast(
+            "success",
+            `Synced ${loadedProducts.length} products from ${loadedAuthoritative ? "authoritative database" : "backend"}.`,
+            "Catalogue Refreshed"
+          );
         } else {
           setBannerMessage(null);
         }
       } else {
-        // Fallback ONLY if no verified products currently exist in memory
         if (products.length === 0) {
           loadedProducts = readAdminProductsCache();
           if (!loadedProducts.length) {
@@ -465,44 +516,32 @@ export const AdminProductsPage: React.FC = () => {
             setProducts(loadedProducts);
           }
         }
-        const statusMsg = !prodRes.ok ? `HTTP ${prodRes.status}` : "authoritative database synchronizing";
-        setBannerMessage({
-          text: isManualRefresh
-            ? `Refresh request encountered an issue (${statusMsg}). Preserving last verified ${products.length || loadedProducts.length} catalogue products.`
-            : `Backend product service synchronizing (${statusMsg}). Displaying last verified catalogue snapshot.`,
-          type: isManualRefresh ? "error" : "warning"
-        });
+        const statusMsg = pData?.error || "authoritative database synchronizing";
+        if (isManualRefresh) {
+          showToast("error", `Refresh failed (${statusMsg}). Preserving existing ${products.length || loadedProducts.length} products.`);
+        } else {
+          setBannerMessage({
+            text: `Backend product service synchronizing (${statusMsg}). Displaying last verified catalogue snapshot.`,
+            type: "warning"
+          });
+        }
       }
 
-      if (catRes.ok) {
-        try {
-          const cData = await catRes.json();
-          if (cData && cData.success && Array.isArray(cData.categories)) {
-            setCategories(cData.categories);
-          }
-        } catch {}
+      if (Array.isArray(cData) && cData.length > 0) {
+        setCategories(cData);
       } else if (categories.length === 0 && fallbackCategories && fallbackCategories.length > 0) {
         setCategories(fallbackCategories);
       }
     } catch (e: any) {
       console.error("Products load error:", e);
-      // DO NOT silently wipe or replace existing valid products on error!
-      if (products.length === 0) {
-        let loadedProducts = readAdminProductsCache();
-        if (!loadedProducts.length) {
-          const fbProducts = await getFallbackProducts();
-          if (fbProducts && fbProducts.length > 0) {
-            loadedProducts = dedupeProductsById(fbProducts);
-          }
-        }
-        if (loadedProducts.length > 0) {
-          setProducts(loadedProducts);
-        }
+      if (isManualRefresh) {
+        showToast("error", `Refresh error: ${e.message || "Failed to load"}. Existing data preserved.`);
+      } else {
+        setBannerMessage({
+          text: `Error contacting server: ${e.message || "Failed to load"}. Existing verified catalogue data preserved.`,
+          type: "error"
+        });
       }
-      setBannerMessage({
-        text: `Error contacting server: ${e.message || "Failed to load"}. Existing verified catalogue data preserved.`,
-        type: "error"
-      });
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -1396,8 +1435,8 @@ export const AdminProductsPage: React.FC = () => {
         <tr>
           <td colSpan={6} className="py-16 text-center text-neutral-500 text-xs">
             <div className="flex flex-col items-center justify-center gap-2">
-              <RefreshCw size={20} className="animate-spin text-black" />
-              <span>Loading authoritative product catalogue...</span>
+              <RefreshCw size={20} className="animate-spin text-[#2D5A4A]" />
+              <span>Loading products...</span>
             </div>
           </td>
         </tr>
@@ -2045,14 +2084,12 @@ export const AdminProductsPage: React.FC = () => {
           <span className="text-[10px] font-mono text-neutral-500 hidden md:inline">
             {lastSyncedAt
               ? `Synced ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-              : isLoading
-              ? "Loading DB..."
               : ""}
           </span>
-          {/* Refresh Button with Loading Spinner & Duplicate Guard */}
+          {/* Refresh Button with Loading Spinner Only on Refresh */}
           <button
             type="button"
-            disabled={isRefreshing || isLoading}
+            disabled={isRefreshing}
             onClick={() => fetchProducts(true)}
             className="px-3.5 py-1.5 bg-white border border-neutral-300 hover:border-black text-neutral-800 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             title="Fetch latest products, counts, status values, and review statuses from backend"

@@ -193,6 +193,8 @@ async function ensureIndexes() {
     await db.collection(ORDERS_COLLECTION).createIndex({ "customer.email": 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ "payment.paypalOrderId": 1 });
     await db.collection(ORDERS_COLLECTION).createIndex({ "payment.razorpayOrderId": 1 });
+    await db.collection(ORDERS_COLLECTION).createIndex({ orderStatus: 1, "payment.status": 1, createdAt: -1 });
+    await db.collection(ORDERS_COLLECTION).createIndex({ createdAt: -1 });
     await db.collection(ADDRESSES_COLLECTION).createIndex({ userId: 1 });
     indexesEnsured = true;
   } catch (err) {
@@ -1502,7 +1504,17 @@ async function deleteCustomerAddress(userId, addressId) {
 /**
  * Admin: Get all orders with search, status filters, and pagination
  */
-async function getAllOrdersAdmin({ search = "", status = "", paymentStatus = "", page = 1, limit = 20, includeArchived = false } = {}) {
+async function getAllOrdersAdmin({
+  search = "",
+  status = "",
+  paymentStatus = "",
+  dateFrom = "",
+  dateTo = "",
+  sortBy = "newest",
+  page = 1,
+  limit = 20,
+  includeArchived = false
+} = {}) {
   await ensureIndexes();
   let orders = [];
 
@@ -1515,24 +1527,44 @@ async function getAllOrdersAdmin({ search = "", status = "", paymentStatus = "",
       query.isArchived = { $ne: true };
     }
 
+    const andClauses = [];
     if (status && status !== "ALL") {
-      query.$or = [{ orderStatus: status }, { status: status }];
+      andClauses.push({ $or: [{ orderStatus: status }, { status: status }] });
     }
 
     if (paymentStatus && paymentStatus !== "ALL") {
-      query["payment.status"] = paymentStatus;
+      andClauses.push({ "payment.status": paymentStatus });
     }
 
     if (search && search.trim()) {
       const qClean = search.trim();
       const regex = new RegExp(qClean, "i");
-      query.$or = [
-        { orderNumber: regex },
-        { "customer.fullName": regex },
-        { "customer.email": regex },
-        { "customer.phone": regex },
-        { "shippingAddress.city": regex }
-      ];
+      andClauses.push({
+        $or: [
+          { orderNumber: regex },
+          { "customer.fullName": regex },
+          { "customer.email": regex },
+          { "customer.phone": regex },
+          { "shippingAddress.city": regex }
+        ]
+      });
+    }
+
+    if (dateFrom || dateTo) {
+      const dateFilter = {};
+      if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(String(dateFrom).trim())) {
+        dateFilter.$gte = `${String(dateFrom).trim()}T00:00:00.000Z`;
+      }
+      if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(String(dateTo).trim())) {
+        dateFilter.$lte = `${String(dateTo).trim()}T23:59:59.999Z`;
+      }
+      if (Object.keys(dateFilter).length > 0) {
+        andClauses.push({ createdAt: dateFilter });
+      }
+    }
+
+    if (andClauses.length > 0) {
+      query.$and = andClauses;
     }
 
     orders = await db.collection(ORDERS_COLLECTION).find(query).sort({ createdAt: -1 }).toArray();
@@ -1545,6 +1577,9 @@ async function getAllOrdersAdmin({ search = "", status = "", paymentStatus = "",
     if (!includeArchived && o.isArchived) return false;
     if (status && status !== "ALL" && o.orderStatus !== status && o.status !== status) return false;
     if (paymentStatus && paymentStatus !== "ALL" && o.payment?.status !== paymentStatus) return false;
+    const dStr = String(o.createdAt || "").slice(0, 10);
+    if (dateFrom && dStr && dStr < String(dateFrom).trim()) return false;
+    if (dateTo && dStr && dStr > String(dateTo).trim()) return false;
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
       const match = (o.orderNumber || "").toLowerCase().includes(q) ||
@@ -1561,7 +1596,12 @@ async function getAllOrdersAdmin({ search = "", status = "", paymentStatus = "",
     if (o && o.orderNumber) map.set(o.orderNumber, o);
   });
 
-  const allList = Array.from(map.values()).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  const allList = Array.from(map.values()).sort((a, b) => {
+    if (sortBy === "oldest") return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
+    if (sortBy === "highestTotal") return Number(b.pricing?.grandTotal || 0) - Number(a.pricing?.grandTotal || 0);
+    if (sortBy === "lowestTotal") return Number(a.pricing?.grandTotal || 0) - Number(b.pricing?.grandTotal || 0);
+    return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+  });
 
   const total = allList.length;
   const startIndex = (page - 1) * limit;
@@ -1647,7 +1687,7 @@ async function updateOrderStatusAdmin(orderNumber, newStatus, adminUser = "Admin
 /**
  * Admin: Update payment status with audit logging
  */
-async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser = "Admin", note = "") {
+async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser = "Admin", note = "", verificationProof = null) {
   await ensureIndexes();
   const validPaymentStatuses = ["PENDING", "PAID", "FAILED", "CANCELLED", "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"];
   const cleanStatus = (newPaymentStatus || "").toUpperCase();
@@ -1657,6 +1697,27 @@ async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser
 
   const order = await getOrder(orderNumber);
   if (!order) throw new Error(`Order #${orderNumber} not found.`);
+
+  // Enforce payment verification rule: never mark an unverified order PAID without gateway verification/transaction ID
+  if (cleanStatus === "PAID") {
+    const p = order.payment || {};
+    const hasVerifiedProof = Boolean(
+      p.razorpayPaymentId ||
+        p.paypalCaptureId ||
+        p.transactionId ||
+        p.gatewayTransactionId ||
+        p.verificationStatus === "VERIFIED" ||
+        (verificationProof && String(verificationProof).trim().length >= 4)
+    );
+    if (!hasVerifiedProof) {
+      throw new Error(
+        `Cannot mark Order #${orderNumber} as PAID without verified payment gateway proof or transaction reference.`
+      );
+    }
+    if (verificationProof && !p.gatewayTransactionId) {
+      order.payment = { ...p, gatewayTransactionId: String(verificationProof).trim() };
+    }
+  }
 
   const oldPaymentStatus = order.payment?.status || "PENDING";
   const now = new Date().toISOString();

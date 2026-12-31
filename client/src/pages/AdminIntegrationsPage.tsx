@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Database,
   Download,
   ExternalLink,
   Loader2,
@@ -14,13 +15,16 @@ import {
   Mail,
   RefreshCw,
   Search,
+  ShieldCheck,
   Terminal,
+  Trash2,
   X,
   XCircle
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { ProviderBrandLogo } from "../components/admin/ProviderBrandLogo";
 import { useAdminAuth } from "../context/AdminAuthContext";
+import { readAdminCache, fetchWithAdminCache, writeAdminCache } from "../lib/adminDataCache";
 
 type StatusCode = "GREEN" | "YELLOW" | "RED" | "GREY" | "BLUE";
 type MainTabKey = "overview" | "incidents" | "maintenance" | "support";
@@ -202,14 +206,25 @@ export const AdminIntegrationsPage: React.FC = () => {
   const activeTab: MainTabKey =
     rawTab === "incidents" || rawTab === "maintenance" || rawTab === "support" ? rawTab : "overview";
 
-  const [data, setData] = useState<OverviewPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<OverviewPayload | null>(() =>
+    readAdminCache<OverviewPayload>("integrations_overview")
+  );
+  const [loading, setLoading] = useState(!readAdminCache<OverviewPayload>("integrations_overview"));
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [runningAll, setRunningAll] = useState(false);
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
   const [verifyingIncidentId, setVerifyingIncidentId] = useState<string | null>(null);
   const [resolvingIncidentId, setResolvingIncidentId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Consolidated Auth Migration & Cloudinary Storage state (used inside provider detail views)
+  const [authMigStatus, setAuthMigStatus] = useState<any>(() => readAdminCache<any>("auth_migration_status"));
+  const [authMigBusy, setAuthMigBusy] = useState<string | null>(null);
+  const [storageSummary, setStorageSummary] = useState<any>(() => readAdminCache<any>("storage_summary"));
+  const [orphanReport, setOrphanReport] = useState<{ scanned?: number; orphans?: any[] } | null>(null);
+  const [scanningOrphans, setScanningOrphans] = useState(false);
+  const [deletingOrphans, setDeletingOrphans] = useState(false);
 
   // Dedicated provider test result
   const [liveTestResult, setLiveTestResult] = useState<{
@@ -249,25 +264,163 @@ export const AdminIntegrationsPage: React.FC = () => {
     setTimeout(() => setToast(null), 4500);
   };
 
-  const fetchOverview = useCallback(async () => {
-    try {
-      setErrorBanner(null);
-      const res = await adminFetch("/api/admin/integrations/overview");
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.message || "Failed to load API & Integration Center data.");
+  const fetchOverview = useCallback(
+    async (forceRefresh = false) => {
+      try {
+        setErrorBanner(null);
+        if (forceRefresh) setIsRefreshing(true);
+        else if (!readAdminCache<OverviewPayload>("integrations_overview")) setLoading(true);
+        const json = await fetchWithAdminCache<OverviewPayload>(
+          "integrations_overview",
+          async () => {
+            const res = await adminFetch("/api/admin/integrations/overview");
+            const body = await res.json();
+            if (!res.ok || !body.success) {
+              throw new Error(body.message || "Failed to load API & Integration Center data.");
+            }
+            return body;
+          },
+          { forceRefresh }
+        );
+        setData(json);
+        if (forceRefresh) showToast("Integration health telemetry refreshed.");
+      } catch (err: any) {
+        setErrorBanner(err.message || "Unable to fetch API & Integration Center data.");
+      } finally {
+        setLoading(false);
+        setIsRefreshing(false);
       }
-      setData(json);
-    } catch (err: any) {
-      setErrorBanner(err.message || "Unable to fetch API & Integration Center data.");
-    } finally {
-      setLoading(false);
-    }
-  }, [adminFetch]);
+    },
+    [adminFetch]
+  );
+
+  const loadProviderSubTools = useCallback(
+    async (pid?: string) => {
+      if (pid === "supabase" || pid === "firebase_auth") {
+        try {
+          const st = await fetchWithAdminCache("auth_migration_status", async () => {
+            const res = await adminFetch("/api/admin/auth-migration/status");
+            if (!res.ok) return null;
+            return res.json();
+          });
+          if (st) setAuthMigStatus(st);
+        } catch {
+          // non-fatal
+        }
+      } else if (pid === "cloudinary") {
+        try {
+          const sum = await fetchWithAdminCache("storage_summary", async () => {
+            const res = await adminFetch("/api/admin/storage/summary");
+            if (!res.ok) return null;
+            return res.json();
+          });
+          if (sum) setStorageSummary(sum);
+        } catch {
+          // non-fatal
+        }
+      }
+    },
+    [adminFetch]
+  );
 
   useEffect(() => {
-    fetchOverview();
+    fetchOverview(false);
   }, [fetchOverview]);
+
+  useEffect(() => {
+    if (providerId) loadProviderSubTools(providerId);
+  }, [providerId, loadProviderSubTools]);
+
+  const handleAuthMigrationAction = async (
+    action: "dry_run" | "test_emails" | "rollback_supabase" | "auto" | "force_firebase"
+  ) => {
+    try {
+      setAuthMigBusy(action);
+      setErrorBanner(null);
+      if (action === "dry_run") {
+        const res = await adminFetch("/api/admin/auth-migration/migrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dryRun: true, provisionInFirebase: false })
+        });
+        const j = await res.json();
+        showToast(
+          `Dry-run complete: ${j.processedCount ?? 0} checked, ${j.migratedCount ?? 0} mapped, ${j.failedCount ?? 0} failed.`
+        );
+      } else if (action === "test_emails") {
+        const res = await adminFetch("/api/admin/auth-migration/test-emails", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const j = await res.json();
+        showToast(j.success ? "Email action templates verified." : j.message || "Email verification completed with warnings.");
+      } else {
+        const res = await adminFetch("/api/admin/auth-migration/mode", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: action })
+        });
+        const j = await res.json();
+        if (!res.ok || j.success === false) {
+          throw new Error(j.message || "Mode change rejected due to active blockers.");
+        }
+        setAuthMigStatus(j);
+        writeAdminCache("auth_migration_status", j);
+        showToast(`Authentication mode updated to ${action}.`);
+        return;
+      }
+      const stRes = await adminFetch("/api/admin/auth-migration/status?refresh=1");
+      if (stRes.ok) {
+        const stJson = await stRes.json();
+        setAuthMigStatus(stJson);
+        writeAdminCache("auth_migration_status", stJson);
+      }
+    } catch (err: any) {
+      setErrorBanner(err.message || "Auth migration operation failed.");
+    } finally {
+      setAuthMigBusy(null);
+    }
+  };
+
+  const handleScanOrphans = async () => {
+    try {
+      setScanningOrphans(true);
+      setErrorBanner(null);
+      const res = await adminFetch("/api/admin/storage/orphaned-assets");
+      const j = await res.json();
+      if (!res.ok || !j.success) throw new Error(j.message || "Failed to scan Cloudinary assets.");
+      setOrphanReport({ scanned: j.totalScanned ?? j.scanned ?? 0, orphans: j.orphans || j.orphanedAssets || [] });
+      showToast(`Scanned Cloudinary assets: ${(j.orphans || j.orphanedAssets || []).length} orphan(s) detected.`);
+    } catch (err: any) {
+      setErrorBanner(err.message || "Orphan scan failed.");
+    } finally {
+      setScanningOrphans(false);
+    }
+  };
+
+  const handleDeleteAllOrphans = async () => {
+    const list = orphanReport?.orphans || [];
+    if (list.length === 0) return;
+    try {
+      setDeletingOrphans(true);
+      setErrorBanner(null);
+      const publicIds = list.map((o: any) => o.publicId || o.public_id).filter(Boolean);
+      const res = await adminFetch("/api/admin/storage/delete-orphans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicIds, confirmed: true })
+      });
+      const j = await res.json();
+      if (!res.ok || !j.success) throw new Error(j.message || "Failed to remove orphaned assets.");
+      setOrphanReport({ scanned: orphanReport?.scanned || 0, orphans: [] });
+      showToast(`Cleaned ${publicIds.length} orphaned Cloudinary asset(s).`);
+    } catch (err: any) {
+      setErrorBanner(err.message || "Orphan cleanup failed.");
+    } finally {
+      setDeletingOrphans(false);
+    }
+  };
 
   const handleTestAll = async () => {
     try {
@@ -279,6 +432,7 @@ export const AdminIntegrationsPage: React.FC = () => {
         throw new Error(json.message || "Health check run failed.");
       }
       setData(json.overview);
+      writeAdminCache("integrations_overview", json.overview);
       showToast(
         `Checked ${json.overview?.counts?.total ?? 11} integrations in ${json.run?.durationMs ?? 0} ms.`
       );
@@ -314,6 +468,7 @@ export const AdminIntegrationsPage: React.FC = () => {
         throw new Error(json.message || `Connection test failed for ${targetId}`);
       }
       setData(json.overview);
+      writeAdminCache("integrations_overview", json.overview);
       const r = json.result as IntegrationItem;
       setLiveTestResult({
         providerId: targetId,
@@ -347,6 +502,7 @@ export const AdminIntegrationsPage: React.FC = () => {
         throw new Error(json.message || "Live verification probe failed.");
       }
       setData(json.overview);
+      writeAdminCache("integrations_overview", json.overview);
       showToast(
         `Verify (${inc.providerName}): ${json.result.statusLabel}${
           json.result.latencyMs != null ? ` (${json.result.latencyMs} ms)` : ""
@@ -829,6 +985,161 @@ export const AdminIntegrationsPage: React.FC = () => {
                 </section>
               </div>
 
+              {/* Consolidated Auth Cutover & Readiness Controls (Supabase / Firebase Auth) */}
+              {(selectedProvider.id === "supabase" || selectedProvider.id === "firebase_auth") && (
+                <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck size={17} className="text-[#2D5A4A]" />
+                      <h3 className="text-sm font-extrabold text-black">
+                        Authentication &amp; Migration Readiness
+                      </h3>
+                    </div>
+                    {authMigStatus?.cutover && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#F3F8EE] text-[#2D5A4A] border border-[#7AA05A]">
+                        Active Provider: {String(authMigStatus.cutover.activeProvider || "supabase").toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  {authMigStatus ? (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div className="border border-neutral-200 rounded-lg p-3">
+                          <span className="text-neutral-500 block">Readiness Score</span>
+                          <strong className="text-black font-mono text-base">
+                            {authMigStatus.readinessScore ?? 0}%
+                          </strong>
+                        </div>
+                        <div className="border border-neutral-200 rounded-lg p-3">
+                          <span className="text-neutral-500 block">Target Cutover (IST)</span>
+                          <strong className="text-black">20 Nov 2027 · 00:00 IST</strong>
+                          <span className="block text-[11px] text-neutral-500 mt-0.5">
+                            {authMigStatus.cutover?.countdown?.label || "Scheduled"}
+                          </span>
+                        </div>
+                        <div className="border border-neutral-200 rounded-lg p-3">
+                          <span className="text-neutral-500 block">Mapped Customers</span>
+                          <strong className="text-black font-mono">
+                            {authMigStatus.migrationProgress?.migratedCount ?? 0} /{" "}
+                            {authMigStatus.migrationProgress?.totalKnownCustomers ?? 0}
+                          </strong>
+                        </div>
+                      </div>
+                      {Array.isArray(authMigStatus.blockers) && authMigStatus.blockers.length > 0 && (
+                        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-800 space-y-1">
+                          <div className="font-bold">
+                            Active Blockers ({authMigStatus.blockers.length}) — Incomplete migration remains safely blocked:
+                          </div>
+                          {authMigStatus.blockers.map((b: any) => (
+                            <div key={b.id || b.label}>• {b.label}: {b.detail}</div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleAuthMigrationAction("dry_run")}
+                          disabled={authMigBusy !== null}
+                          className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#2D5A4A] text-xs font-bold text-black cursor-pointer disabled:opacity-50"
+                        >
+                          {authMigBusy === "dry_run" ? "Running Dry-Run..." : "Run Dry-Run Reconcile"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAuthMigrationAction("test_emails")}
+                          disabled={authMigBusy !== null}
+                          className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#2D5A4A] text-xs font-bold text-black cursor-pointer disabled:opacity-50"
+                        >
+                          {authMigBusy === "test_emails" ? "Testing..." : "Test Recovery Email Flow"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAuthMigrationAction("rollback_supabase")}
+                          disabled={authMigBusy !== null || authMigStatus.cutover?.mode === "rollback_supabase"}
+                          className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#2D5A4A] text-xs font-bold text-black cursor-pointer disabled:opacity-50"
+                        >
+                          Pin Supabase Auth
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAuthMigrationAction("auto")}
+                          disabled={authMigBusy !== null || authMigStatus.cutover?.mode === "auto"}
+                          className="px-3 py-1.5 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Scheduled Auto Cutover
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-neutral-600">Loading authentication migration telemetry...</p>
+                  )}
+                </section>
+              )}
+
+              {/* Consolidated Cloudinary Storage & Orphan Asset Diagnostics */}
+              {selectedProvider.id === "cloudinary" && (
+                <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Database size={17} className="text-[#2D5A4A]" />
+                      <h3 className="text-sm font-extrabold text-black">
+                        Cloudinary Media Storage &amp; Orphan Diagnostics
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleScanOrphans}
+                      disabled={scanningOrphans}
+                      className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#2D5A4A] text-xs font-bold text-black cursor-pointer disabled:opacity-50"
+                    >
+                      {scanningOrphans ? "Scanning Assets..." : "Scan Orphaned Assets"}
+                    </button>
+                  </div>
+                  {storageSummary && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Referenced Product Images</span>
+                        <strong className="text-black font-mono text-base">
+                          {storageSummary.productImageCount ?? storageSummary.referencedImages ?? "—"}
+                        </strong>
+                      </div>
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Cloudinary Stored Assets</span>
+                        <strong className="text-black font-mono text-base">
+                          {storageSummary.cloudinaryResources ?? storageSummary.totalStoredAssets ?? "—"}
+                        </strong>
+                      </div>
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Storage Footprint</span>
+                        <strong className="text-black font-mono text-base">
+                          {storageSummary.storageUsedHuman || (storageSummary.storageUsedMb != null ? `${storageSummary.storageUsedMb} MB` : "—")}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+                  {orphanReport && (
+                    <div className="border border-neutral-200 rounded-lg p-3 bg-neutral-50 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-black">
+                          Unreferenced Cloudinary assets detected: {orphanReport.orphans?.length ?? 0}
+                        </span>
+                        {(orphanReport.orphans?.length ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleDeleteAllOrphans}
+                            disabled={deletingOrphans}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 size={12} />
+                            <span>{deletingOrphans ? "Cleaning..." : "Confirm & Remove Orphans"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
               {/* E. View Maintenance History */}
               <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
                 <h3 className="text-sm font-extrabold text-black">View Maintenance History</h3>
@@ -885,12 +1196,12 @@ export const AdminIntegrationsPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-end gap-2.5">
           <button
             type="button"
-            onClick={fetchOverview}
-            disabled={loading || runningAll}
+            onClick={() => fetchOverview(true)}
+            disabled={loading || isRefreshing || runningAll}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-neutral-300 bg-white text-black text-xs font-bold hover:border-[#2D5A4A] transition cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            <span>Refresh</span>
+            <RefreshCw size={14} className={loading || isRefreshing ? "animate-spin" : ""} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
           </button>
           <button
             type="button"

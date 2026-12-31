@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, Link } from "react-router-dom";
-import { ShieldCheck, FileText, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 interface PolicyContent {
   title: string;
@@ -9,9 +9,34 @@ interface PolicyContent {
   sections: { heading: string; body: string }[];
 }
 
+interface PublishedPolicyOverride {
+  slug: string;
+  title: string;
+  subtitle: string;
+  content: string;
+  status: string;
+  updatedAt?: string | null;
+}
+
 export const PolicyPage: React.FC = () => {
   const location = useLocation();
   const path = location.pathname;
+  const [publishedOverrides, setPublishedOverrides] = useState<PublishedPolicyOverride[]>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch("/api/policies/pages")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (mounted && d?.success && Array.isArray(d.pages)) {
+          setPublishedOverrides(d.pages);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   let policy: PolicyContent = {
     title: "Privacy & Data Protection Policy",
@@ -28,12 +53,14 @@ export const PolicyPage: React.FC = () => {
       },
       {
         heading: "3. 256-Bit SSL Encryption",
-        body: "All financial transactions and tender submissions are safeguarded using 256-bit SSL encryption. Payment gateway integrations with Stripe and SWIFT international banking partners adhere to PCI-DSS Level 1 compliance."
+        body: "All financial transactions and tender submissions are safeguarded using 256-bit SSL encryption. Payment gateway integrations adhere to PCI-DSS Level 1 compliance."
       }
     ]
   };
 
+  let matchedSlug = "privacy-policy";
   if (path.includes("terms")) {
+    matchedSlug = "terms-conditions";
     policy = {
       title: "Terms & Conditions of Commercial Sale",
       subtitle: "Standard International Terms for Medical Technology Procurement",
@@ -54,6 +81,7 @@ export const PolicyPage: React.FC = () => {
       ]
     };
   } else if (path.includes("shipping")) {
+    matchedSlug = "shipping-policy";
     policy = {
       title: "International Air Freight & Shipping Policy",
       subtitle: "Export Packaging Standards, Air Freight Lead Times & Customs Documentation",
@@ -65,54 +93,89 @@ export const PolicyPage: React.FC = () => {
         },
         {
           heading: "2. Carrier Networks & Tracking",
-          body: "International consignments are routed via DHL Express, FedEx Medical Logistics, or bonded airline cargo. Air Waybill (AWB) tracking credentials are transmitted electronically within 24 hours of flight dispatch."
+          body: "International consignments are routed via international air express and cargo networks. Air Waybill (AWB) tracking credentials are transmitted electronically upon flight dispatch."
         },
         {
           heading: "3. Transit Lead Times",
-          body: "Average air express transit is 2–5 business days to North America, Europe, the Middle East, and South Asia. Shipments to Africa and remote island territories range between 5–8 business days."
+          body: "Average air express transit is 2–5 business days to North America, Europe, the Middle East, and South Asia, depending on customs clearance."
         }
       ]
     };
   } else if (path.includes("warranty")) {
+    matchedSlug = "warranty-policy";
     policy = {
-      title: "5-Year OEM Warranty & Replacement Policy",
+      title: "OEM Warranty & Replacement Policy",
       subtitle: "Comprehensive Manufacturer Coverage for Clinical Instruments",
       lastUpdated: "January 2026",
       sections: [
         {
-          heading: "1. Scope of 5-Year Coverage",
-          body: "DR.MEDEX provides a comprehensive 5-year OEM warranty on LED modules, structural articulation arms, generator circuit boards, and table hydraulic pumps against manufacturing defects."
+          heading: "1. Scope of Coverage",
+          body: "DR.MEDEX provides OEM warranty coverage on LED modules, structural articulation arms, generator circuit boards, and table hydraulic pumps against manufacturing defects as specified per unit documentation."
         },
         {
-          heading: "2. Rapid Spare Parts Dispatch",
-          body: "In the event of a component failure, replacement modules and sterile accessories are prioritized for air express dispatch within 48 hours to minimize operating theatre downtime."
+          heading: "2. Spare Parts Dispatch",
+          body: "In the event of a component failure, replacement modules and sterile accessories are prioritized for air express dispatch to minimize operating theatre downtime."
         },
         {
           heading: "3. Returns & Inspection Protocol",
-          body: "Clinical units eligible for return must be reported within 14 calendar days of delivery in original export crating. Returned units undergo cleanroom decontamination and engineering verification before credit release."
+          body: "Clinical units eligible for return must be reported within 14 calendar days of delivery in original export crating. Returned units undergo inspection before credit release."
         }
       ]
     };
   } else if (path.includes("payment")) {
+    matchedSlug = "payment-policy";
     policy = {
       title: "International Payment & Wire Policy",
-      subtitle: "Payment Gateways, Currency Conversion & SWIFT Remittance Guidelines",
+      subtitle: "Payment Gateways, Currency Conversion & Remittance Guidelines",
       lastUpdated: "January 2026",
       sections: [
         {
           heading: "1. Multi-Currency Settlement",
-          body: "Catalog prices are anchored to USD base rates and converted dynamically to your local currency. At the moment of order placement, the active exchange rate is snapshotted into your invoice record to guarantee payment finality."
+          body: "Catalog prices are converted dynamically to your local currency at verified rates. At checkout, the active exchange rate is snapshotted into your invoice record."
         },
         {
           heading: "2. Accepted Payment Instruments",
-          body: "We accept Visa, Mastercard, American Express via international secure checkout, PayPal, and institutional SWIFT / IBAN wire transfers for hospital purchase orders."
-        },
-        {
-          heading: "3. Institutional Purchase Orders (PO)",
-          body: "Accredited hospitals and governmental health ministries may request net-30 terms upon submission of formal credit references and tender contracts."
+          body: "We accept Visa, Mastercard, American Express via international secure checkout, PayPal Commerce, and Razorpay (India domestic INR / UPI)."
         }
       ]
     };
+  } else if (path.includes("cookie")) {
+    matchedSlug = "cookie-policy";
+    policy = {
+      title: "Cookie & Session Compliance Policy",
+      subtitle: "Essential Storefront Cart, Currency & Authentication Storage",
+      lastUpdated: "January 2026",
+      sections: [
+        {
+          heading: "1. Essential Functional Storage",
+          body: "We store local currency selection, active shopping cart state, and authenticated session tokens strictly for core e-commerce operation."
+        }
+      ]
+    };
+  }
+
+  // Apply live published CMS overrides from Website Content without inventing content
+  const override = publishedOverrides.find((o) => o.slug === matchedSlug && o.status === "published");
+  if (override) {
+    if (override.title?.trim()) policy.title = override.title.trim();
+    if (override.subtitle?.trim()) policy.subtitle = override.subtitle.trim();
+    if (override.updatedAt) {
+      const d = new Date(override.updatedAt);
+      if (!Number.isNaN(d.getTime())) policy.lastUpdated = d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    }
+    if (override.content && override.content.trim()) {
+      const paragraphs = override.content
+        .trim()
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (paragraphs.length > 0) {
+        policy.sections = paragraphs.map((p, i) => ({
+          heading: paragraphs.length > 1 ? `Section ${i + 1}` : "Policy Statement",
+          body: p
+        }));
+      }
+    }
   }
 
   return (
@@ -129,7 +192,7 @@ export const PolicyPage: React.FC = () => {
         <div className="bg-white rounded-xl border border-[#EAEAEA] p-8 sm:p-12 shadow-2xs space-y-8">
           <div className="space-y-2 border-b border-[#EAEAEA] pb-6">
             <span className="text-3xs font-extrabold uppercase tracking-wider text-[#1F7A4D]">
-              Legal & Compliance Framework
+              Legal &amp; Compliance Framework
             </span>
             <h1 className="text-2xl sm:text-3.5xl font-black text-[#111111] tracking-tight">
               {policy.title}
@@ -148,9 +211,9 @@ export const PolicyPage: React.FC = () => {
           </div>
 
           <div className="pt-6 border-t border-[#EAEAEA] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-neutral-500">
-            <span>Questions regarding compliance? Email: compliance@drmedex.com</span>
-            <a href="mailto:compliance@drmedex.com" className="font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors">
-              Email Legal Desk →
+            <span>Questions regarding compliance? Email: support@drmedex.com</span>
+            <a href="mailto:support@drmedex.com" className="font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors">
+              Email Support Desk →
             </a>
           </div>
         </div>

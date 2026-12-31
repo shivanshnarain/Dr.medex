@@ -289,11 +289,12 @@ async function getTargetedSubscriptions({ category = "website", targetAudience =
       // Category routing
       if (category === "marketing") {
         query["preferences.marketing"] = true;
-      } else if (category === "order") {
+      } else if (category === "order" || category === "shipping" || category === "account") {
         query["preferences.orderUpdates"] = { $ne: false };
       } else if (category === "support") {
         query["preferences.customerSupport"] = { $ne: false };
       } else {
+        // website, product, general
         query["preferences.websiteAnnouncements"] = { $ne: false };
       }
 
@@ -325,6 +326,8 @@ async function getTargetedSubscriptions({ category = "website", targetAudience =
   return subscriptions;
 }
 
+const recentBroadcastGuard = new Map();
+
 /**
  * Send a Web Push notification to targeted recipients
  */
@@ -343,16 +346,32 @@ async function sendPushNotification({
     throw new Error("Title and message are required for push notification.");
   }
 
+  const cleanTitle = String(title).trim().slice(0, 140);
+  const cleanMsg = String(message).trim().slice(0, 400);
+  const dupKey = `${cleanTitle}::${cleanMsg}::${category}::${targetAudience}::${userId || "all"}`;
+  const lastSentAt = recentBroadcastGuard.get(dupKey) || 0;
+  if (Date.now() - lastSentAt < 10000) {
+    throw new Error("Duplicate broadcast prevented: an identical notification was just dispatched within 10 seconds.");
+  }
+  recentBroadcastGuard.set(dupKey, Date.now());
+
   if (process.env.NODE_ENV === "test" || process.env.DRMEDEX_TEST_RUN === "true") {
-    return { success: true, sent: 0, failed: 0, unsubscribed: 0, testMode: true };
+    return {
+      success: true,
+      deliveryStatus: "Accepted (Test Mode)",
+      sent: 0,
+      failed: 0,
+      unsubscribed: 0,
+      testMode: true
+    };
   }
 
   initVapidKeys();
 
   const payload = JSON.stringify({
-    title,
-    message,
-    body: message,
+    title: cleanTitle,
+    message: cleanMsg,
+    body: cleanMsg,
     url: url || "/",
     icon: icon || "/icons/drmedex-push-icon.png",
     image: image || null,
@@ -367,6 +386,7 @@ async function sendPushNotification({
   let failed = 0;
   let unsubscribed = 0;
   const expiredEndpoints = [];
+  const failedTargets = [];
 
   for (const target of targets) {
     const pushSub = {
@@ -375,8 +395,13 @@ async function sendPushNotification({
     };
 
     try {
-      await webPush.sendNotification(pushSub, payload);
-      sent++;
+      const pushRes = await webPush.sendNotification(pushSub, payload);
+      if (pushRes && pushRes.statusCode >= 200 && pushRes.statusCode < 300) {
+        sent++;
+      } else {
+        failed++;
+        failedTargets.push({ endpoint: target.endpoint, reason: `HTTP ${pushRes?.statusCode || "UNKNOWN"}` });
+      }
     } catch (err) {
       failed++;
       // Check for 404 or 410 (Subscription expired / unregistered by browser)
@@ -384,6 +409,7 @@ async function sendPushNotification({
         unsubscribed++;
         expiredEndpoints.push(target.endpoint);
       } else {
+        failedTargets.push({ endpoint: target.endpoint, reason: String(err.message || "Push service error").slice(0, 140) });
         console.warn(`[NotificationService] Error sending to ${target.endpoint.slice(0, 30)}...:`, err.message);
       }
     }
@@ -403,21 +429,33 @@ async function sendPushNotification({
     }
   }
 
+  // Honest push delivery state based strictly on Web Push API responses
+  const deliveryStatus =
+    targets.length === 0
+      ? "Pending (0 Subscribers Targeted)"
+      : sent === targets.length && failed === 0
+      ? "Sent & Accepted by Push Service"
+      : sent > 0 && failed > 0
+      ? "Partially Sent"
+      : "Failed";
+
   const notificationRecord = {
     notificationId: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    title,
-    message,
+    title: cleanTitle,
+    message: cleanMsg,
     category,
     targetAudience,
     url: url || "/",
-    image: image || null,
+    image: null, // Keep history records compact; URL links suffice
     sentBy,
+    deliveryStatus,
     stats: {
       targeted: targets.length,
       sent,
       failed,
       unsubscribed
     },
+    failedTargets: failedTargets.slice(0, 25),
     createdAt: new Date()
   };
 
@@ -545,6 +583,112 @@ async function getNotificationHistory(limit = 50) {
   }
 }
 
+/**
+ * Retry failed recipients of a previous notification dispatch
+ */
+async function retryFailedNotification(notificationId) {
+  const history = await getNotificationHistory(100);
+  const record = history.find((h) => h.notificationId === notificationId);
+  if (!record) {
+    throw new Error(`Notification "${notificationId}" was not found.`);
+  }
+  const failedList = Array.isArray(record.failedTargets) ? record.failedTargets : [];
+  if (failedList.length === 0) {
+    throw new Error("No retryable failed recipients were recorded for this notification.");
+  }
+
+  initVapidKeys();
+  const payload = JSON.stringify({
+    title: record.title,
+    message: record.message,
+    body: record.message,
+    url: record.url || "/",
+    icon: "/icons/drmedex-push-icon.png",
+    category: record.category || "website",
+    tag: `drmedex-retry-${notificationId}`,
+    timestamp: Date.now()
+  });
+
+  let sent = 0;
+  let failed = 0;
+  const remainingFailed = [];
+  const subs = await getSubscribersList({ limit: 500 });
+  const client = await getClient().catch(() => null);
+  const db = client ? client.db() : null;
+
+  for (const ft of failedList) {
+    let subDoc = null;
+    if (db) {
+      subDoc = await db.collection(PUSH_SUBSCRIPTIONS_COLLECTION).findOne({ endpoint: ft.endpoint }).catch(() => null);
+    } else if (inMemorySubscriptions.has(ft.endpoint)) {
+      subDoc = inMemorySubscriptions.get(ft.endpoint);
+    }
+    if (!subDoc?.keys) continue;
+    try {
+      await webPush.sendNotification({ endpoint: subDoc.endpoint, keys: subDoc.keys }, payload);
+      sent++;
+    } catch (err) {
+      failed++;
+      remainingFailed.push({ endpoint: ft.endpoint, reason: String(err.message || "Retry failed").slice(0, 140) });
+    }
+  }
+
+  if (db) {
+    await db.collection(NOTIFICATION_HISTORY_COLLECTION).updateOne(
+      { notificationId },
+      {
+        $set: {
+          failedTargets: remainingFailed,
+          lastRetryAt: new Date(),
+          deliveryStatus: remainingFailed.length === 0 && sent > 0 ? "Sent & Accepted by Push Service" : record.deliveryStatus
+        },
+        $inc: { "stats.sent": sent }
+      }
+    ).catch(() => {});
+  }
+  return { success: true, retried: failedList.length, sent, failed };
+}
+
+/**
+ * List sanitized active push subscribers (without cryptographic auth keys)
+ */
+async function getSubscribersList({ page = 1, limit = 25, category = "all" } = {}) {
+  const cleanPage = Math.max(1, Number(page) || 1);
+  const cleanLimit = Math.min(200, Math.max(1, Number(limit) || 25));
+  let docs = [];
+  try {
+    const client = await getClient();
+    const db = client.db();
+    const query = {};
+    if (category === "marketing") query["preferences.marketing"] = true;
+    else if (category === "order") query["preferences.orderUpdates"] = { $ne: false };
+    docs = await db
+      .collection(PUSH_SUBSCRIPTIONS_COLLECTION)
+      .find(query, { projection: { keys: 0 } })
+      .sort({ updatedAt: -1 })
+      .skip((cleanPage - 1) * cleanLimit)
+      .limit(cleanLimit)
+      .toArray();
+  } catch {
+    docs = Array.from(inMemorySubscriptions.values()).map(({ keys, ...rest }) => rest);
+  }
+  return docs.map((d) => ({
+    id: Buffer.from(String(d.endpoint || "")).toString("base64url").slice(-16),
+    endpointHost: (() => {
+      try {
+        return new URL(d.endpoint).hostname;
+      } catch {
+        return "push-endpoint";
+      }
+    })(),
+    endpoint: d.endpoint,
+    customerEmail: d.customerEmail || null,
+    userId: d.userId || null,
+    preferences: d.preferences || {},
+    updatedAt: d.updatedAt || d.createdAt || null
+  }));
+}
+
 module.exports = {
   initVapidKeys,
   getVapidPublicKey,
@@ -553,6 +697,8 @@ module.exports = {
   getPreferences,
   updatePreferences,
   sendPushNotification,
+  retryFailedNotification,
+  getSubscribersList,
   sendOrderNotification,
   getSubscribersStats,
   getNotificationHistory

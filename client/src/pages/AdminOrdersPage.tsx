@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
 
 interface OrderCustomer {
   fullName?: string;
@@ -141,40 +142,40 @@ interface OrderRecord {
 export const AdminOrdersPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
 
-  // Orders List State
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [paymentFilter, setPaymentFilter] = useState("ALL");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [sortBy, setSortBy] = useState<"newest" | "oldest" | "highestTotal" | "lowestTotal">("newest");
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalOrders, setTotalOrders] = useState(0);
 
-  // Selected Order for Detail View
+  const initialCached = readAdminCache<any>("orders_p1_ALL_ALL__newest");
+  const [orders, setOrders] = useState<OrderRecord[]>(() => initialCached?.orders || []);
+  const [isLoading, setIsLoading] = useState(!initialCached);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [totalPages, setTotalPages] = useState(() => initialCached?.totalPages || 1);
+  const [totalOrders, setTotalOrders] = useState(() => initialCached?.total || 0);
+
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
 
-  // Action Modals State
   const [actionLoading, setActionLoading] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Status Change State inside Modal
   const [newOrderStatus, setNewOrderStatus] = useState<string>("");
   const [newPaymentStatus, setNewPaymentStatus] = useState<string>("");
+  const [paymentProofInput, setPaymentProofInput] = useState<string>("");
   const [adminNote, setAdminNote] = useState("");
 
-  // Confirmation Modals
   const [confirmCancelModal, setConfirmCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [confirmDeleteModal, setConfirmDeleteModal] = useState(false);
 
-  // Refund Modal State
   const [refundModalOpen, setRefundModalOpen] = useState(false);
   const [refundAmountInput, setRefundAmountInput] = useState("");
   const [refundReasonInput, setRefundReasonInput] = useState("");
 
-  // Shiprocket Diagnostics & Live State
   const [shiprocketStatus, setShiprocketStatus] = useState<{
     isConfigured: boolean;
     isAuthenticated: boolean;
@@ -183,56 +184,79 @@ export const AdminOrdersPage: React.FC = () => {
     lastSyncTime?: string | null;
   } | null>(null);
 
-  // Load orders
-  const loadOrders = useCallback(async () => {
-    setIsLoading(true);
+  const loadOrders = useCallback(async (forceRefresh = false) => {
+    const cacheKey = `orders_p${currentPage}_${statusFilter}_${paymentFilter}_${searchQuery}_${dateFrom}_${dateTo}_${sortBy}`;
+    const cached = !forceRefresh ? readAdminCache<any>(cacheKey) : null;
+    if (cached) {
+      setOrders(cached.orders || []);
+      setTotalOrders(cached.total || 0);
+      setTotalPages(cached.totalPages || 1);
+      setIsLoading(false);
+    } else if (orders.length === 0) {
+      setIsLoading(true);
+    }
+    if (forceRefresh) setIsRefreshing(true);
+
     try {
-      const params = new URLSearchParams({
-        page: currentPage.toString(),
-        limit: "15",
-        status: statusFilter,
-        paymentStatus: paymentFilter,
-        search: searchQuery
-      });
-      const res = await adminFetch(`/api/admin/orders?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setOrders(data.orders || []);
-          setTotalOrders(data.total || 0);
-          setTotalPages(data.totalPages || 1);
+      const data = await fetchWithAdminCache(
+        cacheKey,
+        async () => {
+          const params = new URLSearchParams({
+            page: currentPage.toString(),
+            limit: "15",
+            status: statusFilter,
+            paymentStatus: paymentFilter,
+            sortBy,
+            ...(dateFrom ? { dateFrom } : {}),
+            ...(dateTo ? { dateTo } : {}),
+            ...(searchQuery.trim() ? { search: searchQuery.trim() } : {})
+          });
+          const res = await adminFetch(`/api/admin/orders?${params.toString()}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        },
+        { forceRefresh }
+      );
+      if (data?.success) {
+        setOrders(data.orders || []);
+        setTotalOrders(data.total || 0);
+        setTotalPages(data.totalPages || 1);
+        if (forceRefresh) {
+          setToastMessage({ type: "success", text: `Refreshed orders (${data.total || 0} matching records).` });
         }
       }
     } catch (err) {
       console.error("Failed to load orders:", err);
+      if (forceRefresh) {
+        setToastMessage({ type: "error", text: "Failed to refresh orders." });
+      }
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
-  }, [adminFetch, currentPage, statusFilter, paymentFilter, searchQuery]);
+  }, [adminFetch, currentPage, statusFilter, paymentFilter, searchQuery, dateFrom, dateTo, sortBy, orders.length]);
 
-  // Load Shiprocket Status
   const loadShiprocketStatus = useCallback(async () => {
     try {
-      const res = await adminFetch("/api/admin/orders/shiprocket/status");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setShiprocketStatus(data.status);
-        }
-      }
-    } catch (e) {}
+      const data = await fetchWithAdminCache("orders_shiprocket_status", async () => {
+        const res = await adminFetch("/api/admin/orders/shiprocket/status");
+        if (!res.ok) return null;
+        return res.json();
+      });
+      if (data?.success) setShiprocketStatus(data.status);
+    } catch {}
   }, [adminFetch]);
 
   useEffect(() => {
-    loadOrders();
+    loadOrders(false);
     loadShiprocketStatus();
   }, [loadOrders, loadShiprocketStatus]);
 
-  // Open detail modal
   const openOrderDetails = (order: OrderRecord) => {
     setSelectedOrder(order);
     setNewOrderStatus(order.orderStatus || "PLACED");
     setNewPaymentStatus(order.payment?.status || "PENDING");
+    setPaymentProofInput("");
     setAdminNote("");
     setIsDetailOpen(true);
   };
@@ -251,7 +275,8 @@ export const AdminOrdersPage: React.FC = () => {
       if (data.success) {
         setSelectedOrder(data.order);
         setToastMessage({ type: "success", text: `Order status updated to ${newOrderStatus}.` });
-        loadOrders();
+        invalidateAdminCache("orders_");
+        loadOrders(true);
       } else {
         setToastMessage({ type: "error", text: data.message || "Failed to update order status." });
       }
@@ -270,13 +295,18 @@ export const AdminOrdersPage: React.FC = () => {
       const res = await adminFetch(`/api/admin/orders/${selectedOrder.orderNumber}/payment-status`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paymentStatus: newPaymentStatus, note: adminNote })
+        body: JSON.stringify({
+          paymentStatus: newPaymentStatus,
+          note: adminNote,
+          ...(paymentProofInput.trim() ? { verificationProof: paymentProofInput.trim() } : {})
+        })
       });
       const data = await res.json();
       if (data.success) {
         setSelectedOrder(data.order);
         setToastMessage({ type: "success", text: `Payment status updated to ${newPaymentStatus}.` });
-        loadOrders();
+        invalidateAdminCache("orders_");
+        loadOrders(true);
       } else {
         setToastMessage({ type: "error", text: data.message || "Failed to update payment status." });
       }
@@ -459,182 +489,195 @@ export const AdminOrdersPage: React.FC = () => {
 
   return (
     <AdminLayout
-      title="All Orders Management"
-      subtitle="Institutional order fulfillment, payment gateways, and logistics tracking"
-      breadcrumbs={[{ label: "Dashboard", href: "/admin" }, { label: "Orders" }]}
+      title="All Orders"
+      titleClassName="text-[#2D5A4A]"
+      subtitle="Order fulfillment, payment verification, Razorpay/PayPal refunds, and shipping tracking."
+      mainClassName="bg-white"
+      breadcrumbs={[{ label: "All Orders" }]}
       actions={
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadOrders}
-            className="px-3 py-1.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            disabled={isRefreshing}
+            onClick={() => loadOrders(true)}
+            className="px-3.5 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] bg-white text-black text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
-            <span>Refresh</span>
+            <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
           </button>
         </div>
       }
     >
-      <div className="space-y-6">
-        {/* Toast Feedback */}
+      <div className="space-y-5 bg-white text-black">
         {toastMessage && (
           <div
-            className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between shadow-md animate-in fade-in ${
+            className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between border ${
               toastMessage.type === "success"
-                ? "bg-[#0D4C3C] text-white border border-[#FFD400]"
-                : "bg-red-900/40 text-red-100 border border-red-500"
+                ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                : "bg-red-50 text-red-800 border-red-300"
             }`}
           >
             <div className="flex items-center gap-2">
-              {toastMessage.type === "success" ? <CheckCircle2 size={16} className="text-[#FFD400]" /> : <AlertCircle size={16} className="text-red-400" />}
+              {toastMessage.type === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
               <span>{toastMessage.text}</span>
             </div>
-            <button onClick={() => setToastMessage(null)} className="text-white/60 hover:text-white font-bold cursor-pointer">
+            <button type="button" onClick={() => setToastMessage(null)} className="font-bold cursor-pointer">
               ✕
             </button>
           </div>
         )}
 
-        {/* Top Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+        {/* Summary Metrics Row */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white p-4 rounded-xl border border-neutral-200 flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Total Orders</div>
-              <div className="text-xl font-extrabold mt-1">{totalOrders}</div>
-              <div className="text-3xs text-white/60 mt-0.5">MongoDB & Store synchronised</div>
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500 font-bold">Total Orders</div>
+              <div className="text-2xl font-black text-black mt-1 font-mono">{totalOrders}</div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-[#FFD400]">
-              <ShoppingCart size={20} />
-            </div>
+            <ShoppingCart size={18} className="text-[#2D5A4A]" />
           </div>
-
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+          <div className="bg-white p-4 rounded-xl border border-neutral-200 flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Paid Orders Revenue</div>
-              <div className="text-xl font-extrabold mt-1">${revenueStats.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              <div className="text-3xs text-white/60 mt-0.5">{revenueStats.paidCount} confirmed transactions</div>
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500 font-bold">Paid (Page)</div>
+              <div className="text-2xl font-black text-[#2D5A4A] mt-1 font-mono">{revenueStats.paidCount}</div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-emerald-400">
-              <CreditCard size={20} />
-            </div>
+            <CreditCard size={18} className="text-[#2D5A4A]" />
           </div>
-
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+          <div className="bg-white p-4 rounded-xl border border-neutral-200 flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Pending Fulfillment</div>
-              <div className="text-xl font-extrabold mt-1">{revenueStats.pendingCount}</div>
-              <div className="text-3xs text-white/60 mt-0.5">Awaiting dispatch or verification</div>
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500 font-bold">Pending (Page)</div>
+              <div className="text-2xl font-black text-amber-700 mt-1 font-mono">{revenueStats.pendingCount}</div>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-amber-400">
-              <Clock size={20} />
-            </div>
+            <Clock size={18} className="text-amber-600" />
           </div>
-
-          <div className="bg-[#0D4C3C] text-white p-4 rounded-xl border border-white/20 shadow-sm flex items-center justify-between">
+          <div className="bg-white p-4 rounded-xl border border-neutral-200 flex items-center justify-between">
             <div>
-              <div className="text-3xs uppercase tracking-wider text-white/70 font-mono font-bold">Shiprocket Courier</div>
-              <div className="text-sm font-extrabold mt-1 flex items-center gap-1.5">
-                <span className={`w-2 h-2 rounded-full ${shiprocketStatus?.isAuthenticated ? "bg-emerald-400" : "bg-amber-400"}`} />
-                <span>{shiprocketStatus?.integrationStatus || "CHECKING..."}</span>
-              </div>
-              <div className="text-3xs text-white/60 mt-0.5 truncate max-w-[150px]">
-                {shiprocketStatus?.lastError ? "Auth check required" : "Ready for courier dispatch"}
-              </div>
+              <div className="text-[11px] uppercase tracking-wider text-neutral-500 font-bold">Courier Status</div>
+              <div className="text-xs font-extrabold text-black mt-1">{shiprocketStatus?.integrationStatus || "Standby"}</div>
             </div>
-            <button
-              type="button"
-              onClick={() => handleShiprocketAction("retry")}
-              disabled={actionLoading}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#FFD400] text-3xs font-bold transition-colors cursor-pointer"
-              title="Test Shiprocket Connection"
-            >
-              Test Sync
-            </button>
+            <Truck size={18} className="text-neutral-600" />
           </div>
         </div>
 
-        {/* Filter & Search Bar */}
-        <div className="bg-[#0D4C3C] p-4 rounded-xl border border-white/20 shadow-md space-y-3">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search size={15} className="absolute left-3.5 top-3 text-neutral-400" />
+        {/* Search, Status, Payment, Date Range & Sort Filter Bar */}
+        <div className="bg-white p-4 rounded-xl border border-neutral-200 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+            <div className="relative lg:col-span-2">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search orders by Order #, Customer Name, Email, Phone, or City..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-white text-black placeholder:text-neutral-500 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FFD400]"
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search order #, customer, email, phone..."
+                className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs text-black focus:outline-none focus:border-[#2D5A4A]"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="px-3 py-2 bg-white text-black text-xs font-bold rounded-lg focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">All Order Statuses</option>
-                <option value="PLACED">Placed</option>
-                <option value="CONFIRMED">Confirmed</option>
-                <option value="PROCESSING">Processing</option>
-                <option value="SHIPPED">Shipped</option>
-                <option value="DELIVERED">Delivered</option>
-                <option value="CANCELLED">Cancelled</option>
-              </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Filter by order status"
+              className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="ALL">All Order Statuses</option>
+              <option value="PLACED">Placed</option>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="PROCESSING">Processing</option>
+              <option value="SHIPPED">Shipped</option>
+              <option value="DELIVERED">Delivered</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
 
-              <select
-                value={paymentFilter}
+            <select
+              value={paymentFilter}
+              onChange={(e) => {
+                setPaymentFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Filter by payment status"
+              className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="ALL">All Payment Statuses</option>
+              <option value="PAID">Paid</option>
+              <option value="PENDING">Pending</option>
+              <option value="FAILED">Failed</option>
+              <option value="PARTIALLY_REFUNDED">Partially Refunded</option>
+              <option value="REFUNDED">Refunded</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+
+            <div className="flex items-center gap-1">
+              <input
+                type="date"
+                value={dateFrom}
                 onChange={(e) => {
-                  setPaymentFilter(e.target.value);
+                  setDateFrom(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-3 py-2 bg-white text-black text-xs font-bold rounded-lg focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">All Payment Statuses</option>
-                <option value="PAID">Paid</option>
-                <option value="PENDING">Pending</option>
-                <option value="FAILED">Failed</option>
-                <option value="PARTIALLY_REFUNDED">Partially Refunded</option>
-                <option value="REFUNDED">Refunded</option>
-                <option value="REVERSED">Reversed</option>
-                <option value="CANCELLED">Cancelled</option>
-              </select>
+                aria-label="From date"
+                className="w-1/2 px-2 py-2 border border-neutral-300 rounded-lg bg-white text-[11px]"
+              />
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setCurrentPage(1);
+                }}
+                aria-label="To date"
+                className="w-1/2 px-2 py-2 border border-neutral-300 rounded-lg bg-white text-[11px]"
+              />
             </div>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              aria-label="Sort orders"
+              className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="newest">Sort: Newest First</option>
+              <option value="oldest">Sort: Oldest First</option>
+              <option value="highestTotal">Sort: Highest Total</option>
+              <option value="lowestTotal">Sort: Lowest Total</option>
+            </select>
           </div>
         </div>
 
-        {/* Orders Table */}
-        <div className="bg-[#0D4C3C] text-white rounded-2xl border border-white/20 shadow-xl overflow-hidden">
+        {/* Clean Responsive Orders Table */}
+        <div className="bg-white text-black rounded-xl border border-neutral-200 overflow-hidden">
           {isLoading ? (
-            <div className="py-24 flex flex-col items-center justify-center text-white/60">
-              <Loader2 size={28} className="animate-spin text-[#FFD400] mb-2" />
-              <p className="text-xs font-semibold">Loading orders from MongoDB...</p>
+            <div className="py-16 flex flex-col items-center justify-center text-neutral-500">
+              <Loader2 size={24} className="animate-spin text-[#2D5A4A] mb-2" />
+              <p className="text-xs font-semibold">Loading orders...</p>
             </div>
           ) : orders.length === 0 ? (
-            <div className="py-20 text-center text-white/70 space-y-2">
-              <ShoppingCart size={36} className="mx-auto text-white/30" />
-              <p className="text-sm font-bold text-white">No Orders Found</p>
-              <p className="text-xs text-white/60">No orders match the current filter criteria.</p>
+            <div className="py-16 text-center text-neutral-600 space-y-1">
+              <ShoppingCart size={32} className="mx-auto text-neutral-300" />
+              <p className="text-sm font-bold text-black">No Orders Found</p>
+              <p className="text-xs text-neutral-500">No orders match the current filter criteria.</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-white">
-                <thead>
-                  <tr className="bg-black/25 border-b border-white/15 text-white/70 uppercase tracking-wider text-[11px] font-bold font-mono">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                  <tr>
                     <th className="py-3 px-4">Order #</th>
                     <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">Order Date</th>
-                    <th className="py-3 px-4">Total Amount</th>
-                    <th className="py-3 px-4">Payment Method</th>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Total</th>
+                    <th className="py-3 px-4">Payment</th>
                     <th className="py-3 px-4">Payment Status</th>
                     <th className="py-3 px-4">Order Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/10 text-white/90">
+                <tbody className="divide-y divide-neutral-200">
                   {orders.map((order) => {
                     const isPaid = order.payment?.status === "PAID";
                     const isFailed = order.payment?.status === "FAILED" || order.payment?.status === "CANCELLED";
@@ -645,55 +688,44 @@ export const AdminOrdersPage: React.FC = () => {
                     });
 
                     return (
-                      <tr key={order.orderNumber} className="hover:bg-white/5 transition-colors">
-                        <td className="py-3.5 px-4 font-mono font-bold text-white flex items-center gap-1.5">
-                          <span>#{order.orderNumber}</span>
-                        </td>
-
+                      <tr key={order.orderNumber} className="hover:bg-neutral-50 transition-colors">
+                        <td className="py-3.5 px-4 font-mono font-bold text-black">#{order.orderNumber}</td>
                         <td className="py-3.5 px-4">
-                          <div className="font-bold text-white">{order.customer?.fullName || "Guest Customer"}</div>
-                          <div className="text-[11px] text-white/60">{order.customer?.email}</div>
-                          {order.customer?.phone && <div className="text-[10px] text-white/50">{order.customer.phone}</div>}
+                          <div className="font-bold text-black">{order.customer?.fullName || "Guest Customer"}</div>
+                          <div className="text-[11px] text-neutral-600">{order.customer?.email}</div>
                         </td>
-
-                        <td className="py-3.5 px-4 text-white/70 whitespace-nowrap">
+                        <td className="py-3.5 px-4 text-neutral-700 whitespace-nowrap">
                           {order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "N/A"}
                         </td>
-
-                        <td className="py-3.5 px-4 font-mono font-extrabold text-white">
+                        <td className="py-3.5 px-4 font-mono font-bold text-black whitespace-nowrap">
                           {curr} {grandTotal}
                         </td>
-
-                        <td className="py-3.5 px-4 text-white/80">
-                          <span className="font-medium text-xs">{order.payment?.method || order.payment?.provider || "PayPal"}</span>
+                        <td className="py-3.5 px-4 text-neutral-700">
+                          {order.payment?.method || order.payment?.provider || "Online"}
                         </td>
-
                         <td className="py-3.5 px-4">
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-extrabold uppercase tracking-wider ${
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                               isPaid
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
                                 : isFailed
-                                ? "bg-red-500/20 text-red-300 border border-red-500/40"
-                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                                ? "bg-red-50 text-red-700 border-red-300"
+                                : "bg-amber-50 text-amber-800 border-amber-300"
                             }`}
                           >
-                            <span className={`w-1.5 h-1.5 rounded-full ${isPaid ? "bg-emerald-400" : isFailed ? "bg-red-400" : "bg-amber-400"}`} />
                             {order.payment?.status || "PENDING"}
                           </span>
                         </td>
-
                         <td className="py-3.5 px-4">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-3xs font-bold font-mono bg-white/10 text-white border border-white/20 uppercase">
+                          <span className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-300 text-[10px] font-mono font-bold uppercase text-neutral-800">
                             {order.orderStatus || order.status || "PLACED"}
                           </span>
                         </td>
-
-                        <td className="py-3.5 px-4 text-right">
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => openOrderDetails(order)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FFD400] hover:bg-[#ffdc2e] text-black font-extrabold rounded-lg text-xs transition-colors cursor-pointer shadow-sm"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2D5A4A] hover:bg-[#23473A] text-white font-bold rounded-lg text-xs cursor-pointer"
                           >
                             <Eye size={13} />
                             <span>View & Manage</span>
@@ -707,18 +739,17 @@ export const AdminOrdersPage: React.FC = () => {
             </div>
           )}
 
-          {/* Pagination Footer */}
           {totalPages > 1 && (
-            <div className="p-3.5 bg-black/25 border-t border-white/15 flex items-center justify-between text-xs text-white/70">
+            <div className="p-3.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between text-xs text-neutral-600">
               <div>
-                Page <span className="font-bold text-white">{currentPage}</span> of <span className="font-bold text-white">{totalPages}</span> ({totalOrders} orders)
+                Page <strong className="text-black">{currentPage}</strong> of <strong className="text-black">{totalPages}</strong> ({totalOrders} orders)
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={currentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded border border-neutral-300 bg-white hover:border-[#2D5A4A] disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft size={14} />
                 </button>
@@ -726,7 +757,7 @@ export const AdminOrdersPage: React.FC = () => {
                   type="button"
                   disabled={currentPage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  className="px-2.5 py-1 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 disabled:cursor-not-allowed font-medium transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded border border-neutral-300 bg-white hover:border-[#2D5A4A] disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronRight size={14} />
                 </button>
@@ -915,9 +946,9 @@ export const AdminOrdersPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Permitted Manual Payment Status Update */}
-                  <div className="pt-2 border-t border-neutral-200 flex flex-col sm:flex-row items-center gap-2">
-                    <span className="text-3xs font-bold text-neutral-600">Manual Payment Status Override:</span>
+                  {/* Permitted Payment Status Update (requires verified gateway proof for PAID) */}
+                  <div className="pt-2 border-t border-neutral-200 flex flex-wrap items-center gap-2">
+                    <span className="text-3xs font-bold text-neutral-600">Payment Status:</span>
                     <select
                       value={newPaymentStatus}
                       onChange={(e) => setNewPaymentStatus(e.target.value)}
@@ -931,6 +962,15 @@ export const AdminOrdersPage: React.FC = () => {
                       <option value="REFUNDED">REFUNDED</option>
                       <option value="CANCELLED">CANCELLED</option>
                     </select>
+                    {newPaymentStatus === "PAID" && (
+                      <input
+                        type="text"
+                        value={paymentProofInput}
+                        onChange={(e) => setPaymentProofInput(e.target.value)}
+                        placeholder="Gateway TXN ID / Capture Proof"
+                        className="px-2.5 py-1 text-xs border border-neutral-300 rounded-lg bg-white font-mono"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={handleUpdatePaymentStatus}

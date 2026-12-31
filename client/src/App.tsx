@@ -58,14 +58,10 @@ const AdminOrdersPage = safeLazy(() => import("./pages/AdminOrdersPage").then((m
 const AdminReviewsPage = safeLazy(() => import("./pages/AdminReviewsPage").then((m) => ({ default: m.AdminReviewsPage })));
 const AdminCustomersPage = safeLazy(() => import("./pages/AdminCustomersPage").then((m) => ({ default: m.AdminCustomersPage })));
 const AdminNotificationsPage = safeLazy(() => import("./pages/AdminNotificationsPage").then((m) => ({ default: m.AdminNotificationsPage })));
-const AdminStorageManagementPage = safeLazy(() => import("./pages/AdminStorageManagementPage").then((m) => ({ default: m.AdminStorageManagementPage })));
 const AdminProductConfigPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminProductConfigPage })));
-const AdminMediaLibraryPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminMediaLibraryPage })));
 const AdminWebsiteContentPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminWebsiteContentPage })));
 const AdminSettingsPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminSettingsPage })));
-const AdminAuditTrailPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminAuditTrailPage })));
 const AdminPayPalHealthPage = safeLazy(() => import("./pages/AdminPayPalHealthPage").then((m) => ({ default: m.AdminPayPalHealthPage })));
-const AdminMigrationPage = safeLazy(() => import("./pages/AdminMigrationPage").then((m) => ({ default: m.AdminMigrationPage })));
 const AdminIntegrationsPage = safeLazy(() => import("./pages/AdminIntegrationsPage").then((m) => ({ default: m.AdminIntegrationsPage })));
 
 function PageLoader() {
@@ -168,14 +164,10 @@ function AppContent() {
             <Route path="/admin/orders/:orderId" element={<AdminOrdersPage />} />
             <Route path="/admin/reviews" element={<AdminReviewsPage />} />
             <Route path="/admin/customers" element={<AdminCustomersPage />} />
-            <Route path="/admin/media" element={<AdminMediaLibraryPage />} />
             <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
-            <Route path="/admin/storage" element={<AdminStorageManagementPage />} />
             <Route path="/admin/website-content" element={<AdminWebsiteContentPage />} />
             <Route path="/admin/settings" element={<AdminSettingsPage />} />
-            <Route path="/admin/audit-logs" element={<AdminAuditTrailPage />} />
             <Route path="/admin/paypal-health" element={<AdminPayPalHealthPage />} />
-            <Route path="/admin/migration" element={<AdminMigrationPage />} />
             <Route path="/admin/integrations" element={<AdminIntegrationsPage />} />
             <Route path="/admin/integrations/:providerId" element={<AdminIntegrationsPage />} />
 

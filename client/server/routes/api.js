@@ -3237,8 +3237,19 @@ router.post("/notifications/preferences", async (req, res) => {
   }
 });
 
-// ADMIN NOTIFICATION DISPATCH & METRICS
-router.get("/admin/notifications/stats", async (req, res) => {
+function requireApiAdmin(req, res, next) {
+  const authHeader = req.headers.authorization;
+  const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7) : req.headers["x-admin-token"];
+  const session = token ? authService.validateSession(token) : null;
+  if (!session) {
+    return res.status(401).json({ success: false, message: "Unauthorized. Admin session required." });
+  }
+  req.admin = session;
+  next();
+}
+
+// ADMIN NOTIFICATION DISPATCH & METRICS (Protected by Admin Auth)
+router.get("/admin/notifications/stats", requireApiAdmin, async (req, res) => {
   try {
     const stats = await notificationService.getSubscribersStats();
     res.json({ success: true, stats });
@@ -3247,7 +3258,7 @@ router.get("/admin/notifications/stats", async (req, res) => {
   }
 });
 
-router.get("/admin/notifications/history", async (req, res) => {
+router.get("/admin/notifications/history", requireApiAdmin, async (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 50;
     const history = await notificationService.getNotificationHistory(limit);
@@ -3257,7 +3268,7 @@ router.get("/admin/notifications/history", async (req, res) => {
   }
 });
 
-router.post("/admin/notifications/send", async (req, res) => {
+router.post("/admin/notifications/send", requireApiAdmin, async (req, res) => {
   try {
     const { title, message, url, image, category, targetAudience, userId, sentBy } = req.body;
     if (!title || !message) {
@@ -3271,25 +3282,44 @@ router.post("/admin/notifications/send", async (req, res) => {
       category: category || "website",
       targetAudience: targetAudience || "all",
       userId,
-      sentBy: sentBy || "DR.MEDEX Medical Operations Admin"
+      sentBy: sentBy || req.admin?.email || "DR.MEDEX Medical Operations Admin"
     });
     res.json(result);
+  } catch (err) {
+    const status = String(err.message || "").includes("Duplicate broadcast") ? 429 : 500;
+    res.status(status).json({ success: false, message: err.message });
+  }
+});
+
+// ADMIN METRICS
+router.get("/admin/metrics", requireApiAdmin, (req, res) => {
+  res.json({ success: true, metrics: store.getAdminMetrics() });
+});
+
+// POLICIES & PUBLISHED PAGES
+router.get("/policies", (req, res) => {
+  res.json({ success: true, policies: store.getPolicies() });
+});
+
+router.get("/policies/pages", async (req, res) => {
+  try {
+    const pages = await siteSettingsService.getPolicyPages(false);
+    res.json({ success: true, pages });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 });
 
-// ADMIN METRICS
-router.get("/admin/metrics", (req, res) => {
-  res.json({ success: true, metrics: store.getAdminMetrics() });
+router.get("/storefront-config", async (req, res) => {
+  try {
+    const config = await siteSettingsService.getProductConfig(false);
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
 });
 
-// POLICIES
-router.get("/policies", (req, res) => {
-  res.json({ success: true, policies: store.getPolicies() });
-});
-
-router.put("/policies", (req, res) => {
+router.put("/policies", requireApiAdmin, (req, res) => {
   const updated = store.updatePolicies(req.body);
   res.json({ success: true, policies: updated });
 });

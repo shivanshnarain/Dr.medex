@@ -6,6 +6,7 @@ import {
   createClientAdminSession,
   decodeAndValidateAdminToken
 } from "../lib/adminAuthHelper";
+import { prewarmAdminSessionData, invalidateAdminCache, resetPrewarmFlag } from "../lib/adminDataCache";
 
 export interface AdminUser {
   id?: string;
@@ -230,6 +231,13 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   };
 
+  // Pre-warm essential Admin datasets in the background once session is authenticated
+  useEffect(() => {
+    if (adminUser && !isLoading) {
+      prewarmAdminSessionData(adminFetch);
+    }
+  }, [adminUser, isLoading, adminFetch]);
+
   const logout = async () => {
     try {
       const savedToken = token || localStorage.getItem(TOKEN_KEY);
@@ -244,6 +252,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } catch {
       // Ignore network errors on logout
     } finally {
+      resetPrewarmFlag();
+      invalidateAdminCache();
       localStorage.removeItem(TOKEN_KEY);
       setToken(null);
       setAdminUser(null);
