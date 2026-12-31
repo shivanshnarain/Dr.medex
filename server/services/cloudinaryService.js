@@ -98,6 +98,8 @@ async function getAccountUsage() {
       objects: {
         usage: result.objects ? result.objects.usage : 0
       },
+      resources: typeof result.resources === "number" ? result.resources : null,
+      derivedResources: typeof result.derived_resources === "number" ? result.derived_resources : null,
       storageTargets: {
         thumbnail: "20–60 KB",
         standard: "60–180 KB",
@@ -277,7 +279,64 @@ async function uploadToCloudinary(buffer, publicId, options = {}) {
  * - Preserves original source references in product.originalImages
  * - Optimizes each image with sharp before uploading
  * - Saves publicId, secureUrl, order, isPrimary in product.managedCloudinaryImages
- * - Idempotent: reuses valid Cloudinary assets instead of uploading duplicates
+ */
+function extractCloudinaryPublicId(url) {
+  if (!url || typeof url !== "string" || !url.includes("res.cloudinary.com/")) return null;
+  const idx = url.indexOf("/upload/");
+  if (idx === -1) return null;
+  let rest = url.slice(idx + 8).split("?")[0];
+  const verMatch = rest.match(/^(?:.*?\/)?v\d+\/(.+)$/);
+  if (verMatch) {
+    rest = verMatch[1];
+  } else {
+    const parts = rest.split("/");
+    while (parts.length > 1 && /^[a-z]+_[^/]+$/.test(parts[0])) parts.shift();
+    rest = parts.join("/");
+  }
+  rest = rest.replace(/\.[a-z0-9]{2,5}$/i, "");
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}
+
+function toCloudinaryThumbnailUrl(url, width = 320) {
+  if (!url || typeof url !== "string") return "";
+  if (!url.includes("res.cloudinary.com/") || !url.includes("/upload/")) return url;
+  // Insert lightweight responsive transform cleanly if not already transformed
+  if (/\/upload\/(?:v\d+\/)/i.test(url)) {
+    return url.replace("/upload/", `/upload/w_${width},c_limit,q_auto,f_auto/`);
+  }
+  return url;
+}
+
+async function listAllCloudinaryResources({ type = "upload", prefix = undefined, maxPages = 30 } = {}) {
+  if (!isConfigured()) {
+    throw new Error("Cloudinary credentials are not configured.");
+  }
+  const allAssets = [];
+  let cursor = undefined;
+  let pages = 0;
+  do {
+    const opts = { type, max_results: 500 };
+    if (prefix) opts.prefix = prefix;
+    if (cursor) opts.next_cursor = cursor;
+    const resp = await cloudinary.api.resources(opts);
+    if (Array.isArray(resp.resources)) {
+      allAssets.push(...resp.resources);
+    }
+    cursor = resp.next_cursor;
+    pages++;
+  } while (cursor && pages < maxPages);
+  return { resources: allAssets, pagesFetched: pages };
+}
+
+/**
+ * Sync images for a product whose review status is set to CORRECT:
+ * - Preserves existing originalImage relationships
+ * - Reuses existing verified Cloudinary assets without uploading duplicates
+ * - Optimizes and uploads missing local/external assets
  */
 async function syncProductReviewToCorrect(product, options = {}) {
   if (!isConfigured()) {
@@ -292,6 +351,10 @@ async function syncProductReviewToCorrect(product, options = {}) {
   if (rawImages.length === 0) {
     return {
       status: "IMAGES_UPLOADED",
+      allSucceeded: true,
+      uploadedCount: 0,
+      failedCount: 0,
+      totalImages: 0,
       message: "Product has no images to upload.",
       managedImages: [],
       images: [],
@@ -302,10 +365,7 @@ async function syncProductReviewToCorrect(product, options = {}) {
   // Preserve original source images if not already backed up
   const originalImages = (product.originalImages && product.originalImages.length > 0)
     ? [...product.originalImages]
-    : rawImages.map(img => {
-        // If image was already a Cloudinary URL, keep it or sourceUrl if recorded
-        return img;
-      });
+    : rawImages.map((img) => img);
 
   const originalPrimaryImage = product.originalPrimaryImage || product.primaryImage || originalImages[0];
 
@@ -313,17 +373,65 @@ async function syncProductReviewToCorrect(product, options = {}) {
     ? product.managedCloudinaryImages
     : [];
 
+  const verifiedExistingMap = options.verifiedExistingMap instanceof Map ? options.verifiedExistingMap : null;
+
   const results = [];
   const errors = [];
 
   for (let idx = 0; idx < rawImages.length; idx++) {
-    const rawSource = originalImages[idx] || rawImages[idx];
-    const sourceRef = typeof rawSource === "string" ? rawSource : (rawSource?.url || rawSource?.src || JSON.stringify(rawSource));
-    const isPrimary = (idx === 0) || (sourceRef === originalPrimaryImage || rawSource === originalPrimaryImage);
+    const currentUrl = typeof rawImages[idx] === "string"
+      ? rawImages[idx]
+      : (rawImages[idx]?.secure_url || rawImages[idx]?.url || rawImages[idx]?.src || "");
+    const rawSource = originalImages[idx] || currentUrl;
+    const sourceRef = typeof rawSource === "string" ? rawSource : (rawSource?.url || rawSource?.src || currentUrl);
+    const isPrimary = (idx === 0) || (currentUrl === originalPrimaryImage || sourceRef === originalPrimaryImage);
 
-    // Idempotency check: Is this image already stored and valid in Cloudinary?
-    const existing = existingManaged.find(m => m.order === idx && m.uploadState === "UPLOADED" && m.publicId && m.secureUrl);
-    if (existing && !options.forceReupload) {
+    // 1. Reuse existing valid Cloudinary asset referenced on this slot (without uploading duplicates)
+    const candidateCloudUrl = currentUrl.includes("res.cloudinary.com/")
+      ? currentUrl
+      : (sourceRef.includes("res.cloudinary.com/") ? sourceRef : null);
+
+    if (candidateCloudUrl && !options.forceReupload) {
+      const pubId = extractCloudinaryPublicId(candidateCloudUrl);
+      if (pubId) {
+        let verifiedLive = false;
+        let assetMeta = null;
+        if (verifiedExistingMap) {
+          assetMeta = verifiedExistingMap.get(pubId) || null;
+          verifiedLive = Boolean(assetMeta);
+        } else {
+          try {
+            const headRes = await fetch(candidateCloudUrl, { method: "HEAD" });
+            verifiedLive = headRes.ok;
+          } catch {
+            verifiedLive = false;
+          }
+        }
+        if (verifiedLive) {
+          const prevManaged = existingManaged.find((m) => m.publicId === pubId || m.order === idx);
+          results.push({
+            publicId: pubId,
+            secureUrl: assetMeta?.secure_url || candidateCloudUrl,
+            originalUrl: prevManaged?.originalUrl || sourceRef,
+            order: idx,
+            isPrimary,
+            format: assetMeta?.format || prevManaged?.format || "webp",
+            width: assetMeta?.width || prevManaged?.width || null,
+            height: assetMeta?.height || prevManaged?.height || null,
+            sizeBytes: assetMeta?.bytes || prevManaged?.sizeBytes || null,
+            uploadState: "UPLOADED",
+            managedByReviewWorkflow: true,
+            reused: true,
+            uploadedAt: prevManaged?.uploadedAt || new Date().toISOString()
+          });
+          continue;
+        }
+      }
+    }
+
+    // 2. Fallback idempotency check by managed slot if not using broken URL
+    const existing = existingManaged.find((m) => m.order === idx && m.uploadState === "UPLOADED" && m.publicId && m.secureUrl);
+    if (existing && !options.forceReupload && (!verifiedExistingMap || verifiedExistingMap.has(existing.publicId))) {
       results.push({
         ...existing,
         isPrimary,
@@ -332,33 +440,60 @@ async function syncProductReviewToCorrect(product, options = {}) {
       continue;
     }
 
+    // Pick local/valid fallback source if currentUrl was a broken 404 URL
+    const uploadSourceRef =
+      !currentUrl.includes("res.cloudinary.com/")
+        ? currentUrl
+        : (sourceRef && !sourceRef.includes("res.cloudinary.com/") ? sourceRef : currentUrl);
+
     try {
-      // 1. Resolve source image buffer
-      const source = await resolveImageBuffer(sourceRef);
+      // 3. Resolve source image buffer
+      const source = await resolveImageBuffer(uploadSourceRef);
       if (!source) {
         errors.push({
           order: idx,
-          sourceRef,
+          sourceRef: uploadSourceRef,
           error: "Could not resolve original source image from local storage or remote URL."
         });
         continue;
       }
 
-      // 2. Optimize image using Sharp (max 1200x1200 WebP, quality 80)
+      // 4. Optimize image using Sharp (max 1200x1200 WebP, quality 80)
       const optimized = await optimizeImage(source.buffer);
 
-      // 3. Define predictable folder structure and public ID
-      const safeHash = crypto.createHash("md5").update(sourceRef).digest("hex").substring(0, 8);
-      const publicId = `dr-medex/reviewed-products/${productId}/img_${idx + 1}_${safeHash}`;
+      // 5. Predictable folder structure & dedupe publicId under dr-medex/products/${productId}/
+      const safeHash = crypto.createHash("md5").update(uploadSourceRef).digest("hex").substring(0, 8);
+      const publicId = `dr-medex/products/${productId}/img_${idx + 1}_${safeHash}`;
 
-      // 4. Upload to Cloudinary
+      // Check verifiedExistingMap before uploading duplicate same-hash publicId
+      if (verifiedExistingMap && verifiedExistingMap.has(publicId) && !options.forceReupload) {
+        const assetMeta = verifiedExistingMap.get(publicId);
+        results.push({
+          publicId,
+          secureUrl: assetMeta.secure_url,
+          originalUrl: uploadSourceRef,
+          order: idx,
+          isPrimary,
+          format: assetMeta.format,
+          width: assetMeta.width,
+          height: assetMeta.height,
+          sizeBytes: assetMeta.bytes,
+          uploadState: "UPLOADED",
+          managedByReviewWorkflow: true,
+          reused: true,
+          uploadedAt: new Date().toISOString()
+        });
+        continue;
+      }
+
+      // 6. Upload to Cloudinary and verify confirmation
       const uploadRes = await uploadToCloudinary(optimized.buffer, publicId, {
         tags: ["dr-medex", "reviewed-product", `prod_${productId}`],
         context: {
           productId,
           order: String(idx),
           isPrimary: String(isPrimary),
-          sourceRef: sourceRef.substring(0, 200),
+          sourceRef: uploadSourceRef.substring(0, 200),
           originalSizeBytes: String(optimized.originalSizeBytes),
           optimizedSizeBytes: String(optimized.sizeBytes),
           compressionRatio: String(optimized.compressionRatio)
@@ -368,7 +503,7 @@ async function syncProductReviewToCorrect(product, options = {}) {
       results.push({
         publicId: uploadRes.public_id,
         secureUrl: uploadRes.secure_url,
-        originalUrl: sourceRef,
+        originalUrl: uploadSourceRef,
         order: idx,
         isPrimary,
         format: uploadRes.format,
@@ -385,13 +520,13 @@ async function syncProductReviewToCorrect(product, options = {}) {
       console.error(`Error uploading image index ${idx} for product ${productId}:`, err.message);
       errors.push({
         order: idx,
-        sourceRef,
+        sourceRef: uploadSourceRef,
         error: err.message
       });
     }
   }
 
-  const allSucceeded = (results.length === rawImages.length) && (errors.length === 0);
+  const allSucceeded = results.length === rawImages.length && errors.length === 0;
   const partialSuccess = results.length > 0 && errors.length > 0;
   const status = allSucceeded
     ? "IMAGES_UPLOADED"
@@ -399,12 +534,17 @@ async function syncProductReviewToCorrect(product, options = {}) {
     ? "UPLOAD_INCOMPLETE"
     : "UPLOAD_FAILED";
 
-  // When uploads succeed, update image URLs to Cloudinary secure URLs
-  const updatedImages = results.length > 0
-    ? results.sort((a, b) => a.order - b.order).map(r => r.secureUrl)
-    : rawImages;
+  // Keep original images untouched when a full replacement failed; only update on confirmed slots
+  const updatedImages = allSucceeded
+    ? results.sort((a, b) => a.order - b.order).map((r) => r.secureUrl)
+    : rawImages.map((orig, idx) => {
+        const uploadedSlot = results.find((r) => r.order === idx);
+        return uploadedSlot ? uploadedSlot.secureUrl : orig;
+      });
 
-  const updatedPrimaryImage = results.find(r => r.isPrimary)?.secureUrl || updatedImages[0] || "";
+  const updatedPrimaryImage = allSucceeded
+    ? (results.find((r) => r.isPrimary)?.secureUrl || updatedImages[0] || "")
+    : (product.primaryImage || updatedImages[0] || "");
 
   return {
     status,
@@ -758,5 +898,8 @@ module.exports = {
   syncProductReviewToCorrect,
   syncProductReviewRemoval,
   deleteProductExclusivelyOwnedMedia,
-  getCatalogueDryRun
+  getCatalogueDryRun,
+  extractCloudinaryPublicId,
+  toCloudinaryThumbnailUrl,
+  listAllCloudinaryResources
 };

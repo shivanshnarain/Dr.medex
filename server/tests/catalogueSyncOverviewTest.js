@@ -210,10 +210,108 @@ async function runTests() {
       assert.ok(!adminDashSrc.includes("All 193 Products"), "Hardcoded 193 strings must be replaced with dynamic totals");
       assert.ok(adminDashSrc.includes('openInspectModal("storefrontActive")'), "Storefront Active metric must be clickable");
       assert.ok(adminDashSrc.includes('openInspectModal("inactiveStored")'), "Inactive / Stored metric must be clickable");
+      assert.ok(adminDashSrc.includes("openCatalogueGallery"), "Catalogue Images card must be clickable");
+      assert.ok(adminDashSrc.includes("/api/admin/catalogue-images"), "Visual gallery must load paginated endpoint");
+      assert.ok(adminDashSrc.includes('loading="lazy"'), "Gallery thumbnails must lazy load");
+      assert.ok(adminDashSrc.includes("Account-Wide Storage"), "Storage metrics must label account-wide values clearly");
       passed++;
     }
 
-    console.log(`ALL ${passed}/5 CATALOGUE SYNC & OPERATIONS DASHBOARD TESTS PASSED`);
+    // 6. Clickable Catalogue Images Paginated Gallery & Cloudinary Usage Separation
+    {
+      const unauthGal = await fetch(`${baseUrl}/api/admin/catalogue-images`);
+      assert.strictEqual(unauthGal.status, 401, "Catalogue images endpoint must require admin auth");
+
+      const galRes = await fetch(`${baseUrl}/api/admin/catalogue-images?limit=8&page=1`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(galRes.status, 200);
+      const galJson = await galRes.json();
+      assert.strictEqual(galJson.success, true);
+      assert.strictEqual(galJson.totals.totalVerifiedImages, dashInitial.stats.mediaStatus.correctCatalogueImages);
+      assert.strictEqual(galJson.totals.totalIssueProducts, 0, "All 193 Correct products must have verified live images");
+      assert.strictEqual(galJson.items.length, 8);
+      for (const item of galJson.items) {
+        assert.strictEqual(item.reviewStatus, "CORRECT");
+        assert.strictEqual(item.images.length, item.imageCount);
+        for (const asset of item.images) {
+          assert.ok(asset.fullUrl.includes("res.cloudinary.com/"));
+          assert.ok(asset.thumbnailUrl.includes("w_320,c_limit,q_auto,f_auto"), "Gallery thumbnails must use lightweight responsive transforms");
+        }
+      }
+
+      const missRes = await fetch(`${baseUrl}/api/admin/catalogue-images?filter=missing_failed`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      const missJson = await missRes.json();
+      assert.strictEqual(missJson.items.length, 0);
+
+      if (galJson.cloudinaryAccount) {
+        assert.strictEqual(galJson.cloudinaryAccount.verifiedProductImages, galJson.totals.totalVerifiedImages);
+        assert.ok(
+          galJson.cloudinaryAccount.totalOriginalAssets >= galJson.totals.totalVerifiedImages,
+          "Account original assets must equal verified product images plus unrelated website assets"
+        );
+      }
+
+      const sumRes = await fetch(`${baseUrl}/api/admin/storage/summary`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(sumRes.status, 200);
+      const sumJson = await sumRes.json();
+      assert.strictEqual(sumJson.success, true);
+      passed++;
+    }
+
+    // 7. Cloudinary Idempotent Reuse, Failed Upload Preservation, Needs Editing Preservation & Unrelated Asset Preservation
+    {
+      const cloudinaryService = require("../services/cloudinaryService");
+      if (cloudinaryService.isConfigured()) {
+        // Reuse existing valid Cloudinary asset without duplicate upload
+        const sampleProd = dashInitial.storefrontActiveProducts[0];
+        const reuseRes = await cloudinaryService.syncProductReviewToCorrect({
+          id: sampleProd.id,
+          images: [sampleProd.primaryImage],
+          primaryImage: sampleProd.primaryImage
+        });
+        assert.strictEqual(reuseRes.allSucceeded, true);
+        assert.strictEqual(reuseRes.managedImages[0].reused, true, "Valid existing Cloudinary URL must be reused, not re-uploaded");
+
+        // Failed upload keeps original image and reports UPLOAD_FAILED without overwriting
+        const failRes = await cloudinaryService.syncProductReviewToCorrect({
+          id: "test-fail-prod",
+          images: ["/products-catalog/does-not-exist-never-created.jpg"],
+          primaryImage: "/products-catalog/does-not-exist-never-created.jpg"
+        });
+        assert.strictEqual(failRes.allSucceeded, false);
+        assert.strictEqual(failRes.status, "UPLOAD_FAILED");
+        assert.strictEqual(failRes.images[0], "/products-catalog/does-not-exist-never-created.jpg", "Original reference preserved on failure");
+
+        // Needs Editing product stays un-uploaded and retains original images across review check
+        const needsItem = adminProductsInitial.products.find((p) => p.reviewStatus === "NEEDS_EDITING");
+        if (needsItem) {
+          const origImgs = [...(needsItem.images || [])];
+          const revRes = await fetch(`${baseUrl}/api/admin/products/${encodeURIComponent(needsItem.id)}/review`, {
+            method: "PUT",
+            headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ reviewStatus: "NEEDS_EDITING", reviewNote: needsItem.reviewNote || null })
+          });
+          assert.strictEqual(revRes.status, 200);
+          const revJson = await revRes.json();
+          assert.deepStrictEqual(revJson.product.images, origImgs, "Needs Editing product must keep original images untouched");
+        }
+
+        // Verify unrelated hero-showcase asset remains live (HTTP 200)
+        const heroCheck = await fetch(
+          "https://res.cloudinary.com/mjqna8qi/image/upload/v1795329929/dr-medex/hero-showcase/01-electrosurgical-equipment.png",
+          { method: "HEAD" }
+        );
+        assert.strictEqual(heroCheck.status, 200, "Unrelated hero-showcase website asset must remain untouched in Cloudinary");
+      }
+      passed++;
+    }
+
+    console.log(`ALL ${passed}/7 CATALOGUE SYNC, CLOUDINARY MIGRATION & GALLERY TESTS PASSED`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -409,7 +409,7 @@ async function upsertApprovedProduct(product, adminEmail = "admin@drmedex.com") 
 /**
  * Update review status in MongoDB Atlas without deleting any product data or images
  */
-async function updateProductReviewStatus(productId, reviewStatus, reviewNote = null, adminEmail = "admin@drmedex.com", fullProduct = null) {
+async function updateProductReviewStatus(productId, reviewStatus, reviewNote = null, adminEmail = "admin@drmedex.com", fullProduct = null, extraUpdates = null) {
   if (!isConfigured()) {
     return { success: false, status: "NOT_CONFIGURED", message: "MongoDB Atlas is not configured." };
   }
@@ -431,6 +431,23 @@ async function updateProductReviewStatus(productId, reviewStatus, reviewNote = n
   if (reviewStatus === "CORRECT") {
     updates.approvedAt = nowIso;
     updates.approvedBy = adminEmail;
+  }
+
+  if (extraUpdates && typeof extraUpdates === "object") {
+    for (const k of [
+      "images",
+      "primaryImage",
+      "galleryImages",
+      "originalImages",
+      "originalPrimaryImage",
+      "managedCloudinaryImages",
+      "cloudinarySyncStatus",
+      "cloudinaryLastSyncedAt"
+    ]) {
+      if (extraUpdates[k] !== undefined) {
+        updates[k] = extraUpdates[k];
+      }
+    }
   }
 
   // Strictly partial $set of review fields only when document exists (never modifies product active/inactive status)

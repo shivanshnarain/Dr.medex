@@ -1233,21 +1233,20 @@ async function scanOrphanedCloudinaryAssets() {
     } catch (e) {}
   }
 
-  // Scan Cloudinary assets using authenticated API
+  // Scan ALL Cloudinary product assets via full pagination (non-destructive)
   try {
-    const resourcesRes = await cloudinary.api.resources({
-      type: "upload",
-      prefix: "drmedex",
-      max_results: 100
-    });
-
-    const resources = resourcesRes.resources || [];
+    const { resources } = await cloudinaryService.listAllCloudinaryResources({ type: "upload" });
     const orphaned = [];
 
     for (const res of resources) {
-      if (!referencedPublicIds.has(res.public_id)) {
+      const pub = res.public_id;
+      const isProductNamespace =
+        pub.startsWith("dr-medex/products/") ||
+        pub.startsWith("dr-medex/reviewed-products/") ||
+        pub.startsWith("dr-medex/test/");
+      if (isProductNamespace && !referencedPublicIds.has(pub)) {
         orphaned.push({
-          publicId: res.public_id,
+          publicId: pub,
           format: res.format,
           bytes: res.bytes,
           secureUrl: res.secure_url,
@@ -1429,6 +1428,8 @@ async function getStorageSummary() {
           plan: usage.plan || null,
           storageUsedBytes: typeof usage.storage?.bytes === "number" ? usage.storage.bytes : null,
           totalStoredImages: typeof usage.objects?.usage === "number" ? usage.objects.usage : null,
+          totalOriginalAssets: typeof usage.resources === "number" ? usage.resources : null,
+          derivedTransformAssets: typeof usage.derivedResources === "number" ? usage.derivedResources : null,
           bandwidthUsedBytes: typeof usage.bandwidth?.bytes === "number" ? usage.bandwidth.bytes : null,
           transformationsUsed: typeof usage.transformations?.usage === "number" ? usage.transformations.usage : null,
           creditsUsed: typeof usage.credits?.usage === "number" ? usage.credits.usage : null,

@@ -1985,6 +1985,9 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
     const previousReviewStatus = existing.reviewStatus || "PENDING";
     const nowIso = new Date().toISOString();
 
+    // Automatically synchronize required Cloudinary images when approving to CORRECT;
+    // preserve existing source images untouched on NEEDS_EDITING / PENDING
+    let cloudinarySyncResult = null;
     const updates = {
       reviewStatus,
       reviewNote:
@@ -2016,9 +2019,64 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
       }
       updates.approvedAt = nowIso;
       updates.approvedBy = req.admin.email;
+
+      if (cloudinaryService.isConfigured() && req.body?.skipCloudinarySync !== true) {
+        try {
+          cloudinarySyncResult = await cloudinaryService.syncProductReviewToCorrect(existing);
+          if (cloudinarySyncResult.allSucceeded) {
+            updates.images = cloudinarySyncResult.images;
+            updates.primaryImage = cloudinarySyncResult.primaryImage;
+            updates.galleryImages = cloudinarySyncResult.images.map((u, idx) => ({
+              url: u,
+              secure_url: u,
+              order: idx,
+              isPrimary: idx === 0,
+              status: "SYNCED"
+            }));
+            updates.originalImages = cloudinarySyncResult.originalImages;
+            updates.originalPrimaryImage = cloudinarySyncResult.originalPrimaryImage;
+            updates.managedCloudinaryImages = cloudinarySyncResult.managedImages;
+            updates.cloudinarySyncStatus = "SYNCED";
+            updates.cloudinaryLastSyncedAt = nowIso;
+          } else {
+            // Preserve original images and surface honest failure + API Integration Center alert
+            updates.cloudinarySyncStatus = cloudinarySyncResult.status || "UPLOAD_FAILED";
+            if (cloudinarySyncResult.managedImages?.length > 0) {
+              updates.managedCloudinaryImages = cloudinarySyncResult.managedImages;
+            }
+            integrationMonitorService
+              .recordRuntimeIncident({
+                providerId: "cloudinary",
+                affectedFeature: "Product Review — Automatic Image Sync",
+                severity: "high",
+                errorCode: cloudinarySyncResult.status || "CLOUDINARY_UPLOAD_FAILED",
+                errorTitle: "Product Image Cloudinary Sync Incomplete",
+                httpStatus: 502,
+                message: `Failed uploading ${cloudinarySyncResult.failedCount} image(s) for ${existing.id}: ${cloudinarySyncResult.errors?.[0]?.error || "Unknown error"}`,
+                suggestedResolution: "Retry image synchronization from Admin Products or Inspect Cloudinary API usage."
+              })
+              .catch(() => {});
+          }
+        } catch (cloudErr) {
+          updates.cloudinarySyncStatus = "UPLOAD_FAILED";
+          cloudinarySyncResult = { status: "UPLOAD_FAILED", error: cloudErr.message };
+          integrationMonitorService
+            .recordRuntimeIncident({
+              providerId: "cloudinary",
+              affectedFeature: "Product Review — Automatic Image Sync",
+              severity: "high",
+              errorCode: "CLOUDINARY_SYNC_EXCEPTION",
+              errorTitle: "Cloudinary Sync Error on Product Approval",
+              httpStatus: 502,
+              message: cloudErr.message,
+              suggestedResolution: "Verify Cloudinary credentials and network availability in API & Integration Center."
+            })
+            .catch(() => {});
+        }
+      }
     }
 
-    // Preserve all existing images across every review status change (independent of visibility)
+    // Preserve existing status & metadata; persist review + any verified Cloudinary updates via surgical updateProductReviewStatus
     let mongoResult = null;
     if (mongoService.isConfigured()) {
       try {
@@ -2028,7 +2086,8 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
           reviewStatus,
           updates.reviewNote,
           req.admin.email,
-          candidateProduct
+          candidateProduct,
+          updates
         );
         mongoResult = mRes;
         updates.mongoSyncStatus = mRes.status || "SYNCED";
@@ -2055,6 +2114,7 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
       fromStatus: previousReviewStatus,
       toStatus: reviewStatus,
       note: updates.reviewNote,
+      cloudinaryStatus: cloudinarySyncResult ? cloudinarySyncResult.status : "SKIPPED",
       mongoStatus: mongoResult ? mongoResult.status : "NOT_CONFIGURED"
     });
 
@@ -2062,6 +2122,7 @@ router.put("/products/:id/review", requireAdmin, async (req, res) => {
       success: true,
       message: `Product review status set to ${reviewStatus}`,
       product: mergedProduct,
+      cloudinary: cloudinarySyncResult,
       mongo: mongoResult
     });
   } catch (err) {
@@ -2077,6 +2138,142 @@ router.get("/cloudinary/usage", requireAdmin, async (req, res) => {
   try {
     const usage = await cloudinaryService.getAccountUsage();
     res.json({ success: true, usage });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * Paginated Verified Catalogue Images Visual Gallery Endpoint
+ * Returns all images belonging to CORRECT products with responsive thumbnail URLs,
+ * Cloudinary sync status, search, category filter, and failed/missing filter.
+ */
+router.get("/catalogue-images", requireAdmin, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, max-age=0");
+    const { search = "", category = "ALL", filter = "all", page = "1", limit = "12" } = req.query;
+    let deletedIds = new Set();
+    let products = [];
+
+    if (mongoService.isConfigured()) {
+      try {
+        const [delRes, mongoList] = await Promise.all([
+          mongoService.getDeletedProductIds(),
+          mongoService.getProductsFromMongo({ forceRefresh: req.query.refresh === "1" })
+        ]);
+        if (delRes) deletedIds = delRes;
+        if (Array.isArray(mongoList)) {
+          products = mongoService.deduplicateProductsById(mongoList).filter((p) => !deletedIds.has(String(p.id)));
+        }
+      } catch {}
+    }
+    if (products.length === 0) {
+      products = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true })).filter((p) => !deletedIds.has(String(p.id)));
+    }
+
+    const correctProducts = products.filter(
+      (p) =>
+        p &&
+        p.status !== "ARCHIVED" &&
+        p.isRetired !== true &&
+        p.inCatalogue !== false &&
+        String(p.reviewStatus || "").toUpperCase() === "CORRECT"
+    );
+
+    const galleryEntries = correctProducts.map((p) => {
+      const imgAudit = mongoService.countValidProductImages(p);
+      const hasCloudinaryIssue =
+        p.cloudinarySyncStatus === "UPLOAD_FAILED" ||
+        p.cloudinarySyncStatus === "UPLOAD_INCOMPLETE" ||
+        imgAudit.brokenCount > 0 ||
+        imgAudit.urls.some((u) => !String(u).includes("res.cloudinary.com/"));
+
+      const imageAssets = imgAudit.urls.map((fullUrl, idx) => ({
+        order: idx,
+        isPrimary: idx === 0 || fullUrl === p.primaryImage,
+        fullUrl,
+        thumbnailUrl: cloudinaryService.toCloudinaryThumbnailUrl(fullUrl, 320),
+        publicId: cloudinaryService.extractCloudinaryPublicId(fullUrl),
+        isCloudinaryHosted: String(fullUrl).includes("res.cloudinary.com/")
+      }));
+
+      return {
+        id: p.id,
+        slug: p.slug,
+        title: p.title || p.productName || "Untitled Product",
+        sku: p.sku || p.SKU || "—",
+        category: p.category,
+        categoryName: p.categoryName || p.category,
+        status: p.status || "ACTIVE",
+        reviewStatus: p.reviewStatus || "CORRECT",
+        cloudinarySyncStatus: hasCloudinaryIssue ? (p.cloudinarySyncStatus || "LOCAL_OR_UNVERIFIED") : "SYNCED",
+        hasMissingOrFailed: hasCloudinaryIssue || imgAudit.count === 0,
+        imageCount: imgAudit.count,
+        primaryThumbnail: imageAssets[0]?.thumbnailUrl || "",
+        images: imageAssets,
+        updatedAt: p.updatedAt || p.createdAt || null
+      };
+    });
+
+    const totalCorrectProducts = galleryEntries.length;
+    const totalVerifiedImages = galleryEntries.reduce((acc, g) => acc + g.imageCount, 0);
+    const totalIssueProducts = galleryEntries.filter((g) => g.hasMissingOrFailed).length;
+
+    let filtered = galleryEntries;
+    if (category && category !== "ALL") {
+      filtered = filtered.filter((g) => g.category === category);
+    }
+    if (filter === "missing_failed") {
+      filtered = filtered.filter((g) => g.hasMissingOrFailed);
+    } else if (filter === "verified") {
+      filtered = filtered.filter((g) => !g.hasMissingOrFailed);
+    }
+    if (String(search || "").trim()) {
+      const q = String(search).toLowerCase().trim();
+      filtered = filtered.filter(
+        (g) =>
+          g.title.toLowerCase().includes(q) ||
+          g.sku.toLowerCase().includes(q) ||
+          String(g.categoryName || g.category).toLowerCase().includes(q)
+      );
+    }
+
+    const pNum = Math.max(1, parseInt(String(page), 10) || 1);
+    const pLimit = Math.min(36, Math.max(1, parseInt(String(limit), 10) || 12));
+    const totalFiltered = filtered.length;
+    const items = filtered.slice((pNum - 1) * pLimit, pNum * pLimit);
+
+    let cloudinaryUsage = null;
+    if (cloudinaryService.isConfigured()) {
+      cloudinaryUsage = await cloudinaryService.getAccountUsage().catch(() => null);
+    }
+
+    res.json({
+      success: true,
+      totals: {
+        totalCorrectProducts,
+        totalVerifiedImages,
+        totalIssueProducts,
+        totalFiltered,
+        page: pNum,
+        limit: pLimit,
+        totalPages: Math.max(1, Math.ceil(totalFiltered / pLimit))
+      },
+      cloudinaryAccount: cloudinaryUsage && !cloudinaryUsage.error
+        ? {
+            plan: cloudinaryUsage.plan,
+            totalAccountObjects: cloudinaryUsage.objects?.usage ?? null,
+            totalOriginalAssets: cloudinaryUsage.resources ?? null,
+            derivedTransformAssets: cloudinaryUsage.derivedResources ?? null,
+            verifiedProductImages: totalVerifiedImages,
+            storageBytes: cloudinaryUsage.storage?.bytes ?? null,
+            bandwidthBytes: cloudinaryUsage.bandwidth?.bytes ?? null,
+            creditsUsed: cloudinaryUsage.credits?.usage ?? null,
+            creditsLimit: cloudinaryUsage.credits?.limit ?? null
+          }
+        : null,
+      items
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
