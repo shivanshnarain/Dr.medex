@@ -14,7 +14,10 @@ import {
   Plug,
   Wrench,
   CheckCircle,
-  Share2
+  Share2,
+  FileText,
+  ExternalLink,
+  Truck
 } from "lucide-react";
 import { Product, Review } from "../types";
 import { useCurrency } from "../context/CurrencyContext";
@@ -266,7 +269,14 @@ function getRegulatoryStatusValue(product: Product | null | undefined, specs: No
  */
 function getWarrantyValue(product: Product | null | undefined, specs: NormalizedSpec[]): string {
   if (!product) return "Not specified";
-  // 1. Product direct warranty field (contains full duration and coverage details)
+  // 1. Published structured warranty configuration from Product Configuration
+  const wc = product.warrantyConfig;
+  const wDur = wc?.duration ?? wc?.warrantyPeriod;
+  const wUnit = wc?.unit || wc?.warrantyUnit || "Months";
+  if (wc && wc.published !== false && wDur) {
+    return `${wDur} ${wUnit}${wc.installationIncluded ? " + Installation" : ""}`;
+  }
+  // 2. Product direct warranty field (contains full duration and coverage details)
   if (product.warranty && typeof product.warranty === "string" && product.warranty.trim()) {
     return product.warranty.trim();
   }
@@ -1117,6 +1127,26 @@ export const ProductDetailPage: React.FC = () => {
       : 0;
 
   const normalizedSpecs = normalizeSpecs(product.technicalSpecifications || product.specifications);
+
+  const rawStockStatus = String(product.stockStatus || "IN_STOCK").toUpperCase();
+  const rawAvailUnits =
+    typeof product.availableQuantity === "number"
+      ? product.availableQuantity
+      : Math.max(0, Number(product.stockQuantity ?? product.stock ?? 0) - Number(product.reservedStock || 0));
+  const isUnavailableForDirectPurchase =
+    rawStockStatus === "OUT_OF_STOCK" || rawStockStatus === "DISCONTINUED" || (rawStockStatus === "IN_STOCK" && rawAvailUnits === 0 && (product.stockQuantity !== undefined || product.availableQuantity !== undefined));
+  const publishedWarranty = product.warrantyConfig && product.warrantyConfig.published !== false ? product.warrantyConfig : null;
+  const publicDocs = Array.isArray(product.publicDocuments) ? product.publicDocuments : [];
+  const shippingCfg = product.shippingConfig && (
+    product.shippingConfig.packagingType ||
+    product.shippingConfig.dispatchLeadTime ||
+    product.shippingConfig.packedWeight ||
+    product.shippingConfig.actualWeight ||
+    product.shippingConfig.grossWeightKg ||
+    product.shippingConfig.netWeightKg
+  )
+    ? product.shippingConfig
+    : null;
   const productKeyFactors = getProductKeyFactors(product);
   const productApplications = normalizeList(
     (product as any).clinicalIndications ||
@@ -1521,8 +1551,8 @@ export const ProductDetailPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* 4. Selling price, original price, and discount badge */}
-                <div className="flex items-baseline gap-3 pt-0.5 flex-wrap shrink-0">
+                {/* 4. Selling price, original price, discount badge & real availability */}
+                <div className="flex items-center gap-3 pt-0.5 flex-wrap shrink-0">
                   <span className="text-2xl sm:text-3xl font-extrabold text-[#171717] font-mono tracking-tight">
                     {formatProductPrice(product, "sale")}
                   </span>
@@ -1536,6 +1566,31 @@ export const ProductDetailPage: React.FC = () => {
                       {discountPercentage}% OFF
                     </span>
                   )}
+                  <span
+                    className={`px-2.5 py-0.5 text-[11px] font-bold rounded-full border ${
+                      rawStockStatus === "DISCONTINUED"
+                        ? "bg-neutral-100 text-neutral-700 border-neutral-300"
+                        : rawStockStatus === "OUT_OF_STOCK" || isUnavailableForDirectPurchase
+                        ? "bg-red-50 text-[#C62828] border-red-200"
+                        : rawStockStatus === "LOW_STOCK"
+                        ? "bg-amber-50 text-amber-800 border-amber-300"
+                        : rawStockStatus === "MADE_TO_ORDER"
+                        ? "bg-blue-50 text-blue-800 border-blue-200"
+                        : "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]/40"
+                    }`}
+                  >
+                    {rawStockStatus === "DISCONTINUED"
+                      ? "Discontinued"
+                      : rawStockStatus === "OUT_OF_STOCK" || isUnavailableForDirectPurchase
+                      ? "Out of Stock"
+                      : rawStockStatus === "LOW_STOCK"
+                      ? `Low Stock (${rawAvailUnits} left)`
+                      : rawStockStatus === "MADE_TO_ORDER"
+                      ? `Made to Order${shippingCfg?.madeToOrderLeadTime ? ` (${shippingCfg.madeToOrderLeadTime})` : ""}`
+                      : rawAvailUnits > 0
+                      ? `In Stock (${rawAvailUnits} available)`
+                      : "In Stock"}
+                  </span>
                 </div>
 
                 {/* 5. Thin horizontal divider immediately below the pricing section */}
@@ -1572,24 +1627,25 @@ export const ProductDetailPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleAddToCart}
-                    className="flex-1 h-11 sm:h-12 px-4 bg-[#7AA05A] hover:bg-[#6b8f4e] text-white border border-[#7AA05A] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors duration-200 shadow-2xs cursor-pointer select-none"
+                    disabled={isUnavailableForDirectPurchase}
+                    className="flex-1 h-11 sm:h-12 px-4 bg-[#7AA05A] hover:bg-[#6b8f4e] text-white border border-[#7AA05A] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors duration-200 shadow-2xs cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isAdded ? (
                       <Check size={18} className="text-white" />
                     ) : (
                       <ShoppingCart size={18} className="text-white" />
                     )}
-                    <span>{isAdded ? "Added to Cart" : "Add to Cart"}</span>
+                    <span>{isUnavailableForDirectPurchase ? "Unavailable" : isAdded ? "Added to Cart" : "Add to Cart"}</span>
                   </button>
 
                   {/* Buy Now button: Solid Slate Green #2D5A4A bg, white text */}
                   <button
                     type="button"
                     onClick={handleBuyNow}
-                    disabled={isSubmittingBuy}
-                    className="flex-1 h-11 sm:h-12 px-4 bg-[#2D5A4A] hover:bg-[#23473a] text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center transition-colors duration-200 shadow-2xs cursor-pointer select-none disabled:opacity-50"
+                    disabled={isSubmittingBuy || isUnavailableForDirectPurchase}
+                    className="flex-1 h-11 sm:h-12 px-4 bg-[#2D5A4A] hover:bg-[#23473a] text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center transition-colors duration-200 shadow-2xs cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {isSubmittingBuy ? "Processing..." : "Buy Now"}
+                    {isSubmittingBuy ? "Processing..." : isUnavailableForDirectPurchase ? "Out of Stock" : "Buy Now"}
                   </button>
                 </div>
 
@@ -1719,6 +1775,79 @@ export const ProductDetailPage: React.FC = () => {
           </section>
         </div>
 
+        {(publicDocs.length > 0 || publishedWarranty || shippingCfg) && (
+          <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {publishedWarranty && (
+              <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-[#2D5A4A]">
+                  <ShieldCheck size={15} className="text-[#7AA05A]" />
+                  <span>Warranty &amp; After-Sales Support</span>
+                </div>
+                <p className="text-xs text-neutral-800 font-semibold">
+                  {publishedWarranty.duration ?? publishedWarranty.warrantyPeriod ?? 24}{" "}
+                  {publishedWarranty.unit || publishedWarranty.warrantyUnit || "Months"}
+                  {publishedWarranty.installationIncluded ? " • Installation Included" : ""}
+                  {publishedWarranty.trainingAvailability || publishedWarranty.trainingIncluded ? " • Clinical Training" : ""}
+                </p>
+                {publishedWarranty.coverage && (
+                  <p className="text-[11px] text-neutral-600 leading-relaxed">{publishedWarranty.coverage}</p>
+                )}
+                {(publishedWarranty.maintenanceAvailability || publishedWarranty.maintenanceSchedule) && (
+                  <p className="text-[11px] text-neutral-500">
+                    Maintenance: {publishedWarranty.maintenanceAvailability || publishedWarranty.maintenanceSchedule}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {shippingCfg && (
+              <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-[#2D5A4A]">
+                  <Truck size={15} className="text-[#7AA05A]" />
+                  <span>Packaging &amp; Dispatch Details</span>
+                </div>
+                <div className="text-xs text-neutral-700 space-y-1">
+                  {shippingCfg.packagingType && <p>Packaging: <strong className="text-black">{shippingCfg.packagingType}</strong></p>}
+                  {shippingCfg.dispatchLeadTime && <p>Standard Dispatch: <strong className="text-black">{shippingCfg.dispatchLeadTime}</strong></p>}
+                  {(shippingCfg.packedWeight || shippingCfg.grossWeightKg) ? (
+                    <p>
+                      Packed Weight:{" "}
+                      <strong className="text-black">
+                        {shippingCfg.packedWeight ?? shippingCfg.grossWeightKg} {shippingCfg.weightUnit || "kg"}
+                      </strong>
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            )}
+
+            {publicDocs.length > 0 && (
+              <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-[#2D5A4A]">
+                  <FileText size={15} className="text-[#7AA05A]" />
+                  <span>Verified Regulatory &amp; Technical Dossiers</span>
+                </div>
+                <div className="space-y-1.5">
+                  {publicDocs.map((doc) => (
+                    <a
+                      key={doc.id}
+                      href={doc.fileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:border-[#2D5A4A] bg-neutral-50 text-[11px] font-semibold text-[#2D5A4A]"
+                    >
+                      <span className="truncate">
+                        {doc.name || doc.title} ({doc.documentType || doc.type})
+                      </span>
+                      <ExternalLink size={12} className="shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ========================================================= */}
         {/* MOBILE & TABLET ONLY: SPECIFICATIONS BEFORE REVIEWS       */}
         {/* ========================================================= */}
@@ -1789,24 +1918,25 @@ export const ProductDetailPage: React.FC = () => {
           <button
             type="button"
             onClick={handleAddToCart}
-            className="flex-1 h-11 sm:h-12 px-3 sm:px-4 bg-[#7AA05A] hover:bg-[#6b8f4e] active:scale-[0.99] text-white border border-[#7AA05A] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all duration-150 shadow-2xs cursor-pointer select-none"
+            disabled={isUnavailableForDirectPurchase}
+            className="flex-1 h-11 sm:h-12 px-3 sm:px-4 bg-[#7AA05A] hover:bg-[#6b8f4e] active:scale-[0.99] text-white border border-[#7AA05A] rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all duration-150 shadow-2xs cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isAdded ? (
               <Check size={18} className="text-white" />
             ) : (
               <ShoppingCart size={18} className="text-white" />
             )}
-            <span>{isAdded ? "Added to Cart" : "Add to Cart"}</span>
+            <span>{isUnavailableForDirectPurchase ? "Unavailable" : isAdded ? "Added to Cart" : "Add to Cart"}</span>
           </button>
 
           {/* Buy Now button (Right) */}
           <button
             type="button"
             onClick={handleBuyNow}
-            disabled={isSubmittingBuy}
-            className="flex-1 h-11 sm:h-12 px-3 sm:px-4 bg-[#2D5A4A] hover:bg-[#23473a] active:scale-[0.99] text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center transition-all duration-150 shadow-2xs cursor-pointer select-none disabled:opacity-50"
+            disabled={isSubmittingBuy || isUnavailableForDirectPurchase}
+            className="flex-1 h-11 sm:h-12 px-3 sm:px-4 bg-[#2D5A4A] hover:bg-[#23473a] active:scale-[0.99] text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center transition-all duration-150 shadow-2xs cursor-pointer select-none disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isSubmittingBuy ? "Processing..." : "Buy Now"}
+            {isSubmittingBuy ? "Processing..." : isUnavailableForDirectPurchase ? "Out of Stock" : "Buy Now"}
           </button>
         </div>
       </div>

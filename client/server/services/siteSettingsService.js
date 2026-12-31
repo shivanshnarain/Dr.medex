@@ -263,12 +263,18 @@ const DEFAULT_PRODUCT_CONFIG = {
   showOutOfStockProducts: true,
   defaultStockStatus: "IN_STOCK",
   outOfStockBehavior: "SHOW_BADGE",
+  defaultProductVisibility: "ACTIVE",
+  categoryVisibility: "ACTIVE_WITH_PRODUCTS",
+  searchBehavior: "TITLE_SKU_MODEL_APP",
   enforceSkuUniqueness: true,
   requireDescriptionsAndSpecs: true,
   enforceMediaDimensions: true,
   showFeaturedBadges: true,
   showBestsellerBadges: true,
   seoTitleSuffix: " | DR.MEDEX Medical Equipment",
+  defaultMetaDescription:
+    "Clinical-grade medical, surgical, physiotherapy, and hospital equipment supplied globally by DR.MEDEX.",
+  sitemapInclusion: "ACTIVE_AND_APPROVED_ONLY",
   updatedAt: null,
   updatedBy: null
 };
@@ -428,7 +434,19 @@ function sanitizeProductConfig(raw = {}, base = cachedProductConfig) {
       raw.showFeaturedBadges !== undefined ? Boolean(raw.showFeaturedBadges) : Boolean(base.showFeaturedBadges),
     showBestsellerBadges:
       raw.showBestsellerBadges !== undefined ? Boolean(raw.showBestsellerBadges) : Boolean(base.showBestsellerBadges),
+    defaultProductVisibility:
+      raw.defaultProductVisibility === "INACTIVE" ? "INACTIVE" : base.defaultProductVisibility || "ACTIVE",
+    categoryVisibility: ["ALL_ACTIVE", "ACTIVE_WITH_PRODUCTS"].includes(raw.categoryVisibility)
+      ? raw.categoryVisibility
+      : base.categoryVisibility || "ACTIVE_WITH_PRODUCTS",
+    searchBehavior: ["TITLE_ONLY", "TITLE_SKU", "TITLE_SKU_MODEL_APP"].includes(raw.searchBehavior)
+      ? raw.searchBehavior
+      : base.searchBehavior || "TITLE_SKU_MODEL_APP",
     seoTitleSuffix: sanitizeText(raw.seoTitleSuffix ?? base.seoTitleSuffix ?? "", 100),
+    defaultMetaDescription: sanitizeText(raw.defaultMetaDescription ?? base.defaultMetaDescription ?? "", 320),
+    sitemapInclusion: ["ACTIVE_AND_APPROVED_ONLY", "ALL_ACTIVE"].includes(raw.sitemapInclusion)
+      ? raw.sitemapInclusion
+      : base.sitemapInclusion || "ACTIVE_AND_APPROVED_ONLY",
     updatedAt: base.updatedAt || null,
     updatedBy: base.updatedBy || null
   };

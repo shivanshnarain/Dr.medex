@@ -75,7 +75,7 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
   const [discountPercentage, setDiscountPercentage] = useState<number | undefined>(undefined);
   const [stock, setStock] = useState(0);
   const [lowStockThreshold, setLowStockThreshold] = useState(2);
-  const [stockStatus, setStockStatus] = useState<"IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK">("OUT_OF_STOCK");
+  const [stockStatus, setStockStatus] = useState<"IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK" | "MADE_TO_ORDER" | "DISCONTINUED">("OUT_OF_STOCK");
 
   // Reference Pricing & Sync
   const [referencePricing, setReferencePricing] = useState<any>(null);

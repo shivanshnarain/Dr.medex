@@ -59,7 +59,7 @@ const AdminOrdersPage = safeLazy(() => import("./pages/AdminOrdersPage").then((m
 const AdminReviewsPage = safeLazy(() => import("./pages/AdminReviewsPage").then((m) => ({ default: m.AdminReviewsPage })));
 const AdminCustomersPage = safeLazy(() => import("./pages/AdminCustomersPage").then((m) => ({ default: m.AdminCustomersPage })));
 const AdminNotificationsPage = safeLazy(() => import("./pages/AdminNotificationsPage").then((m) => ({ default: m.AdminNotificationsPage })));
-const AdminProductConfigPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminProductConfigPage })));
+const AdminProductConfigPage = safeLazy(() => import("./pages/AdminProductConfigPage").then((m) => ({ default: m.AdminProductConfigPage })));
 const AdminWebsiteContentPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminWebsiteContentPage })));
 const AdminSettingsPage = safeLazy(() => import("./pages/AdminSystemPages").then((m) => ({ default: m.AdminSettingsPage })));
 const AdminPayPalHealthPage = safeLazy(() => import("./pages/AdminPayPalHealthPage").then((m) => ({ default: m.AdminPayPalHealthPage })));

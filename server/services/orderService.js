@@ -811,7 +811,9 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
         const currentStock = prod.stock !== undefined ? prod.stock : (prod.stockQuantity !== undefined ? prod.stockQuantity : 100);
         prod.stock = Math.max(0, currentStock - qty);
         prod.stockQuantity = prod.stock;
-        prod.stockStatus = prod.stock <= 0 ? "OUT_OF_STOCK" : (prod.stock <= (prod.lowStockThreshold || 3) ? "LOW_STOCK" : "IN_STOCK");
+        prod.soldQuantity = (Number(prod.soldQuantity || 0) || 0) + qty;
+        prod.availableQuantity = Math.max(0, prod.stock - (Number(prod.reservedStock || 0) || 0));
+        prod.stockStatus = prod.stock <= 0 ? "OUT_OF_STOCK" : (prod.stock <= (prod.lowStockThreshold || prod.reorderThreshold || 3) ? "LOW_STOCK" : "IN_STOCK");
         prod.updatedAt = now;
       }
 
@@ -822,14 +824,31 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
           const db = client.db(process.env.MONGODB_DB || "drmedex");
           const updateRes = await db.collection("approved_products").updateOne(
             { id: it.productId, stock: { $gte: qty } },
-            { $inc: { stock: -qty, stockQuantity: -qty }, $set: { updatedAt: now } }
+            {
+              $inc: { stock: -qty, stockQuantity: -qty, availableQuantity: -qty, soldQuantity: qty },
+              $set: { updatedAt: now }
+            }
           );
           if (updateRes.matchedCount === 0) {
             await db.collection("approved_products").updateOne(
               { id: it.productId },
-              { $set: { stock: 0, stockQuantity: 0, stockStatus: "OUT_OF_STOCK", updatedAt: now } }
+              {
+                $inc: { soldQuantity: qty },
+                $set: { stock: 0, stockQuantity: 0, availableQuantity: 0, stockStatus: "OUT_OF_STOCK", updatedAt: now }
+              }
             );
           }
+          await db.collection("inventory_movements").insertOne({
+            id: `mov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            productId: it.productId,
+            sku: it.sku || "",
+            type: "ORDER_DEDUCTION",
+            delta: -qty,
+            orderNumber,
+            reason: `Order #${orderNumber} confirmed`,
+            actor: "ORDER_LIFECYCLE",
+            createdAt: now
+          }).catch(() => {});
         }
       } catch (mongoStockErr) {
         console.warn("[OrderService] MongoDB stock deduction warning:", mongoStockErr.message);
@@ -1666,6 +1685,11 @@ async function updateOrderStatusAdmin(orderNumber, newStatus, adminUser = "Admin
     }
   }
 
+  // Idempotent inventory restoration on cancellation (prevents double restoration)
+  if (cleanStatus === "CANCELLED") {
+    await restoreStockForOrder(order, note || "Order cancelled", adminUser);
+  }
+
   // Persist to MongoDB
   try {
     const client = await getClient();
@@ -1738,6 +1762,10 @@ async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser
     timestamp: now
   });
 
+  if (cleanStatus === "FAILED" || cleanStatus === "CANCELLED" || cleanStatus === "REFUNDED") {
+    await restoreStockForOrder(order, `Payment status changed to ${cleanStatus}`, adminUser);
+  }
+
   // Persist to MongoDB
   try {
     const client = await getClient();
@@ -1753,6 +1781,100 @@ async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser
   if (idx !== -1) store.getOrders()[idx] = order;
 
   return order;
+}
+
+/**
+ * Idempotently restore reserved/deducted stock when an order is validly cancelled or payment fails.
+ */
+async function restoreStockForOrder(order, reason = "Order cancelled / payment failed", adminUser = "Admin") {
+  if (!order || !order.stockDeducted || order.stockRestored || !Array.isArray(order.items)) {
+    return { restored: false, itemsRestored: 0 };
+  }
+  const now = new Date().toISOString();
+  let itemsRestored = 0;
+
+  for (const it of order.items) {
+    if (!it || !it.productId) continue;
+    const qty = Math.max(1, parseInt(it.quantity, 10) || 1);
+    const prod = store.getProductById(it.productId, true);
+    if (prod) {
+      const prevStock = Number(prod.stock !== undefined ? prod.stock : prod.stockQuantity || 0) || 0;
+      const nextStock = Math.max(0, prevStock + qty);
+      prod.stock = nextStock;
+      prod.stockQuantity = nextStock;
+      prod.soldQuantity = Math.max(0, (Number(prod.soldQuantity || 0) || 0) - qty);
+      prod.availableQuantity = Math.max(0, nextStock - (Number(prod.reservedStock || 0) || 0));
+      prod.stockStatus =
+        prod.stockStatus === "MADE_TO_ORDER" || prod.stockStatus === "DISCONTINUED"
+          ? prod.stockStatus
+          : nextStock <= 0
+          ? "OUT_OF_STOCK"
+          : nextStock <= (prod.lowStockThreshold || prod.reorderThreshold || 5)
+          ? "LOW_STOCK"
+          : "IN_STOCK";
+      prod.updatedAt = now;
+    }
+
+    try {
+      const client = await getClient();
+      if (client) {
+        const db = client.db(process.env.MONGODB_DB || "drmedex");
+        const doc = await db.collection("approved_products").findOne({ id: it.productId });
+        const curQty = Math.max(0, Number(doc?.stock !== undefined ? doc.stock : doc?.stockQuantity || 0) || 0);
+        const restoredQty = curQty + qty;
+        const threshold = Math.max(0, Number(doc?.lowStockThreshold ?? doc?.reorderThreshold ?? 5) || 5);
+        const nextStatus =
+          doc?.stockStatus === "MADE_TO_ORDER" || doc?.stockStatus === "DISCONTINUED"
+            ? doc.stockStatus
+            : restoredQty <= 0
+            ? "OUT_OF_STOCK"
+            : restoredQty <= threshold
+            ? "LOW_STOCK"
+            : "IN_STOCK";
+        await db.collection("approved_products").updateOne(
+          { id: it.productId },
+          {
+            $set: {
+              stock: restoredQty,
+              stockQuantity: restoredQty,
+              availableQuantity: Math.max(0, restoredQty - (Number(doc?.reservedStock || 0) || 0)),
+              soldQuantity: Math.max(0, (Number(doc?.soldQuantity || 0) || 0) - qty),
+              stockStatus: nextStatus,
+              updatedAt: now
+            }
+          }
+        );
+        await db.collection("inventory_movements").insertOne({
+          id: `mov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          productId: it.productId,
+          sku: it.sku || "",
+          type: "ORDER_CANCELLATION_RESTORE",
+          delta: qty,
+          orderNumber: order.orderNumber,
+          reason,
+          actor: adminUser,
+          createdAt: now
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.warn("[OrderService] MongoDB stock restore warning:", err.message);
+    }
+    itemsRestored += qty;
+  }
+
+  order.stockRestored = true;
+  order.stockRestoredAt = now;
+  order.stockRestoredBy = adminUser;
+  if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
+  order.auditLogs.unshift({
+    action: "STOCK_RESTORED",
+    itemsRestored,
+    reason,
+    adminUser,
+    timestamp: now
+  });
+
+  return { restored: true, itemsRestored };
 }
 
 /**

@@ -24,6 +24,7 @@ const emailService = require("../services/emailService");
 const paypalTestRunner = require("../services/paypalTestRunner");
 const razorpayService = require("../services/razorpayService");
 const siteSettingsService = require("../services/siteSettingsService");
+const productConfigService = require("../services/productConfigService");
 const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
 
@@ -4342,6 +4343,244 @@ router.put("/product-configuration", requireAdmin, async (req, res) => {
       auditService.logAction(req.admin?.email || "Admin", "UPDATE_PRODUCT_CONFIGURATION", null, updated);
     }
     res.json({ success: true, config: updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// MEDICAL EQUIPMENT PRODUCT CONFIGURATION SYSTEM (Categories, Types/Apps, Models, Inventory, Docs, Warranty, Shipping, Media, SEO)
+router.put("/catalogue/categories/reorder", requireAdmin, async (req, res) => {
+  try {
+    const categories = await productConfigService.reorderCategories(req.body?.orderedIds || [], req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "CATEGORIES_REORDERED", null, { count: categories.length });
+    res.json({ success: true, categories, hierarchy: store.getCatalogueHierarchy() });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/catalogue/subcategory", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.updateSubcategory(req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "SUBCATEGORY_UPDATED", result.subcategory.id, result.subcategory);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/catalogue/assign-products", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.assignProductsToCategory(req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCTS_REASSIGNED_CATEGORY", result.category.id, { updatedCount: result.updatedCount });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/catalogue/primary-category/:id/reassign-delete", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.reassignAndDeleteCategory({
+      categoryId: req.params.id,
+      reassignToCategoryId: req.body?.reassignToCategoryId || "",
+      confirmed: Boolean(req.body?.confirmed),
+      adminEmail: req.admin?.email || "Admin"
+    });
+    auditService.logAction(req.admin?.email || "Admin", "CATEGORY_REASSIGN_DELETED", req.params.id, result);
+    res.json({ ...result, categories: store.getCategories(true), hierarchy: store.getCatalogueHierarchy() });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/product-config/attributes", requireAdmin, async (req, res) => {
+  try {
+    const data = await productConfigService.getMedicalAttributes(req.query.refresh === "1");
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/attributes", requireAdmin, async (req, res) => {
+  try {
+    const updated = await productConfigService.saveMedicalAttributes(req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "UPDATE_MEDICAL_ATTRIBUTES", null, { typesCount: updated.productTypes.length, appsCount: updated.applications.length });
+    res.json({ success: true, ...updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/products/:id/attributes", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.assignProductTypesAndApplications(req.params.id, req.body || {}, req.admin?.email || "Admin");
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/product-config/models", requireAdmin, async (req, res) => {
+  try {
+    const models = await productConfigService.listProductModels({ productId: req.query.productId || "", search: req.query.search || "" });
+    res.json({ success: true, models });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/product-config/models", requireAdmin, async (req, res) => {
+  try {
+    const model = await productConfigService.upsertProductModel(req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_MODEL_UPSERTED", model.id, { productId: model.productId, internalSku: model.internalSku });
+    res.json({ success: true, model });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/models/:id", requireAdmin, async (req, res) => {
+  try {
+    const model = await productConfigService.upsertProductModel({ ...(req.body || {}), id: req.params.id }, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_MODEL_UPDATED", model.id, { productId: model.productId, internalSku: model.internalSku });
+    res.json({ success: true, model });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete("/product-config/models/:id", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.deleteProductModel(req.params.id, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_MODEL_DELETED", req.params.id, {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/product-config/inventory", requireAdmin, async (req, res) => {
+  try {
+    const { search = "", category = "ALL", stockStatus = "ALL", page = "1", limit = "30" } = req.query;
+    const result = await productConfigService.getInventoryOverview({ search, category, stockStatus, page, limit });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/product-config/inventory/movements", requireAdmin, async (req, res) => {
+  try {
+    const movements = await productConfigService.getInventoryMovements(req.query.productId || "", Number(req.query.limit || 50));
+    res.json({ success: true, movements });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/inventory/bulk", requireAdmin, async (req, res) => {
+  try {
+    if (!req.body?.confirmed) {
+      return res.status(400).json({ success: false, message: "Explicit confirmation is required for bulk stock updates." });
+    }
+    const result = await productConfigService.bulkAdjustStock(req.body.updates || [], req.body.reason || "Bulk inventory adjustment", req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "BULK_INVENTORY_UPDATED", null, { updatedCount: result.updatedCount });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/inventory/:productId", requireAdmin, async (req, res) => {
+  try {
+    const updated = await productConfigService.adjustProductStock(req.params.productId, req.body || {}, req.admin?.email || "Admin");
+    res.json({ success: true, inventory: updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/product-config/documents", requireAdmin, async (req, res) => {
+  try {
+    const documents = await productConfigService.listProductDocuments({
+      productId: req.query.productId || "",
+      documentType: req.query.documentType || "ALL",
+      visibility: req.query.visibility || "ALL"
+    });
+    res.json({ success: true, documentTypes: productConfigService.ALLOWED_DOCUMENT_TYPES, documents });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/product-config/documents", requireAdmin, async (req, res) => {
+  try {
+    const document = await productConfigService.saveProductDocument(req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_DOCUMENT_SAVED", document.id, { productId: document.productId, documentType: document.documentType });
+    res.status(201).json({ success: true, document });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/documents/:id", requireAdmin, async (req, res) => {
+  try {
+    const document = await productConfigService.saveProductDocument({ ...(req.body || {}), id: req.params.id }, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_DOCUMENT_UPDATED", document.id, { productId: document.productId });
+    res.json({ success: true, document });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete("/product-config/documents/:id", requireAdmin, async (req, res) => {
+  try {
+    const confirmed = req.body?.confirmed === true || req.query.confirmed === "true";
+    const result = await productConfigService.deleteProductDocument(req.params.id, { confirmed, adminEmail: req.admin?.email || "Admin" });
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_DOCUMENT_DELETED", req.params.id, {});
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/products/:id/warranty", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.updateProductWarranty(req.params.id, req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_WARRANTY_UPDATED", req.params.id, result.warrantyConfig);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/products/:id/shipping", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.updateProductShippingConfig(req.params.id, req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_SHIPPING_UPDATED", req.params.id, result.shippingConfig);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/products/:id/media", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.updateProductMediaOrder(req.params.id, req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_MEDIA_UPDATED", req.params.id, { count: result.images.length });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/product-config/products/:id/seo", requireAdmin, async (req, res) => {
+  try {
+    const result = await productConfigService.updateProductSeoSettings(req.params.id, req.body || {}, req.admin?.email || "Admin");
+    auditService.logAction(req.admin?.email || "Admin", "PRODUCT_SEO_UPDATED", req.params.id, { slug: result.slug });
+    res.json(result);
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

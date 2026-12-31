@@ -134,7 +134,7 @@ async function runTests() {
         { file: "client/src/pages/AdminCustomersPage.tsx", key: "customer_activity_p1_" },
         { file: "client/src/pages/AdminReviewsPage.tsx", key: "reviews_ALL" },
         { file: "client/src/pages/AdminNotificationsPage.tsx", key: "notifications_overview" },
-        { file: "client/src/pages/AdminSystemPages.tsx", key: "product_config" },
+        { file: "client/src/pages/AdminProductConfigPage.tsx", key: "product_config" },
         { file: "client/src/pages/AdminSystemPages.tsx", key: "website_content_overview" },
         { file: "client/src/pages/AdminSystemPages.tsx", key: "settings_markets" },
         { file: "client/src/pages/AdminIntegrationsPage.tsx", key: "integrations_overview" },

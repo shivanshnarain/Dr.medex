@@ -19,6 +19,7 @@ const emailService = require("../services/emailService");
 const razorpayService = require("../services/razorpayService");
 const paymentEligibilityService = require("../services/paymentEligibilityService");
 const siteSettingsService = require("../services/siteSettingsService");
+const productConfigService = require("../services/productConfigService");
 const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
 
@@ -266,7 +267,22 @@ router.get("/products/:slug", async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
 
-    res.json({ success: true, product });
+    // Attach verified non-expired public product documents & safe normalized stock display
+    let publicDocuments = [];
+    try {
+      publicDocuments = await productConfigService.getPublicDocumentsForProduct(product.id);
+    } catch {}
+    const safeStockQty = Math.max(0, Number(product.stock !== undefined ? product.stock : product.stockQuantity ?? 0) || 0);
+    const reservedQty = Math.max(0, Number(product.reservedStock ?? 0) || 0);
+    const availableQuantity = Math.max(0, safeStockQty - reservedQty);
+    const enrichedProduct = {
+      ...product,
+      availableQuantity,
+      publicDocuments,
+      ...(product.warrantyConfig && product.warrantyConfig.published === false ? { warrantyConfig: undefined } : {})
+    };
+
+    res.json({ success: true, product: enrichedProduct });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -3314,6 +3330,19 @@ router.get("/storefront-config", async (req, res) => {
   try {
     const config = await siteSettingsService.getProductConfig(false);
     res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/taxonomy/attributes", async (req, res) => {
+  try {
+    const data = await productConfigService.getMedicalAttributes(false);
+    res.json({
+      success: true,
+      productTypes: (data.productTypes || []).filter((t) => t.active !== false),
+      applications: (data.applications || []).filter((a) => a.active !== false)
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

@@ -624,6 +624,8 @@ export const AdminProductEditorPage: React.FC = () => {
     (!isEditMode && paramSubcategory) ? paramSubcategory : (initialProduct?.subcategory || "")
   );
   const [equipmentType, setEquipmentType] = useState(initialProduct?.equipmentType || "");
+  const [dynamicProductTypes, setDynamicProductTypes] = useState<Array<{ id: string; name: string }>>([]);
+  const [dynamicClinicalApps, setDynamicClinicalApps] = useState<Array<{ id: string; name: string }>>([]);
 
   // ==========================================
   // STEP 3: PRODUCT IDENTITY (EXACTLY 3 FIELDS)
@@ -971,9 +973,10 @@ export const AdminProductEditorPage: React.FC = () => {
 
     async function initData() {
       try {
-        const [catRes, hierRes, rateRes, prodRes] = await Promise.all([
+        const [catRes, hierRes, attrRes, rateRes, prodRes] = await Promise.all([
           fetch("/api/categories?includeInactive=true").catch(() => null),
           adminFetch("/api/admin/catalogue/hierarchy").catch(() => null),
+          fetch("/api/taxonomy/attributes").catch(() => null),
           fetch("/api/currency/rates").catch(() => null),
           isEditMode && productId ? adminFetch(`/api/admin/products/${encodeURIComponent(productId)}`).catch(() => null) : Promise.resolve(null)
         ]);
@@ -991,6 +994,23 @@ export const AdminProductEditorPage: React.FC = () => {
           const hData = await hierRes.json().catch(() => null);
           if (hData && hData.success && hData.hierarchy) {
             setCatalogueHierarchy(hData.hierarchy);
+          }
+        }
+
+        if (attrRes && attrRes.ok) {
+          const aData = await attrRes.json().catch(() => null);
+          if (aData?.success) {
+            if (Array.isArray(aData.productTypes)) {
+              setDynamicProductTypes(
+                aData.productTypes.filter((t: any) => t?.active !== false).map((t: any) => ({ id: String(t.id || t.name), name: String(t.name) }))
+              );
+            }
+            const rawApps = Array.isArray(aData.applications) ? aData.applications : (Array.isArray(aData.clinicalApplications) ? aData.clinicalApplications : []);
+            if (rawApps.length > 0) {
+              setDynamicClinicalApps(
+                rawApps.filter((a: any) => a?.active !== false).map((a: any) => ({ id: String(a.id || a.name), name: String(a.name) }))
+              );
+            }
           }
         }
 
@@ -1083,12 +1103,20 @@ export const AdminProductEditorPage: React.FC = () => {
   }, [category, catalogueHierarchy]);
 
   const availableEquipmentTypes = useMemo(() => {
-    if (!subcategory || !availableSubcategories.length) return [];
     const sub = availableSubcategories.find(
       (s: any) => s.id === subcategory || s.slug === subcategory || s.name === subcategory
     );
-    return sub?.equipmentTypes || [];
-  }, [subcategory, availableSubcategories]);
+    const subTypes = Array.isArray(sub?.equipmentTypes) ? sub.equipmentTypes : [];
+    const merged = [...subTypes];
+    const seen = new Set(merged.map((e: any) => String(e?.name || "").toLowerCase()));
+    for (const dt of dynamicProductTypes) {
+      if (dt.name && !seen.has(dt.name.toLowerCase())) {
+        merged.push(dt);
+        seen.add(dt.name.toLowerCase());
+      }
+    }
+    return merged;
+  }, [subcategory, availableSubcategories, dynamicProductTypes]);
 
   // Close Add Menu on outside click
   useEffect(() => {
@@ -3861,7 +3889,7 @@ export const AdminProductEditorPage: React.FC = () => {
                   </label>
                   <select
                     value={equipmentType}
-                    disabled={!subcategory || availableEquipmentTypes.length === 0}
+                    disabled={availableEquipmentTypes.length === 0}
                     onChange={(e) => {
                       const newEq = e.target.value;
                       setEquipmentType(newEq);
@@ -4212,6 +4240,28 @@ export const AdminProductEditorPage: React.FC = () => {
                   Add
                 </button>
               </div>
+
+              {dynamicClinicalApps.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {dynamicClinicalApps
+                    .filter((app) => !clinicalIndications.some((c) => c.toLowerCase() === app.name.toLowerCase()))
+                    .slice(0, 12)
+                    .map((app) => (
+                      <button
+                        key={app.id}
+                        type="button"
+                        onClick={() => {
+                          setClinicalIndications([...clinicalIndications, app.name]);
+                          markFieldEdited("clinicalIndications");
+                          setHasUnsavedChanges(true);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-[#F3F8EE] hover:bg-[#E7F1DD] text-[#2D5A4A] border border-[#7AA05A]/40 text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        + {app.name}
+                      </button>
+                    ))}
+                </div>
+              )}
 
               <div className="space-y-1.5 max-h-48 overflow-y-auto mt-3">
                 {clinicalIndications.length === 0 ? (
