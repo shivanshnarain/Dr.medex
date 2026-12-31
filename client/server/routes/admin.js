@@ -706,6 +706,15 @@ router.get("/orders/shipglobal/status", requireAdmin, (req, res) => {
   res.json({ success: true, status: shipglobalService.getStatus() });
 });
 
+router.get("/orders/shipments/overview", requireAdmin, async (req, res) => {
+  try {
+    const data = await orderService.getShipmentsDashboardAdmin(req.query || {});
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.post("/orders/:id/shipglobal/create-shipment", requireAdmin, async (req, res) => {
   try {
     const adminUser = req.admin?.email || "Admin";

@@ -145,12 +145,20 @@ function extractProductMetrics(prod = {}) {
   return { weightKg, volumeCm3 };
 }
 
+function classifyShippingType(countryCode) {
+  return String(countryCode || "").trim().toUpperCase() === "IN" ? "DOMESTIC" : "INTERNATIONAL";
+}
+
 function calculatePackageMetricsForItems(items = []) {
   if (!Array.isArray(items) || items.length === 0) {
-    return { totalWeightKg: 0.5, totalVolumeCm3: 0, itemCount: 0 };
+    return { totalWeightKg: 0.5, actualWeightKg: 0.5, totalVolumeCm3: 0, lengthCm: 30, breadthCm: 25, heightCm: 20, itemCount: 0 };
   }
   let totalWeightKg = 0;
+  let actualWeightKg = 0;
   let totalVolumeCm3 = 0;
+  let maxLength = 30;
+  let maxBreadth = 25;
+  let totalHeight = 0;
   let itemCount = 0;
   for (const raw of items) {
     if (!raw || !raw.productId) continue;
@@ -158,19 +166,26 @@ function calculatePackageMetricsForItems(items = []) {
     const prod = store.getProductById(raw.productId, true) || {};
     const cfg = prod.shippingConfig && typeof prod.shippingConfig === "object" ? prod.shippingConfig : null;
     const m = extractProductMetrics(prod);
-    const unitWeight =
+    const unitActual = cfg && Number(cfg.packedWeight || cfg.actualWeight) > 0 ? Number(cfg.packedWeight || cfg.actualWeight) : m.weightKg;
+    const unitChargeable =
       cfg && Number(cfg.chargeableWeight) > 0
         ? Number(cfg.chargeableWeight)
-        : cfg && Number(cfg.packedWeight) > 0
-          ? Number(cfg.packedWeight)
-          : m.weightKg;
-    totalWeightKg += Math.max(0.01, unitWeight) * qty;
+        : unitActual;
+    actualWeightKg += Math.max(0.01, unitActual) * qty;
+    totalWeightKg += Math.max(0.01, unitChargeable) * qty;
     totalVolumeCm3 += m.volumeCm3 * qty;
+    if (cfg?.length) maxLength = Math.max(maxLength, Number(cfg.length));
+    if (cfg?.width) maxBreadth = Math.max(maxBreadth, Number(cfg.width));
+    totalHeight += (cfg?.height ? Number(cfg.height) : 20) * qty;
     itemCount += qty;
   }
   return {
+    actualWeightKg: Number(Math.max(0.01, actualWeightKg).toFixed(3)),
     totalWeightKg: Number(Math.max(0.01, totalWeightKg).toFixed(3)),
     totalVolumeCm3,
+    lengthCm: Math.round(maxLength),
+    breadthCm: Math.round(maxBreadth),
+    heightCm: Math.max(10, Math.min(200, Math.round(totalHeight || 20))),
     itemCount
   };
 }
@@ -474,12 +489,16 @@ async function resolveShipGlobalShippingForPayload(payload) {
 
   return {
     shippingOverrideINR: amountINR,
+    packageMetrics: metrics,
     shipglobalMeta: {
       environment: activeEnv,
+      shippingType: classifyShippingType(countryIsoCode2),
       selectedService: resolvedServiceName,
       carrier,
       shippingAmountINR: amountINR,
+      actualWeightKg: metrics.actualWeightKg,
       packageWeightKg,
+      dimensionsCm: { length: metrics.lengthCm, width: metrics.breadthCm, height: metrics.heightCm },
       countryIsoCode2,
       postcode,
       shipmentStatus: "NOT_DISPATCHED",
@@ -583,7 +602,7 @@ async function createPendingOrder(payload) {
     deliveryInstructions: payload.deliveryInstructions || "",
     items,
     pricing,
-    packageMetrics: sgResolved.shipglobalMeta ? { totalWeightKg: sgResolved.shipglobalMeta.packageWeightKg } : undefined,
+    packageMetrics: sgResolved.packageMetrics || undefined,
     shipglobal: sgResolved.shipglobalMeta || undefined,
     shippingMethod: sgResolved.resolvedShippingMethod || payload.shippingMethod || {
       id: "dhl-air-express",
@@ -2260,12 +2279,101 @@ async function cancelShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin") {
   return { order, cancellation: cancelRes };
 }
 
+async function getShipmentsDashboardAdmin(filters = {}) {
+  const { orders } = await getAllOrdersAdmin({ limit: 500, page: 1 });
+  const list = Array.isArray(orders) ? orders : [];
+
+  const metrics = {
+    totalShipments: 0,
+    domesticShipments: 0,
+    internationalShipments: 0,
+    pendingCreation: 0,
+    booked: 0,
+    labelGenerated: 0,
+    inTransit: 0,
+    outForDelivery: 0,
+    delivered: 0,
+    failedOrException: 0,
+    cancelled: 0,
+    awaitingTracking: 0
+  };
+
+  const normalizedRows = list.map((o) => {
+    const countryCode = String(o.shippingAddress?.countryCode || o.customer?.countryCode || "IN").toUpperCase();
+    const shippingType = o.shipglobal?.shippingType || classifyShippingType(countryCode);
+    const trackingNumber = o.shipglobal?.trackingNumber || o.shippingMethod?.trackingNumber || "";
+    const rawStatus = String(
+      o.shipglobal?.cancellationStatus === "CANCELLED"
+        ? "CANCELLED"
+        : o.shipglobal?.shipmentStatus || (o.orderStatus === "CANCELLED" ? "CANCELLED" : o.orderStatus === "DELIVERED" ? "DELIVERED" : "NOT_DISPATCHED")
+    ).toUpperCase();
+
+    metrics.totalShipments++;
+    if (shippingType === "DOMESTIC") metrics.domesticShipments++;
+    else metrics.internationalShipments++;
+
+    if (rawStatus === "CANCELLED") metrics.cancelled++;
+    else if (/DELIVERED/.test(rawStatus)) metrics.delivered++;
+    else if (/OUT_FOR_DELIVERY/.test(rawStatus)) metrics.outForDelivery++;
+    else if (/TRANSIT|CUSTOMS|PICKED_UP/.test(rawStatus)) metrics.inTransit++;
+    else if (/FAIL|EXCEPTION/.test(rawStatus)) metrics.failedOrException++;
+    else if (trackingNumber) metrics.booked++;
+    else metrics.pendingCreation++;
+
+    if (o.shipglobal?.labelUrl) metrics.labelGenerated++;
+    if (trackingNumber && !o.shipglobal?.lastTrackingUpdate && rawStatus !== "CANCELLED") metrics.awaitingTracking++;
+
+    return {
+      orderNumber: o.orderNumber,
+      customerName: o.customer?.fullName || o.shippingAddress?.fullName || "Customer",
+      customerEmail: o.customer?.email || "",
+      customerPhone: o.customer?.phone || o.shippingAddress?.phone || "",
+      shippingType,
+      country: o.shippingAddress?.country || countryCode,
+      countryCode,
+      city: o.shippingAddress?.city || "",
+      postcode: o.shippingAddress?.postalCode || "",
+      carrier: o.shipglobal?.carrier || o.shippingMethod?.carrier || "Unassigned",
+      service: o.shipglobal?.selectedService || o.shippingMethod?.shipglobalService || o.shippingMethod?.name || "Standard",
+      shippingAmountINR: o.shipglobal?.shippingAmountINR ?? o.pricing?.shippingINR ?? 0,
+      currency: o.pricing?.displayCurrency || o.pricing?.currency || "INR",
+      actualWeightKg: o.shipglobal?.actualWeightKg ?? o.packageMetrics?.actualWeightKg ?? o.packageMetrics?.totalWeightKg ?? 0.5,
+      chargeableWeightKg: o.shipglobal?.packageWeightKg ?? o.packageMetrics?.totalWeightKg ?? 0.5,
+      trackingNumber,
+      shipmentStatus: rawStatus,
+      labelUrl: o.shipglobal?.labelUrl || null,
+      paymentStatus: o.payment?.status || "PENDING",
+      createdAt: o.createdAt,
+      rawOrder: o
+    };
+  });
+
+  const q = String(filters.search || "").trim().toLowerCase();
+  const fType = String(filters.shippingType || "ALL").toUpperCase();
+  const fCountry = String(filters.country || "ALL").toUpperCase();
+  const fStatus = String(filters.status || "ALL").toUpperCase();
+
+  const filtered = normalizedRows.filter((row) => {
+    if (fType !== "ALL" && row.shippingType !== fType) return false;
+    if (fCountry !== "ALL" && row.countryCode !== fCountry) return false;
+    if (fStatus !== "ALL" && row.shipmentStatus !== fStatus) return false;
+    if (q) {
+      const hay = `${row.orderNumber} ${row.customerName} ${row.customerEmail} ${row.trackingNumber} ${row.carrier} ${row.service}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return { metrics, shipments: filtered };
+}
+
 module.exports = {
   PAYMENT_SESSION_TTL_MS,
   DEFAULT_DELIVERY_CHARGE_CONFIG,
   sanitizeDeliveryConfig,
   getDeliveryChargeConfig,
   updateDeliveryChargeConfig,
+  classifyShippingType,
   calculateDeliveryCharge,
   calculatePackageMetricsForItems,
   resolveShipGlobalShippingForPayload,
@@ -2276,6 +2384,7 @@ module.exports = {
   getShipGlobalLabelAdmin,
   refreshShipGlobalTracking,
   cancelShipGlobalShipmentAdmin,
+  getShipmentsDashboardAdmin,
   isOrderSessionExpired,
   markOrderAsExpired,
   getOrderBySessionId,

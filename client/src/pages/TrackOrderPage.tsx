@@ -24,7 +24,21 @@ interface TrackingData {
     state: string;
     postalCode: string;
     country: string;
+    countryCode?: string;
   };
+  shipglobal?: {
+    selectedService?: string;
+    trackingNumber?: string;
+    shipmentStatus?: string;
+    cancellationStatus?: string | null;
+    trackingHistory?: Array<{
+      timestamp: string | null;
+      status: string;
+      location: string;
+      details: string;
+    }>;
+    lastTrackingUpdate?: string | null;
+  } | null;
   timeline: {
     stage: string;
     title: string;
@@ -48,13 +62,13 @@ export const TrackOrderPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const fetchTracking = async (orderId: string) => {
+  const fetchTracking = async (orderId: string, refresh = false) => {
     if (!orderId.trim()) return;
     setIsLoading(true);
     setErrorMessage("");
 
     try {
-      const res = await fetch(`/api/track/${encodeURIComponent(orderId.trim())}`);
+      const res = await fetch(`/api/track/${encodeURIComponent(orderId.trim())}${refresh ? "?refresh=1" : ""}`);
       const data = await res.json();
       if (data.success) {
         setTrackingData(data);
@@ -141,16 +155,30 @@ export const TrackOrderPage: React.FC = () => {
 
                 <div className="text-left sm:text-right">
                   <div className="text-3xs font-extrabold uppercase tracking-wider text-neutral-400">AWB Tracking #</div>
-                  <div className="text-sm font-mono font-bold text-[#111111]">{trackingData.trackingNumber}</div>
-                  <a
-                    href={trackingData.trackingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-2xs font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline mt-1 transition-colors"
-                  >
-                    <span>Carrier Portal</span>
-                    <ExternalLink size={12} />
-                  </a>
+                  <div className="text-sm font-mono font-bold text-[#111111]">
+                    {trackingData.trackingNumber || "Awaiting dispatch"}
+                  </div>
+                  <div className="mt-1 flex items-center sm:justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => fetchTracking(trackingData.orderNumber, true)}
+                      disabled={isLoading}
+                      className="text-2xs font-bold text-[#2D5A4A] hover:underline cursor-pointer"
+                    >
+                      Refresh Tracking
+                    </button>
+                    {trackingData.trackingUrl && (
+                      <a
+                        href={trackingData.trackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-2xs font-bold text-[#111111] hover:text-[#1F7A4D] hover:underline transition-colors"
+                      >
+                        <span>Carrier Portal</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -187,6 +215,37 @@ export const TrackOrderPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {trackingData.shipglobal?.trackingHistory && trackingData.shipglobal.trackingHistory.length > 0 && (
+                <div className="pt-5 border-t border-[#EAEAEA]">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-xs font-bold text-[#2D5A4A] uppercase tracking-wider">
+                      Live Carrier Scan History ({trackingData.shipglobal.shipmentStatus})
+                    </h3>
+                    {trackingData.shipglobal.lastTrackingUpdate && (
+                      <span className="text-3xs font-mono text-neutral-400">
+                        Updated {new Date(trackingData.shipglobal.lastTrackingUpdate).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2.5">
+                    {trackingData.shipglobal.trackingHistory.map((ev, idx) => (
+                      <div key={idx} className="p-3 rounded-lg bg-[#FAFAFA] border border-[#EAEAEA] text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <div>
+                          <span className="font-bold text-[#111111]">{ev.status}</span>
+                          {ev.location ? <span className="text-neutral-500"> · {ev.location}</span> : null}
+                          {ev.details ? <div className="text-2xs text-neutral-600 mt-0.5">{ev.details}</div> : null}
+                        </div>
+                        {ev.timestamp && (
+                          <div className="text-3xs font-mono text-neutral-400 shrink-0">
+                            {new Date(ev.timestamp).toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Destination & Equipment Snapshot */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-6 border-t border-[#EAEAEA] text-xs">

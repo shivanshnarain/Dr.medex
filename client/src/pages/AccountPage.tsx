@@ -1410,10 +1410,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                         </div>
 
                         <div className="pt-3.5 border-t border-[#EAEAEA] flex items-center justify-between text-xs gap-2 flex-wrap">
-                          <div className="text-3xs text-neutral-500">
-                            Carrier: <strong>{carrierLabel}</strong> • Payment: <strong>{payStatus}</strong>
-                            {payCurr !== orderCurr && (
-                              <span> • Settled: <strong>{formatCurrencyAmount(payTotal, payCurr)}</strong></span>
+                          <div className="text-3xs text-neutral-500 space-y-0.5">
+                            <div>
+                              Type: <strong>{(ord.shippingAddress?.countryCode || "IN") === "IN" ? "Domestic (India)" : "International Export"}</strong>{" "}
+                              • Carrier: <strong>{ord.shipglobal?.selectedService || carrierLabel}</strong>{" "}
+                              • Payment: <strong>{payStatus}</strong>
+                              {payCurr !== orderCurr && (
+                                <span> • Settled: <strong>{formatCurrencyAmount(payTotal, payCurr)}</strong></span>
+                              )}
+                            </div>
+                            {(ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber) && (
+                              <div className="font-mono text-[#2D5A4A]">
+                                Tracking #: <strong>{ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber}</strong>
+                                {ord.shipglobal?.shipmentStatus ? ` (${ord.shipglobal.shipmentStatus})` : ""}
+                              </div>
                             )}
                           </div>
                           <div className="font-black text-[#111111] text-sm">

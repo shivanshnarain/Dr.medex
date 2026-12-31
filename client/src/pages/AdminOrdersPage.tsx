@@ -208,6 +208,37 @@ export const AdminOrdersPage: React.FC = () => {
     lastSyncTime?: string | null;
   } | null>(null);
 
+  // Integrated Shipping & Logistics Dashboard View State
+  const [activeView, setActiveView] = useState<"orders" | "shipping">("orders");
+  const [shippingSearch, setShippingSearch] = useState("");
+  const [shippingTypeFilter, setShippingTypeFilter] = useState("ALL");
+  const [shippingStatusFilter, setShippingStatusFilter] = useState("ALL");
+  const [shipmentsData, setShipmentsData] = useState<{ metrics: any; shipments: any[] } | null>(null);
+  const [shipmentsLoading, setShipmentsLoading] = useState(false);
+
+  const loadShipmentsOverview = useCallback(async () => {
+    setShipmentsLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (shippingSearch.trim()) params.set("search", shippingSearch.trim());
+      if (shippingTypeFilter !== "ALL") params.set("shippingType", shippingTypeFilter);
+      if (shippingStatusFilter !== "ALL") params.set("status", shippingStatusFilter);
+      const res = await adminFetch(`/api/admin/orders/shipments/overview?${params.toString()}`);
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setShipmentsData({ metrics: json.metrics, shipments: json.shipments || [] });
+      }
+    } finally {
+      setShipmentsLoading(false);
+    }
+  }, [adminFetch, shippingSearch, shippingTypeFilter, shippingStatusFilter]);
+
+  useEffect(() => {
+    if (activeView === "shipping") {
+      loadShipmentsOverview();
+    }
+  }, [activeView, loadShipmentsOverview]);
+
   const loadOrders = useCallback(async (forceRefresh = false) => {
     const cacheKey = `orders_p${currentPage}_${statusFilter}_${paymentFilter}_${searchQuery}_${dateFrom}_${dateTo}_${sortBy}`;
     const cached = !forceRefresh ? readAdminCache<any>(cacheKey) : null;
@@ -582,6 +613,168 @@ export const AdminOrdersPage: React.FC = () => {
       }
     >
       <div className="space-y-5 bg-white text-black">
+        {/* View Switcher: Orders vs Shipping & Logistics Dashboard */}
+        <div className="flex items-center gap-2 border-b border-neutral-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveView("orders")}
+            className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+              activeView === "orders"
+                ? "bg-[#2D5A4A] text-white"
+                : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+            }`}
+          >
+            Orders &amp; Transactions
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView("shipping")}
+            className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5 ${
+              activeView === "shipping"
+                ? "bg-[#2D5A4A] text-white"
+                : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+            }`}
+          >
+            <Truck size={14} />
+            <span>Shipping &amp; Logistics (ShipGlobal)</span>
+          </button>
+        </div>
+
+        {activeView === "shipping" && (
+          <div className="space-y-5">
+            {/* Real Database-Backed Logistics Metrics */}
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              {[
+                { label: "Total Shipments", val: shipmentsData?.metrics?.totalShipments ?? 0 },
+                { label: "Domestic (India)", val: shipmentsData?.metrics?.domesticShipments ?? 0 },
+                { label: "International Exports", val: shipmentsData?.metrics?.internationalShipments ?? 0 },
+                { label: "Pending Booking", val: shipmentsData?.metrics?.pendingCreation ?? 0 },
+                { label: "Booked / In Transit", val: (shipmentsData?.metrics?.booked ?? 0) + (shipmentsData?.metrics?.inTransit ?? 0) },
+                { label: "Delivered / Cancelled", val: `${shipmentsData?.metrics?.delivered ?? 0} / ${shipmentsData?.metrics?.cancelled ?? 0}` }
+              ].map((m) => (
+                <div key={m.label} className="p-3.5 rounded-xl border border-neutral-200 bg-white">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">{m.label}</div>
+                  <div className="text-xl font-black text-[#2D5A4A] mt-1 font-mono">{m.val}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Shipment Filters */}
+            <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-xl border border-neutral-200 bg-neutral-50">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  value={shippingSearch}
+                  onChange={(e) => setShippingSearch(e.target.value)}
+                  placeholder="Search order ID, customer, email, or tracking #..."
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
+                />
+              </div>
+              <select
+                value={shippingTypeFilter}
+                onChange={(e) => setShippingTypeFilter(e.target.value)}
+                className="px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white font-semibold"
+              >
+                <option value="ALL">All Types (Domestic &amp; Int&apos;l)</option>
+                <option value="DOMESTIC">Domestic (India)</option>
+                <option value="INTERNATIONAL">International Exports</option>
+              </select>
+              <select
+                value={shippingStatusFilter}
+                onChange={(e) => setShippingStatusFilter(e.target.value)}
+                className="px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white font-semibold"
+              >
+                <option value="ALL">All Shipment Statuses</option>
+                <option value="NOT_DISPATCHED">Pending Creation</option>
+                <option value="CREATED">Booked</option>
+                <option value="IN_TRANSIT">In Transit</option>
+                <option value="DELIVERED">Delivered</option>
+                <option value="CANCELLED">Cancelled</option>
+              </select>
+              <button
+                type="button"
+                onClick={loadShipmentsOverview}
+                disabled={shipmentsLoading}
+                className="px-3.5 py-2 bg-[#2D5A4A] text-white text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {shipmentsLoading ? "Loading..." : "Refresh"}
+              </button>
+            </div>
+
+            {/* Shipment Management Table */}
+            <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase tracking-wider text-neutral-600">
+                    <th className="p-3 font-bold">Order ID</th>
+                    <th className="p-3 font-bold">Customer</th>
+                    <th className="p-3 font-bold">Type</th>
+                    <th className="p-3 font-bold">Destination</th>
+                    <th className="p-3 font-bold">Carrier / Service</th>
+                    <th className="p-3 font-bold">Cost (INR)</th>
+                    <th className="p-3 font-bold">Weight</th>
+                    <th className="p-3 font-bold">Tracking #</th>
+                    <th className="p-3 font-bold">Status</th>
+                    <th className="p-3 font-bold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-100">
+                  {(shipmentsData?.shipments || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="p-8 text-center text-neutral-500">
+                        {shipmentsLoading ? "Loading shipment records..." : "No matching shipments found."}
+                      </td>
+                    </tr>
+                  ) : (
+                    (shipmentsData?.shipments || []).map((row) => (
+                      <tr key={row.orderNumber} className="hover:bg-neutral-50/70">
+                        <td className="p-3 font-mono font-bold text-[#2D5A4A]">{row.orderNumber}</td>
+                        <td className="p-3">
+                          <div className="font-bold text-black">{row.customerName}</div>
+                          <div className="text-[11px] text-neutral-500">{row.customerEmail}</div>
+                        </td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${row.shippingType === "DOMESTIC" ? "bg-blue-50 text-blue-800" : "bg-[#F3F8EE] text-[#2D5A4A]"}`}>
+                            {row.shippingType}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          <div className="font-medium text-neutral-800">{row.city}, {row.countryCode}</div>
+                          <div className="text-[11px] text-neutral-500">{row.postcode}</div>
+                        </td>
+                        <td className="p-3">
+                          <div className="font-semibold text-black">{row.service}</div>
+                          <div className="text-[11px] text-neutral-500">{row.carrier}</div>
+                        </td>
+                        <td className="p-3 font-mono font-bold">₹{Number(row.shippingAmountINR || 0).toFixed(2)}</td>
+                        <td className="p-3 font-mono">{row.chargeableWeightKg} kg</td>
+                        <td className="p-3 font-mono">{row.trackingNumber || "—"}</td>
+                        <td className="p-3">
+                          <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-800 font-bold text-[10px]">
+                            {row.shipmentStatus}
+                          </span>
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openOrderDetails(row.rawOrder)}
+                            className="px-3 py-1 bg-[#2D5A4A] hover:bg-[#1E3F33] text-white text-[11px] font-bold rounded-lg cursor-pointer"
+                          >
+                            Manage
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeView === "orders" && (
+        <>
         {toastMessage && (
           <div
             className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between border ${
@@ -838,6 +1031,8 @@ export const AdminOrdersPage: React.FC = () => {
             </div>
           )}
         </div>
+        </>
+        )}
 
         {/* ========================================================
             COMPREHENSIVE ORDER DETAIL DRAWER / MODAL
