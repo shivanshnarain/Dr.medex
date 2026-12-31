@@ -146,8 +146,11 @@ async function run() {
     // Label
     const labelRes = await shipglobalService.getLabel("TRK-MOCK-001", {
       configOverrides: cfg,
-      fetchImpl: async (url) => {
+      fetchImpl: async (url, init) => {
         assert(url.endsWith("/apiv1/order/getLabel"));
+        const body = JSON.parse(init.body);
+        assert.strictEqual(body.tracking, "TRK-MOCK-001");
+        assert.strictEqual(body.label, true);
         return mockResponse(200, { success: true, data: { label_url: "https://example.com/label.pdf" } });
       }
     });

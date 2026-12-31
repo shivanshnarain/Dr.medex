@@ -644,36 +644,69 @@ router.put("/orders/:id/status", (req, res) => {
   res.json({ success: true, order: updated });
 });
 
-// TRACKING
-router.get("/track/:orderId", (req, res) => {
-  const order = store.getOrderById(req.params.orderId);
-  if (!order) {
-    return res.status(404).json({ success: false, message: "Tracking record not found for this Order ID" });
+// TRACKING (supports MongoDB orders + sanitized live ShipGlobal tracking updates)
+router.get("/track/:orderId", async (req, res) => {
+  try {
+    let order = await orderService.getOrder(req.params.orderId);
+    if (!order) {
+      order = store.getOrderById(req.params.orderId);
+    }
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Tracking record not found for this Order ID" });
+    }
+
+    let sgState = order.shipglobal || null;
+    if (sgState?.trackingNumber && sgState.cancellationStatus !== "CANCELLED") {
+      try {
+        const refreshed = await orderService.refreshShipGlobalTracking(order.orderNumber, {
+          forceRefresh: req.query.refresh === "1" || req.query.refresh === "true"
+        });
+        if (refreshed?.order) {
+          order = refreshed.order;
+          sgState = refreshed.order.shipglobal;
+        }
+      } catch {
+        // Never expose raw provider errors to customers
+      }
+    }
+
+    return res.json({
+      success: true,
+      orderId: order.id || order.orderNumber,
+      orderNumber: order.orderNumber,
+      carrier: sgState?.selectedService ? `ShipGlobal (${sgState.selectedService})` : (order.shippingMethod?.carrier || "Express Freight"),
+      trackingNumber: sgState?.trackingNumber || order.shippingMethod?.trackingNumber || "",
+      estimatedDays: order.shippingMethod?.estimatedDays || "3–6 Business Days",
+      trackingUrl: order.shippingMethod?.trackingUrl || "",
+      status: order.orderStatus || order.status,
+      fulfillmentStatus: order.fulfillmentStatus,
+      shipglobal: sgState
+        ? {
+            selectedService: sgState.selectedService,
+            trackingNumber: sgState.trackingNumber,
+            shipmentStatus: sgState.shipmentStatus,
+            cancellationStatus: sgState.cancellationStatus,
+            trackingHistory: Array.isArray(sgState.trackingHistory) ? sgState.trackingHistory : [],
+            lastTrackingUpdate: sgState.lastTrackingUpdate || null
+          }
+        : null,
+      shippingAddress: order.shippingAddress,
+      timeline: order.trackingTimeline || [],
+      items: (order.items || []).map(it => {
+        const prod = store.getProductById(it.productId, true);
+        const isRetired = prod ? (prod.status === "ARCHIVED" || prod.isRetired === true) : false;
+        return {
+          title: it.title,
+          quantity: it.quantity,
+          sku: it.sku,
+          isRetired,
+          availabilityLabel: isRetired ? "Product retired from active catalogue" : "Active"
+        };
+      })
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: "Unable to load order tracking details right now." });
   }
-  res.json({
-    success: true,
-    orderId: order.id,
-    orderNumber: order.orderNumber,
-    carrier: order.shippingMethod.carrier,
-    trackingNumber: order.shippingMethod.trackingNumber,
-    estimatedDays: order.shippingMethod.estimatedDays,
-    trackingUrl: order.shippingMethod.trackingUrl,
-    status: order.status,
-    fulfillmentStatus: order.fulfillmentStatus,
-    shippingAddress: order.shippingAddress,
-    timeline: order.trackingTimeline,
-    items: order.items.map(it => {
-      const prod = store.getProductById(it.productId, true);
-      const isRetired = prod ? (prod.status === "ARCHIVED" || prod.isRetired === true) : false;
-      return {
-        title: it.title,
-        quantity: it.quantity,
-        sku: it.sku,
-        isRetired,
-        availabilityLabel: isRetired ? "Product retired from active catalogue" : "Active"
-      };
-    })
-  });
 });
 
 // Live ShipGlobal Rate Calculator endpoint (never fabricates rates on API failure)

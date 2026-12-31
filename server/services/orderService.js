@@ -1012,6 +1012,18 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
   // Trigger payment confirmed push notification asynchronously
   notificationService.sendOrderNotification(order, "confirmed").catch(() => {});
 
+  // Automatically initialize ShipGlobal shipment on real paid orders (never on test runs, idempotency-guarded)
+  if (
+    !order.isTest &&
+    process.env.NODE_ENV !== "test" &&
+    (order.shippingMethod?.provider === "SHIPGLOBAL" || order.shipglobal?.selectedService) &&
+    !order.shipglobal?.trackingNumber
+  ) {
+    createShipGlobalShipmentAdmin(orderNumber, "PAYMENT_GATEWAY").catch((sgErr) => {
+      console.warn(`[OrderService] Deferred ShipGlobal creation for #${orderNumber}:`, sgErr.message);
+    });
+  }
+
   // Send verified customer tax invoice email automatically (exactly once)
   if (!order.notifications.customerInvoiceSent) {
     emailService.sendOrderInvoiceEmail(order).then(() => {

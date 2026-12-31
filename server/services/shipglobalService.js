@@ -713,7 +713,7 @@ async function getLabel(trackingNumber, options = {}) {
   const tracking = String(trackingNumber || "").trim();
   if (!tracking) throw new ShipGlobalError("Tracking number is required.", { httpStatus: 400, errorCode: "MISSING_TRACKING_NUMBER" });
 
-  const raw = await requestShipGlobal("/apiv1/order/getLabel", { tracking }, {
+  const raw = await requestShipGlobal("/apiv1/order/getLabel", { tracking, label: true }, {
     retrySafe: true,
     maxRetries: options.maxRetries ?? 1,
     ...options
