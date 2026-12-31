@@ -137,6 +137,30 @@ interface OrderRecord {
     labelUrl?: string;
     lastSyncTime?: string;
   };
+  shippingMethod?: {
+    id?: string;
+    provider?: string;
+    name?: string;
+    carrier?: string;
+    shipglobalService?: string;
+    estimatedDays?: string;
+    trackingNumber?: string;
+  };
+  shipglobal?: {
+    environment?: string;
+    selectedService?: string;
+    carrier?: string;
+    shippingAmountINR?: number;
+    packageWeightKg?: number;
+    countryIsoCode2?: string;
+    postcode?: string;
+    shipmentStatus?: string;
+    cancellationStatus?: string | null;
+    trackingNumber?: string | null;
+    shipmentId?: string | null;
+    labelUrl?: string | null;
+    lastError?: string | null;
+  };
 }
 
 export const AdminOrdersPage: React.FC = () => {
@@ -422,6 +446,47 @@ export const AdminOrdersPage: React.FC = () => {
       }
     } catch (err: any) {
       setToastMessage({ type: "error", text: err.message || "Error archiving order." });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleShipGlobalAction = async (action: "create" | "label" | "track" | "cancel") => {
+    if (!selectedOrder) return;
+    if (action === "cancel" && !window.confirm(`Cancel ShipGlobal shipment for Order #${selectedOrder.orderNumber}?`)) return;
+    setActionLoading(true);
+    try {
+      let endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/create-shipment`;
+      let method = "POST";
+      let body: string | undefined = JSON.stringify({});
+
+      if (action === "label") {
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/get-label`;
+      } else if (action === "track") {
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/track?refresh=1`;
+        method = "GET";
+        body = undefined;
+      } else if (action === "cancel") {
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/cancel`;
+        body = JSON.stringify({ confirmed: true });
+      }
+
+      const res = await adminFetch(endpoint, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        if (data.order) setSelectedOrder(data.order);
+        if (data.label?.labelUrl) window.open(data.label.labelUrl, "_blank", "noopener,noreferrer");
+        setToastMessage({ type: "success", text: `ShipGlobal ${action} completed cleanly.` });
+        loadOrders(false);
+      } else {
+        setToastMessage({ type: "error", text: data.message || `ShipGlobal ${action} failed.` });
+      }
+    } catch (err: any) {
+      setToastMessage({ type: "error", text: err?.message || `ShipGlobal ${action} failed.` });
     } finally {
       setActionLoading(false);
     }
@@ -1252,6 +1317,97 @@ export const AdminOrdersPage: React.FC = () => {
                     >
                       Retry Failed Sync
                     </button>
+                  </div>
+                </div>
+
+                {/* Section H: ShipGlobal International Shipping & Label Control */}
+                <div className="bg-[#F3F8EE]/60 p-4 rounded-xl border border-[#7AA05A]/40 space-y-3">
+                  <div className="flex items-center justify-between border-b border-[#7AA05A]/30 pb-1.5">
+                    <div className="flex items-center gap-2 font-bold text-[#2D5A4A] uppercase text-3xs">
+                      <Truck size={13} />
+                      <span>H. ShipGlobal Carrier, Label & Tracking</span>
+                    </div>
+                    <span className="text-3xs font-bold px-2 py-0.5 rounded bg-white border border-[#7AA05A]/40 text-[#2D5A4A] uppercase">
+                      Env: {selectedOrder.shipglobal?.environment || "production"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Selected Service</span>
+                      <div className="font-bold text-neutral-900">
+                        {selectedOrder.shipglobal?.selectedService || selectedOrder.shippingMethod?.shipglobalService || selectedOrder.shippingMethod?.name || "Not selected"}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Shipping Charge</span>
+                      <div className="font-bold text-[#2D5A4A]">
+                        ₹{(selectedOrder.shipglobal?.shippingAmountINR ?? selectedOrder.pricing?.shippingINR ?? 0).toFixed(2)} INR
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Tracking #</span>
+                      <div className="font-mono font-bold text-neutral-900">
+                        {selectedOrder.shipglobal?.trackingNumber || selectedOrder.shippingMethod?.trackingNumber || "Pending"}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Shipment Status</span>
+                      <div className="font-bold text-neutral-900">
+                        {selectedOrder.shipglobal?.shipmentStatus || "NOT_DISPATCHED"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedOrder.shipglobal?.lastError && (
+                    <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      Last ShipGlobal error: {selectedOrder.shipglobal.lastError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#7AA05A]/30">
+                    <button
+                      type="button"
+                      onClick={() => handleShipGlobalAction("create")}
+                      disabled={actionLoading}
+                      className="px-3 py-1.5 bg-[#2D5A4A] hover:bg-[#1E3F33] text-white text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Create ShipGlobal Shipment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShipGlobalAction("label")}
+                      disabled={actionLoading}
+                      className="px-3 py-1.5 border border-[#2D5A4A] text-[#2D5A4A] hover:bg-white text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Get Shipping Label
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShipGlobalAction("track")}
+                      disabled={actionLoading}
+                      className="px-3 py-1.5 border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Refresh Tracking
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShipGlobalAction("cancel")}
+                      disabled={actionLoading}
+                      className="px-3 py-1.5 border border-red-300 bg-white hover:bg-red-50 text-red-700 text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Cancel Shipment
+                    </button>
+                    {selectedOrder.shipglobal?.labelUrl && (
+                      <a
+                        href={selectedOrder.shipglobal.labelUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-bold text-[#2D5A4A] underline ml-auto"
+                      >
+                        Open Saved Label →
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>

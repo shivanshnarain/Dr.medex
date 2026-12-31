@@ -11,6 +11,7 @@ const { isPayPalSupportedCurrency } = require("./paypalService");
 const notificationService = require("./notificationService");
 const emailService = require("./emailService");
 const shiprocketService = require("./shiprocketService");
+const shipglobalService = require("./shipglobalService");
 
 const ORDERS_COLLECTION = "orders";
 const ADDRESSES_COLLECTION = "customer_addresses";
@@ -236,7 +237,7 @@ async function ensureIndexes() {
 /**
  * Validate order payload using trusted server-side data
  */
-function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
+function validateAndCalculateOrder(payload, shippingConfigOverride = null, shippingOverrideINR = null) {
   if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
     throw new Error("Order must contain at least one item.");
   }
@@ -347,17 +348,20 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
     }
   }
 
-  // 4. Calculate shipping from trusted admin configuration (ignoring client-forged shipping amounts)
+  // 4. Calculate shipping from trusted admin configuration or verified ShipGlobal live quote
   const usdRate = currencyService.getRateForCurrency("USD") || 0.01156;
   const activeShippingConfig = shippingConfigOverride || cachedDeliveryConfig;
   const shippingCalc = calculateDeliveryCharge(activeShippingConfig, itemMetrics);
-  const shippingINR = shippingConfigOverride
-    ? shippingCalc.shippingINR
-    : activeShippingConfig?.enabled
+  const hasTrustedSgOverride = shippingOverrideINR !== null && Number.isFinite(Number(shippingOverrideINR)) && Number(shippingOverrideINR) >= 0;
+  const shippingINR = hasTrustedSgOverride
+    ? Number(Number(shippingOverrideINR).toFixed(2))
+    : shippingConfigOverride
       ? shippingCalc.shippingINR
-      : payload.shippingMethod?.costUSD
-        ? (payload.shippingMethod.costUSD / usdRate)
-        : 0;
+      : activeShippingConfig?.enabled
+        ? shippingCalc.shippingINR
+        : payload.shippingMethod?.costUSD
+          ? (payload.shippingMethod.costUSD / usdRate)
+          : 0;
 
   // 5. Tax & Grand total in INR
   const taxINR = 0; // Applicable statutory tax/GST included in catalog pricing
@@ -391,8 +395,8 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
       baseSubtotalINR: totalBaseINR,
       discountINR,
       shippingINR,
-      shippingChargeType: shippingCalc.chargeType,
-      shippingExplanation: shippingCalc.explanation || "",
+      shippingChargeType: hasTrustedSgOverride ? "SHIPGLOBAL_LIVE" : shippingCalc.chargeType,
+      shippingExplanation: hasTrustedSgOverride ? "" : (shippingCalc.explanation || ""),
       taxINR,
       grandTotalINR,
       subtotal: subtotalPayment,
@@ -414,6 +418,91 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null) {
 }
 
 /**
+ * Validate and resolve trusted ShipGlobal shipping rate server-side (never trusting client prices).
+ */
+async function resolveShipGlobalShippingForPayload(payload) {
+  const sm = payload?.shippingMethod;
+  const service = String(sm?.shipglobalService || (sm?.provider === "SHIPGLOBAL" ? sm?.name : "") || "").trim();
+  if (!service) return { shippingOverrideINR: null, shipglobalMeta: null, resolvedShippingMethod: null };
+
+  const countryIsoCode2 = String(payload?.shippingAddress?.countryCode || payload?.customer?.countryCode || "").trim().toUpperCase();
+  const postcode = String(payload?.shippingAddress?.postalCode || payload?.shippingAddress?.postcode || "").trim();
+  if (!countryIsoCode2 || !postcode) {
+    throw new Error("Destination country and postcode are required for the selected ShipGlobal shipping service.");
+  }
+
+  const metrics = calculatePackageMetricsForItems(payload.items || []);
+  const packageWeightKg = metrics.totalWeightKg;
+  const activeEnv = shipglobalService.getConfig().environment;
+
+  let amountINR = shipglobalService.getCachedServiceRateINR({
+    environment: activeEnv,
+    countryIsoCode2,
+    postcode,
+    packageWeightKg,
+    service
+  });
+  let matchedSvc = null;
+
+  if (amountINR === null) {
+    const sgRes = await shipglobalService.calculateRates({ packageWeightKg, countryIsoCode2, postcode });
+    matchedSvc = (sgRes.services || []).find((s) => String(s.service).trim().toLowerCase() === service.toLowerCase());
+    if (!matchedSvc) {
+      throw new Error(`Selected ShipGlobal service "${service}" is unavailable for ${countryIsoCode2} (${postcode}).`);
+    }
+    let calcINR = matchedSvc.amount;
+    if (matchedSvc.currency && matchedSvc.currency !== "INR") {
+      const rate = currencyService.getRateForCurrency(matchedSvc.currency);
+      calcINR = rate && rate > 0 ? matchedSvc.amount / rate : matchedSvc.amount;
+    }
+    amountINR = Number(calcINR.toFixed(2));
+    shipglobalService.recordRatesQuote({
+      environment: activeEnv,
+      countryIsoCode2,
+      postcode,
+      packageWeightKg,
+      services: [{ service: matchedSvc.service, amountINR }]
+    });
+  } else {
+    const cached = shipglobalService.getCachedQuote({ environment: activeEnv, countryIsoCode2, postcode, packageWeightKg });
+    matchedSvc = cached?.formattedServices?.find((s) => String(s.service).trim().toLowerCase() === service.toLowerCase()) || null;
+  }
+
+  const resolvedServiceName = matchedSvc?.service || service;
+  const carrier = matchedSvc?.courierName || sm?.carrier || resolvedServiceName;
+  const estimatedDays = matchedSvc?.estimatedDays || sm?.estimatedDays || "5–10 Business Days";
+
+  return {
+    shippingOverrideINR: amountINR,
+    shipglobalMeta: {
+      environment: activeEnv,
+      selectedService: resolvedServiceName,
+      carrier,
+      shippingAmountINR: amountINR,
+      packageWeightKg,
+      countryIsoCode2,
+      postcode,
+      shipmentStatus: "NOT_DISPATCHED",
+      cancellationStatus: null,
+      trackingNumber: null,
+      shipmentId: null,
+      labelUrl: null,
+      lastError: null
+    },
+    resolvedShippingMethod: {
+      id: sm?.id || `shipglobal-${resolvedServiceName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      provider: "SHIPGLOBAL",
+      name: resolvedServiceName,
+      carrier,
+      shipglobalService: resolvedServiceName,
+      estimatedDays,
+      trackingNumber: "",
+      trackingUrl: ""
+    }
+  };
+}
+
+/**
  * Generate unique order number (e.g. MED-54321)
  */
 function generateOrderNumber() {
@@ -428,7 +517,8 @@ async function createPendingOrder(payload) {
   await ensureIndexes();
   await currencyService.syncLiveRates().catch(() => {});
   const shippingConfig = await getDeliveryChargeConfig();
-  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig);
+  const sgResolved = await resolveShipGlobalShippingForPayload(payload);
+  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig, sgResolved.shippingOverrideINR);
 
   const orderNumber = generateOrderNumber();
   const nowMs = Date.now();
@@ -493,7 +583,9 @@ async function createPendingOrder(payload) {
     deliveryInstructions: payload.deliveryInstructions || "",
     items,
     pricing,
-    shippingMethod: payload.shippingMethod || {
+    packageMetrics: sgResolved.shipglobalMeta ? { totalWeightKg: sgResolved.shipglobalMeta.packageWeightKg } : undefined,
+    shipglobal: sgResolved.shipglobalMeta || undefined,
+    shippingMethod: sgResolved.resolvedShippingMethod || payload.shippingMethod || {
       id: "dhl-air-express",
       name: "DHL Express Medical Air Cargo",
       carrier: "DHL Express",
@@ -633,7 +725,8 @@ async function createOrRetrieveCheckoutSession(payload) {
 
   // Validate stock & calculate trusted server-side pricing
   const shippingConfig = await getDeliveryChargeConfig();
-  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig);
+  const sgResolved = await resolveShipGlobalShippingForPayload(payload);
+  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig, sgResolved.shippingOverrideINR);
   const cleanSessionId = payload.checkoutSessionId ? String(payload.checkoutSessionId).trim() : null;
   const refreshExpired = Boolean(payload.refreshExpired);
 
@@ -698,6 +791,8 @@ async function createOrRetrieveCheckoutSession(payload) {
         deliveryInstructions: payload.deliveryInstructions !== undefined ? payload.deliveryInstructions : existing.deliveryInstructions,
         items,
         pricing,
+        ...(sgResolved.resolvedShippingMethod ? { shippingMethod: sgResolved.resolvedShippingMethod } : {}),
+        ...(sgResolved.shipglobalMeta ? { shipglobal: sgResolved.shipglobalMeta, packageMetrics: { totalWeightKg: sgResolved.shipglobalMeta.packageWeightKg } } : {}),
         payment: updatedPayment,
         updatedAt: now
       };
@@ -2045,6 +2140,114 @@ async function upsertCustomerProfile(updates = {}) {
   return profile;
 }
 
+async function persistOrderUpdate(order) {
+  try {
+    const client = await getClient();
+    const db = client.db(process.env.MONGODB_DB || "drmedex");
+    await db.collection(ORDERS_COLLECTION).updateOne(
+      { orderNumber: order.orderNumber },
+      { $set: order },
+      { upsert: true }
+    );
+  } catch (err) {}
+  const idx = store.getOrders().findIndex((o) => o.orderNumber === order.orderNumber);
+  if (idx !== -1) store.getOrders()[idx] = order;
+  return order;
+}
+
+async function createShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin", overrides = {}) {
+  const order = await getOrder(orderNumber);
+  if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  if (order.shipglobal?.trackingNumber && !overrides.force) {
+    return { order, result: { trackingNumber: order.shipglobal.trackingNumber, shipmentId: order.shipglobal.shipmentId, duplicatePrevented: true } };
+  }
+  const now = new Date().toISOString();
+  try {
+    const sgRes = await shipglobalService.addOrder(order, overrides);
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      environment: sgRes.environment,
+      selectedService: sgRes.service,
+      shipmentId: sgRes.shipmentId,
+      trackingNumber: sgRes.trackingNumber,
+      shipmentStatus: "CREATED",
+      lastError: null,
+      updatedAt: now
+    };
+    if (sgRes.trackingNumber) {
+      order.shippingMethod = { ...(order.shippingMethod || {}), trackingNumber: sgRes.trackingNumber };
+    }
+    order.updatedAt = now;
+    if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
+    order.auditLogs.unshift({ action: "SHIPGLOBAL_CREATE_SHIPMENT", adminUser, note: `Tracking: ${sgRes.trackingNumber || "pending"}`, timestamp: now });
+    await persistOrderUpdate(order);
+    return { order, result: sgRes };
+  } catch (err) {
+    order.shipglobal = { ...(order.shipglobal || {}), lastError: err.message, lastErrorCode: err.errorCode || "SHIPGLOBAL_ERROR", updatedAt: now };
+    await persistOrderUpdate(order);
+    throw err;
+  }
+}
+
+async function getShipGlobalLabelAdmin(orderNumber, adminUser = "Admin") {
+  const order = await getOrder(orderNumber);
+  if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
+  if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
+  const now = new Date().toISOString();
+  const labelRes = await shipglobalService.getLabel(tracking);
+  order.shipglobal = {
+    ...(order.shipglobal || {}),
+    labelUrl: labelRes.labelUrl || order.shipglobal?.labelUrl || null,
+    lastError: null,
+    updatedAt: now
+  };
+  order.updatedAt = now;
+  await persistOrderUpdate(order);
+  return { order, label: labelRes };
+}
+
+async function refreshShipGlobalTracking(orderNumber, { forceRefresh = false } = {}) {
+  const order = await getOrder(orderNumber);
+  if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
+  if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
+  const now = new Date().toISOString();
+  const trackRes = await shipglobalService.trackShipment(tracking, { forceRefresh });
+  order.shipglobal = {
+    ...(order.shipglobal || {}),
+    shipmentStatus: trackRes.shipmentStatus,
+    trackingHistory: trackRes.events || [],
+    lastTrackingUpdate: trackRes.lastTrackingUpdate || now,
+    lastError: null,
+    updatedAt: now
+  };
+  order.updatedAt = now;
+  await persistOrderUpdate(order);
+  return { order, tracking: trackRes };
+}
+
+async function cancelShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin") {
+  const order = await getOrder(orderNumber);
+  if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
+  if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
+  const now = new Date().toISOString();
+  const cancelRes = await shipglobalService.cancelOrder(tracking);
+  order.shipglobal = {
+    ...(order.shipglobal || {}),
+    cancellationStatus: "CANCELLED",
+    shipmentStatus: "CANCELLED",
+    lastError: null,
+    updatedAt: now
+  };
+  order.updatedAt = now;
+  if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
+  order.auditLogs.unshift({ action: "SHIPGLOBAL_CANCEL_SHIPMENT", adminUser, note: `Cancelled tracking ${tracking}`, timestamp: now });
+  await persistOrderUpdate(order);
+  return { order, cancellation: cancelRes };
+}
+
 module.exports = {
   PAYMENT_SESSION_TTL_MS,
   DEFAULT_DELIVERY_CHARGE_CONFIG,
@@ -2053,9 +2256,14 @@ module.exports = {
   updateDeliveryChargeConfig,
   calculateDeliveryCharge,
   calculatePackageMetricsForItems,
+  resolveShipGlobalShippingForPayload,
   validateAndCalculateOrder,
   createPendingOrder,
   createOrRetrieveCheckoutSession,
+  createShipGlobalShipmentAdmin,
+  getShipGlobalLabelAdmin,
+  refreshShipGlobalTracking,
+  cancelShipGlobalShipmentAdmin,
   isOrderSessionExpired,
   markOrderAsExpired,
   getOrderBySessionId,

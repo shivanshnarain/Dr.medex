@@ -282,13 +282,43 @@ async function runTests() {
     }
   });
 
-  // 8. Checkout integration sanity check
-  await test("CheckoutPage.tsx wires debounced /api/shipping/rates with AbortController and zero hardcoded test values", async () => {
+  // 8. Checkout integration & selected carrier -> total & order payload check
+  await test("CheckoutPage.tsx updates shippingCostINR/grandTotalINR and sends selected ShipGlobal service into order payload", async () => {
     const src = fs.readFileSync(path.resolve(__dirname, "../../client/src/pages/CheckoutPage.tsx"), "utf8");
     assert(src.includes('"/api/shipping/rates"'), "CheckoutPage must call /api/shipping/rates");
     assert(src.includes("AbortController"), "CheckoutPage must use AbortController for stale requests");
+    assert(src.includes("selectedSgRateObj ? selectedSgRateObj.amountINR : serverShippingINR"), "Selected ShipGlobal rate must update shippingCostINR");
+    assert(src.includes('provider: "SHIPGLOBAL"'), "Selected ShipGlobal service must be sent in order payload");
     assert(!src.includes('"AB32"'), "CheckoutPage must not hardcode test postcode AB32");
     assert(!src.includes("SHIPGLOBAL_PASSWORD"), "Frontend must never reference ShipGlobal credentials");
+  });
+
+  // 8b. Server-side trusted ShipGlobal shipping resolution (rejects spoofed services, ignores client price)
+  await test("orderService.resolveShipGlobalShippingForPayload validates selected service and ignores client prices", async () => {
+    const orderService = require("../services/orderService");
+    const store = require("../services/store");
+    const sampleProd = store.getProducts(true)[0];
+    assert(sampleProd, "Expected at least 1 product in store");
+
+    shipglobalService.clearRateCache();
+    const metrics = orderService.calculatePackageMetricsForItems([{ productId: sampleProd.id, quantity: 1 }]);
+    shipglobalService.recordRatesQuote({
+      environment: shipglobalService.getConfig().environment,
+      countryIsoCode2: "GB",
+      postcode: "AB32",
+      packageWeightKg: metrics.totalWeightKg,
+      services: [{ service: "ShipGlobal Direct", courierName: "ShipGlobal Direct", amountINR: 412, estimatedDays: "7-10 Days" }]
+    });
+
+    const resolved = await orderService.resolveShipGlobalShippingForPayload({
+      items: [{ productId: sampleProd.id, quantity: 1 }],
+      shippingAddress: { countryCode: "GB", postalCode: "AB32" },
+      shippingMethod: { provider: "SHIPGLOBAL", shipglobalService: "ShipGlobal Direct", costUSD: 0.01 }
+    });
+    assert.strictEqual(resolved.shippingOverrideINR, 412, "Must use trusted server-cached INR rate, ignoring client costUSD");
+    assert.strictEqual(resolved.shipglobalMeta.selectedService, "ShipGlobal Direct");
+    assert.strictEqual(resolved.resolvedShippingMethod.provider, "SHIPGLOBAL");
+    shipglobalService.clearRateCache();
   });
 
   // 9. Live diagnostic report (Sandbox + Production)

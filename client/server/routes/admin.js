@@ -27,6 +27,7 @@ const siteSettingsService = require("../services/siteSettingsService");
 const productConfigService = require("../services/productConfigService");
 const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
+const shipglobalService = require("../services/shipglobalService");
 
 /**
  * Authentication Middleware
@@ -697,6 +698,53 @@ router.post("/orders/:id/shiprocket/retry-sync", requireAdmin, async (req, res) 
     res.json({ success: true, message: "Shiprocket session synchronized successfully.", tokenPreview: `${token.substring(0, 6)}***` });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message, status: "AUTH_FAILED", canRetry: true });
+  }
+});
+
+// ShipGlobal Fulfillment Endpoints (Sandbox / Production isolated via env.js)
+router.get("/orders/shipglobal/status", requireAdmin, (req, res) => {
+  res.json({ success: true, status: shipglobalService.getStatus() });
+});
+
+router.post("/orders/:id/shipglobal/create-shipment", requireAdmin, async (req, res) => {
+  try {
+    const adminUser = req.admin?.email || "Admin";
+    const { order, result } = await orderService.createShipGlobalShipmentAdmin(req.params.id, adminUser, req.body || {});
+    res.json({ success: true, order, result });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "SHIPGLOBAL_ERROR", message: err.message });
+  }
+});
+
+router.post("/orders/:id/shipglobal/get-label", requireAdmin, async (req, res) => {
+  try {
+    const adminUser = req.admin?.email || "Admin";
+    const { order, label } = await orderService.getShipGlobalLabelAdmin(req.params.id, adminUser);
+    res.json({ success: true, order, label });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "SHIPGLOBAL_ERROR", message: err.message });
+  }
+});
+
+router.get("/orders/:id/shipglobal/track", requireAdmin, async (req, res) => {
+  try {
+    const { order, tracking } = await orderService.refreshShipGlobalTracking(req.params.id, { forceRefresh: req.query.refresh === "1" });
+    res.json({ success: true, order, tracking });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "SHIPGLOBAL_ERROR", message: err.message });
+  }
+});
+
+router.post("/orders/:id/shipglobal/cancel", requireAdmin, async (req, res) => {
+  try {
+    if (!req.body?.confirmed) {
+      return res.status(400).json({ success: false, message: "Explicit confirmation is required before cancelling a ShipGlobal shipment." });
+    }
+    const adminUser = req.admin?.email || "Admin";
+    const { order, cancellation } = await orderService.cancelShipGlobalShipmentAdmin(req.params.id, adminUser);
+    res.json({ success: true, order, cancellation });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "SHIPGLOBAL_ERROR", message: err.message });
   }
 });
 

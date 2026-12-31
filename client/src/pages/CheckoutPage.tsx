@@ -365,7 +365,12 @@ export const CheckoutPage: React.FC = () => {
     return Math.min(raw, maxDiscountINR);
   }, [subtotalINR, appliedCoupon, exchangeRates]);
 
-  const shippingCostINR = serverShippingINR;
+  const selectedSgRateObj = useMemo(
+    () => sgRates.find((r) => r.service === selectedSgService) || null,
+    [sgRates, selectedSgService]
+  );
+
+  const shippingCostINR = selectedSgRateObj ? selectedSgRateObj.amountINR : serverShippingINR;
   const taxINR = 0;
   const grandTotalINR = Math.max(0, subtotalINR - discountINR + shippingCostINR + taxINR);
 
@@ -1066,7 +1071,16 @@ export const CheckoutPage: React.FC = () => {
       billingSameAsShipping: true,
       currency: currentCurrency,
       couponCode: appliedCoupon?.code || null,
-      shippingMethod: selectedShippingMethod,
+      shippingMethod: selectedSgRateObj
+        ? {
+            id: `shipglobal-${selectedSgRateObj.service.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            provider: "SHIPGLOBAL",
+            name: selectedSgRateObj.service,
+            carrier: selectedSgRateObj.courierName || selectedSgRateObj.service,
+            shipglobalService: selectedSgRateObj.service,
+            estimatedDays: selectedSgRateObj.estimatedDays || "5–10 Business Days"
+          }
+        : selectedShippingMethod,
       deliveryInstructions: deliveryInstructions.trim(),
       items: items.map((it) => ({
         productId: it.product.id,
@@ -2037,7 +2051,10 @@ export const CheckoutPage: React.FC = () => {
 
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-neutral-600">
-                    <span>Delivery Charge</span>
+                    <span>
+                      Delivery Charge
+                      {selectedSgRateObj ? ` (${selectedSgRateObj.courierName || selectedSgRateObj.service})` : ""}
+                    </span>
                     {shippingCostINR > 0 ? (
                       <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingCostINR)}</span>
                     ) : (
