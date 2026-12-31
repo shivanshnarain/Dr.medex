@@ -284,6 +284,22 @@ export const CheckoutPage: React.FC = () => {
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [serverShippingINR, setServerShippingINR] = useState<number>(0);
   const [shippingExplanation, setShippingExplanation] = useState<string>("");
+  const [sgRates, setSgRates] = useState<Array<{
+    service: string;
+    courierName: string;
+    rawAmount: number;
+    rawCurrency: string;
+    amountINR: number;
+    displayAmount: number;
+    displayCurrency: string;
+    formattedDisplayAmount: string;
+    estimatedDays: string | null;
+    notes?: string | null;
+  }>>([]);
+  const [selectedSgService, setSelectedSgService] = useState<string>("");
+  const [sgRatesLoading, setSgRatesLoading] = useState<boolean>(false);
+  const [sgRatesError, setSgRatesError] = useState<string>("");
+  const sgRequestIdRef = useRef<number>(0);
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
   const [isDeletingCartItem, setIsDeletingCartItem] = useState(false);
 
@@ -456,6 +472,75 @@ export const CheckoutPage: React.FC = () => {
       cancelled = true;
     };
   }, [items, countryCode, currentCountry?.code, currentCurrency]);
+
+  // Debounced live ShipGlobal Rate Calculator (AbortController + stale-request protection; never fabricates rates)
+  const cartWeightKey = useMemo(
+    () => items.map((it) => `${it.product.id}:${it.quantity}`).sort().join("|"),
+    [items]
+  );
+
+  useEffect(() => {
+    const cleanPost = postalCode.trim();
+    const cleanCountry = (countryCode || "").trim().toUpperCase();
+    if (items.length === 0 || !cleanCountry || cleanPost.length < 3) {
+      setSgRates([]);
+      setSelectedSgService("");
+      setSgRatesError("");
+      setSgRatesLoading(false);
+      return;
+    }
+
+    const reqId = ++sgRequestIdRef.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSgRatesLoading(true);
+      setSgRatesError("");
+      try {
+        const res = await fetch("/api/shipping/rates", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            countryIsoCode2: cleanCountry,
+            postcode: cleanPost,
+            currency: currentCurrency || "INR",
+            items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity }))
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (reqId !== sgRequestIdRef.current) return;
+        if (res.ok && data?.success && Array.isArray(data.services)) {
+          setSgRates(data.services);
+          if (data.services.length > 0) {
+            setSelectedSgService((prev) =>
+              data.services.some((s: any) => s.service === prev) ? prev : data.services[0].service
+            );
+          } else {
+            setSelectedSgService("");
+            setSgRatesError("No live shipping services returned for this destination and weight.");
+          }
+        } else {
+          setSgRates([]);
+          setSelectedSgService("");
+          setSgRatesError(
+            data?.message || "Live shipping rates are temporarily unavailable for this destination."
+          );
+        }
+      } catch (err: any) {
+        if (err?.name === "AbortError" || reqId !== sgRequestIdRef.current) return;
+        setSgRates([]);
+        setSelectedSgService("");
+        setSgRatesError("Unable to reach the live shipping rate calculator right now.");
+      } finally {
+        if (reqId === sgRequestIdRef.current) setSgRatesLoading(false);
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [countryCode, postalCode, cartWeightKey, currentCurrency, items.length]);
 
   // Pure live step validation (enforces step progression & prevents skipping steps)
   const isCartStepValid = useMemo(
@@ -1961,6 +2046,47 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                   {shippingExplanation && (
                     <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
+                  )}
+                  {(sgRatesLoading || sgRates.length > 0 || sgRatesError) && (
+                    <div className="pt-2 space-y-1.5">
+                      {sgRatesLoading && (
+                        <p className="text-[11px] text-neutral-500">Checking live carrier rates…</p>
+                      )}
+                      {!sgRatesLoading && sgRates.length > 0 && (
+                        <div className="space-y-1">
+                          {sgRates.map((rate) => (
+                            <label
+                              key={rate.service}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                selectedSgService === rate.service
+                                  ? "border-[#2D5A4A] bg-[#F3F8EE]"
+                                  : "border-neutral-200 bg-white hover:border-[#7AA05A]"
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="radio"
+                                  name="shipglobal_rate"
+                                  checked={selectedSgService === rate.service}
+                                  onChange={() => setSelectedSgService(rate.service)}
+                                  className="accent-[#2D5A4A]"
+                                />
+                                <span className="truncate font-semibold text-neutral-900">
+                                  {rate.courierName || rate.service}
+                                  {rate.estimatedDays ? ` · ${rate.estimatedDays}` : ""}
+                                </span>
+                              </span>
+                              <span className="font-bold text-[#2D5A4A] shrink-0 tabular-nums">
+                                {rate.formattedDisplayAmount}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                      {!sgRatesLoading && sgRatesError && (
+                        <p className="text-[11px] text-amber-700 leading-snug">{sgRatesError}</p>
+                      )}
+                    </div>
                   )}
                 </div>
 

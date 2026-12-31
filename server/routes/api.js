@@ -22,6 +22,7 @@ const siteSettingsService = require("../services/siteSettingsService");
 const productConfigService = require("../services/productConfigService");
 const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
+const shipglobalService = require("../services/shipglobalService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -673,6 +674,171 @@ router.get("/track/:orderId", (req, res) => {
       };
     })
   });
+});
+
+// Live ShipGlobal Rate Calculator endpoint (never fabricates rates on API failure)
+router.post("/shipping/rates", async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store, max-age=0");
+    const body = req.body || {};
+    const countryIsoCode2 = String(body.countryIsoCode2 || body.countryCode || "").trim().toUpperCase();
+    const postcode = String(body.postcode || body.postalCode || "").trim();
+    const displayCurrency = String(body.currency || "INR").trim().toUpperCase();
+
+    if (!countryIsoCode2 || !postcode) {
+      return res.status(400).json({
+        success: false,
+        unavailable: true,
+        errorCode: "MISSING_DESTINATION",
+        message: "Destination country code and postcode are required to calculate shipping rates.",
+        services: []
+      });
+    }
+
+    if (!/^[A-Z]{2}$/.test(countryIsoCode2)) {
+      return res.status(400).json({
+        success: false,
+        unavailable: true,
+        errorCode: "INVALID_COUNTRY_CODE",
+        message: "Destination country must be a valid 2-letter ISO code.",
+        services: []
+      });
+    }
+
+    const hasExplicitWeight = body.packageWeightKg !== undefined || body.package_weight !== undefined;
+    let packageWeightKg = Number(hasExplicitWeight ? (body.packageWeightKg ?? body.package_weight) : 0);
+    if (hasExplicitWeight) {
+      if (!Number.isFinite(packageWeightKg) || packageWeightKg <= 0 || packageWeightKg > 5000) {
+        return res.status(400).json({
+          success: false,
+          unavailable: true,
+          errorCode: "INVALID_WEIGHT",
+          message: "package_weight must be a positive number (kg).",
+          services: []
+        });
+      }
+    } else if (Array.isArray(body.items) && body.items.length > 0) {
+      const metrics = orderService.calculatePackageMetricsForItems(body.items);
+      packageWeightKg = metrics.totalWeightKg;
+    } else {
+      return res.status(400).json({
+        success: false,
+        unavailable: true,
+        errorCode: "INVALID_WEIGHT",
+        message: "Cart items or an explicit positive package_weight are required.",
+        services: []
+      });
+    }
+
+    const activeEnv = shipglobalService.getConfig().environment;
+    const cached = shipglobalService.getCachedQuote({
+      environment: activeEnv,
+      countryIsoCode2,
+      postcode,
+      packageWeightKg
+    });
+    if (cached && body.forceRefresh !== true && Array.isArray(cached.formattedServices)) {
+      await currencyService.syncLiveRates().catch(() => {});
+      const services = cached.formattedServices.map((svc) => {
+        const displayAmount =
+          displayCurrency === svc.rawCurrency
+            ? svc.rawAmount
+            : (currencyService.convertPrice(svc.amountINR, displayCurrency) ?? svc.amountINR);
+        return {
+          ...svc,
+          displayAmount,
+          displayCurrency,
+          formattedDisplayAmount: currencyService.formatPrice(displayAmount, displayCurrency)
+        };
+      });
+      return res.json({
+        success: true,
+        unavailable: false,
+        cached: true,
+        environment: activeEnv,
+        packageWeightKg,
+        countryIsoCode2,
+        postcode,
+        services
+      });
+    }
+
+    await currencyService.syncLiveRates().catch(() => {});
+    const sgRates = await shipglobalService.calculateRates({
+      packageWeightKg,
+      countryIsoCode2,
+      postcode
+    });
+
+    const formattedServices = (sgRates.services || []).map((svc) => {
+      let amountINR = svc.amount;
+      if (svc.currency && svc.currency !== "INR") {
+        const rateTargetPerINR = currencyService.getRateForCurrency(svc.currency);
+        amountINR = rateTargetPerINR && rateTargetPerINR > 0 ? svc.amount / rateTargetPerINR : svc.amount;
+      }
+      const displayAmount =
+        displayCurrency === svc.currency
+          ? svc.amount
+          : (currencyService.convertPrice(amountINR, displayCurrency) ?? svc.amount);
+      return {
+        service: svc.service,
+        courierName: svc.courierName,
+        rawAmount: svc.amount,
+        logisticFee: svc.logisticFee ?? null,
+        rawCurrency: svc.currency,
+        amountINR: Number(amountINR.toFixed(2)),
+        displayAmount,
+        displayCurrency,
+        formattedDisplayAmount: currencyService.formatPrice(displayAmount, displayCurrency),
+        estimatedDays: svc.estimatedDays,
+        notes: svc.notes || null
+      };
+    });
+
+    shipglobalService.recordRatesQuote({
+      environment: sgRates.environment,
+      countryIsoCode2,
+      postcode,
+      packageWeightKg,
+      services: formattedServices
+    });
+
+    return res.json({
+      success: true,
+      unavailable: false,
+      cached: false,
+      environment: sgRates.environment,
+      packageWeightKg,
+      billedWeight: sgRates.billedWeight ?? packageWeightKg,
+      billedWeightUnit: sgRates.billedWeightUnit || "kg",
+      providerCurrency: sgRates.providerCurrency || "INR",
+      countryIsoCode2,
+      postcode,
+      services: formattedServices
+    });
+  } catch (err) {
+    const status = err.httpStatus || 502;
+    const isAuthOrConfig = Boolean(err.isAuthError) || ["SHIPGLOBAL_NOT_CONFIGURED", "ENVIRONMENT_MISMATCH", "INVALID_SHIPGLOBAL_ENV"].includes(err.errorCode);
+    // Log internal diagnostic server-side without credentials
+    integrationMonitorService.recordIncident?.({
+      integrationId: "shipglobal",
+      severity: isAuthOrConfig ? "high" : "medium",
+      errorCode: err.errorCode || "SHIPGLOBAL_RATES_UNAVAILABLE",
+      affectedFeature: "Checkout — Shipping Rate Calculator",
+      message: err.message || "ShipGlobal rate calculator unavailable."
+    });
+    // Never expose raw provider internals to customers, and never fabricate rates
+    return res.status(status).json({
+      success: false,
+      unavailable: true,
+      environment: shipglobalService.getConfig().environment,
+      errorCode: err.errorCode || "SHIPGLOBAL_RATES_UNAVAILABLE",
+      message: isAuthOrConfig
+        ? "Live shipping rates are temporarily unavailable. Please try again later."
+        : (status === 400 ? err.message : "Unable to calculate live shipping rates right now."),
+      services: []
+    });
+  }
 });
 
 // PAYMENT PROVIDER ELIGIBILITY & 15-MINUTE CHECKOUT SESSION ENDPOINTS

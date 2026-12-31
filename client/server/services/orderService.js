@@ -144,6 +144,36 @@ function extractProductMetrics(prod = {}) {
   return { weightKg, volumeCm3 };
 }
 
+function calculatePackageMetricsForItems(items = []) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { totalWeightKg: 0.5, totalVolumeCm3: 0, itemCount: 0 };
+  }
+  let totalWeightKg = 0;
+  let totalVolumeCm3 = 0;
+  let itemCount = 0;
+  for (const raw of items) {
+    if (!raw || !raw.productId) continue;
+    const qty = Math.max(1, parseInt(raw.quantity, 10) || 1);
+    const prod = store.getProductById(raw.productId, true) || {};
+    const cfg = prod.shippingConfig && typeof prod.shippingConfig === "object" ? prod.shippingConfig : null;
+    const m = extractProductMetrics(prod);
+    const unitWeight =
+      cfg && Number(cfg.chargeableWeight) > 0
+        ? Number(cfg.chargeableWeight)
+        : cfg && Number(cfg.packedWeight) > 0
+          ? Number(cfg.packedWeight)
+          : m.weightKg;
+    totalWeightKg += Math.max(0.01, unitWeight) * qty;
+    totalVolumeCm3 += m.volumeCm3 * qty;
+    itemCount += qty;
+  }
+  return {
+    totalWeightKg: Number(Math.max(0.01, totalWeightKg).toFixed(3)),
+    totalVolumeCm3,
+    itemCount
+  };
+}
+
 function calculateDeliveryCharge(configInput, itemMetrics = []) {
   const cfg = sanitizeDeliveryConfig(configInput || DEFAULT_DELIVERY_CHARGE_CONFIG);
   if (!cfg.enabled || cfg.chargeType === "FREE") {
@@ -2022,6 +2052,7 @@ module.exports = {
   getDeliveryChargeConfig,
   updateDeliveryChargeConfig,
   calculateDeliveryCharge,
+  calculatePackageMetricsForItems,
   validateAndCalculateOrder,
   createPendingOrder,
   createOrRetrieveCheckoutSession,
