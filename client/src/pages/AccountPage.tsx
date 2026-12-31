@@ -547,6 +547,44 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
     }
   };
 
+  // Real authenticated customer orders fetched from backend/MongoDB (must run unconditionally before early returns)
+  const [orders, setOrders] = useState<any[]>([]);
+  const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [savedQuantities, setSavedQuantities] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!user?.id && !user?.email) {
+      setOrders([]);
+      return;
+    }
+    let mounted = true;
+    setIsLoadingOrders(true);
+    const params = new URLSearchParams();
+    if (user?.id) params.set("userId", user.id);
+    if (user?.email) params.set("email", user.email);
+
+    fetch(`/api/customer/orders?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!mounted) return;
+        if (data?.success && Array.isArray(data.orders)) {
+          setOrders(data.orders);
+        } else {
+          setOrders([]);
+        }
+      })
+      .catch(() => {
+        if (mounted) setOrders([]);
+      })
+      .finally(() => {
+        if (mounted) setIsLoadingOrders(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id, user?.email]);
+
   // Loading state during auth initialization
   if (isAuthLoading) {
     return (
@@ -849,44 +887,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
 
   // Formatted display name with first/last name spacing preserved
   const displayCustomerName = formatCustomerDisplayName(user?.fullName, user?.email);
-
-  // Real authenticated customer orders fetched from backend/MongoDB
-  const [orders, setOrders] = useState<any[]>([]);
-  const [isLoadingOrders, setIsLoadingOrders] = useState(false);
-  const [savedQuantities, setSavedQuantities] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    if (!user?.id && !user?.email) {
-      setOrders([]);
-      return;
-    }
-    let mounted = true;
-    setIsLoadingOrders(true);
-    const params = new URLSearchParams();
-    if (user?.id) params.set("userId", user.id);
-    if (user?.email) params.set("email", user.email);
-
-    fetch(`/api/customer/orders?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!mounted) return;
-        if (data?.success && Array.isArray(data.orders)) {
-          setOrders(data.orders);
-        } else {
-          setOrders([]);
-        }
-      })
-      .catch(() => {
-        if (mounted) setOrders([]);
-      })
-      .finally(() => {
-        if (mounted) setIsLoadingOrders(false);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, [user?.id, user?.email]);
 
   const placedOrders = orders.filter((o) => {
     const payStatus = String(o?.payment?.status || "").toUpperCase();
