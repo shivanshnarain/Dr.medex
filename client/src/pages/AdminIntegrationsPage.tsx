@@ -1,42 +1,29 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Activity,
-  AlertTriangle,
+  ArrowLeft,
+  CalendarClock,
+  Check,
   CheckCircle2,
-  XCircle,
+  Copy,
+  Download,
+  ExternalLink,
+  Loader2,
+  Lock,
+  Mail,
   RefreshCw,
   Search,
-  Download,
-  Wrench,
-  LifeBuoy,
-  ExternalLink,
-  Copy,
-  Check,
-  Database,
-  Cloud,
-  KeyRound,
-  Mail,
-  CreditCard,
-  Truck,
-  Sparkles,
-  Globe,
-  Bell,
+  Terminal,
   X,
-  Loader2,
-  CalendarClock,
-  FileText,
-  Gauge,
-  History,
-  ArrowUpDown,
-  Lock
+  XCircle
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
+import { ProviderBrandLogo } from "../components/admin/ProviderBrandLogo";
 import { useAdminAuth } from "../context/AdminAuthContext";
 
 type StatusCode = "GREEN" | "YELLOW" | "RED" | "GREY" | "BLUE";
 type MainTabKey = "overview" | "incidents" | "maintenance" | "support";
-type DetailSubTabKey = "details" | "errors" | "config" | "usage" | "maintenance" | "test";
 
 interface EnvFlag {
   name: string;
@@ -71,6 +58,7 @@ interface IntegrationItem {
   connectedModules?: string[];
   apiEndpoint?: string;
   authMethod?: string;
+  callbackConfig?: string | null;
   webhookSupported?: boolean;
   webhookConfigured?: boolean | null;
   envVars: EnvFlag[];
@@ -81,6 +69,7 @@ interface IntegrationItem {
   verificationType?: string;
   statusCode: StatusCode;
   statusLabel: string;
+  healthPercent?: number | null;
   latencyMs?: number | null;
   lastOperation?: string;
   message: string;
@@ -115,6 +104,8 @@ interface IncidentItem {
   firstSeenAt: string;
   latestOccurrenceAt: string;
   resolvedAt?: string | null;
+  resolvedBy?: string | null;
+  resolutionAction?: string | null;
   recoveryAttempts?: string[];
   verificationResult?: string | null;
   suggestedResolution: string;
@@ -166,43 +157,12 @@ const MAIN_TABS: { key: MainTabKey; label: string }[] = [
   { key: "support", label: "Developer Support" }
 ];
 
-const PROVIDER_COLOR_MAP: Record<string, { hex: string; softBg: string; border: string }> = {
-  mongodb: { hex: "#059669", softBg: "#ECFDF5", border: "#A7F3D0" },
-  cloudinary: { hex: "#2563EB", softBg: "#EFF6FF", border: "#BFDBFE" },
-  gemini: { hex: "#7C3AED", softBg: "#F5F3FF", border: "#DDD6FE" },
-  firebase: { hex: "#D97706", softBg: "#FFFBEB", border: "#FDE68A" },
-  supabase: { hex: "#0D9488", softBg: "#F0FDFA", border: "#99F6E4" },
-  cloudflare: { hex: "#EA580C", softBg: "#FFF7ED", border: "#FED7AA" },
-  razorpay: { hex: "#0284C7", softBg: "#F0F9FF", border: "#BAE6FD" },
-  paypal: { hex: "#1D4ED8", softBg: "#EEF2FF", border: "#C7D2FE" },
-  shipglobal: { hex: "#0F766E", softBg: "#F0FDFA", border: "#99F6E4" },
-  shiprocket: { hex: "#9333EA", softBg: "#FAF5FF", border: "#E9D5FF" },
-  dhl: { hex: "#B45309", softBg: "#FEF3C7", border: "#FDE68A" },
-  email_smtp: { hex: "#DB2777", softBg: "#FDF2F8", border: "#FBCFE8" },
-  vercel_github: { hex: "#171717", softBg: "#F5F5F5", border: "#D4D4D4" },
-  web_push: { hex: "#65A30D", softBg: "#F7FEE7", border: "#D9F99D" }
-};
-
-const FALLBACK_CHART_PALETTE = [
-  { hex: "#0891B2", softBg: "#ECFEFF", border: "#A5F3FC" },
-  { hex: "#4F46E5", softBg: "#EEF2FF", border: "#C7D2FE" },
-  { hex: "#BE123C", softBg: "#FFF1F2", border: "#FECDD3" },
-  { hex: "#15803D", softBg: "#F0FDF4", border: "#BBF7D0" }
-];
-
-function getProviderColor(id: string) {
-  if (PROVIDER_COLOR_MAP[id]) return PROVIDER_COLOR_MAP[id];
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  return FALLBACK_CHART_PALETTE[hash % FALLBACK_CHART_PALETTE.length];
-}
-
 const STATUS_BADGE: Record<StatusCode, string> = {
   GREEN: "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]",
   YELLOW: "bg-amber-50 text-amber-900 border-amber-300",
-  RED: "bg-red-50 text-red-800 border-red-300",
+  RED: "bg-red-50 text-red-700 border-red-300",
   GREY: "bg-neutral-100 text-neutral-700 border-neutral-300",
-  BLUE: "bg-sky-50 text-sky-900 border-sky-300"
+  BLUE: "bg-neutral-100 text-neutral-900 border-neutral-400"
 };
 
 function normalizeSeverityLabel(sev: string): "Critical" | "High" | "Medium" | "Low" {
@@ -215,40 +175,10 @@ function normalizeSeverityLabel(sev: string): "Critical" | "High" | "Medium" | "
 
 function severityBadgeClass(sev: string): string {
   const label = normalizeSeverityLabel(sev);
-  if (label === "Critical") return "bg-red-50 text-red-800 border-red-300";
+  if (label === "Critical") return "bg-red-50 text-red-700 border-red-300";
   if (label === "High") return "bg-amber-50 text-amber-900 border-amber-300";
   if (label === "Medium") return "bg-yellow-50 text-yellow-900 border-yellow-300";
   return "bg-neutral-100 text-neutral-700 border-neutral-300";
-}
-
-function ProviderIcon({ id, colorHex }: { id: string; colorHex?: string }) {
-  const style = colorHex ? { color: colorHex } : undefined;
-  const cls = colorHex ? "shrink-0" : "text-[#2D5A4A] shrink-0";
-  switch (id) {
-    case "cloudinary":
-      return <Cloud size={18} className={cls} style={style} />;
-    case "mongodb":
-      return <Database size={18} className={cls} style={style} />;
-    case "gemini":
-    case "cloudflare":
-      return <Sparkles size={18} className={cls} style={style} />;
-    case "firebase":
-    case "supabase":
-      return <KeyRound size={18} className={cls} style={style} />;
-    case "razorpay":
-    case "paypal":
-      return <CreditCard size={18} className={cls} style={style} />;
-    case "shipglobal":
-    case "shiprocket":
-    case "dhl":
-      return <Truck size={18} className={cls} style={style} />;
-    case "email_smtp":
-      return <Mail size={18} className={cls} style={style} />;
-    case "web_push":
-      return <Bell size={18} className={cls} style={style} />;
-    default:
-      return <Globe size={18} className={cls} style={style} />;
-  }
 }
 
 function fmtDate(iso?: string | null): string {
@@ -258,100 +188,65 @@ function fmtDate(iso?: string | null): string {
   return d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 }
 
-function formatTrendChart(points: TrendPoint[] | undefined, accentHex: string) {
-  if (!points || points.length < 2) {
-    return (
-      <div className="h-14 rounded-lg bg-neutral-50 border border-dashed border-neutral-200 flex items-center justify-center px-2 text-[11px] text-neutral-500 text-center">
-        Historical monitoring data not yet available
-      </div>
-    );
-  }
-  const maxLatency = Math.max(250, ...points.map((p) => Number(p.latencyMs || 0)));
-  return (
-    <div className="h-14 rounded-lg bg-neutral-50 border border-neutral-200 px-2.5 py-2 flex items-end gap-1.5" aria-label="Recorded latency trend">
-      {points.map((pt, idx) => {
-        const lat = Number(pt.latencyMs || 0);
-        const hPct = lat > 0 ? Math.max(18, Math.min(100, Math.round((lat / maxLatency) * 100))) : 22;
-        const barColor =
-          pt.statusCode === "RED"
-            ? "#DC2626"
-            : pt.statusCode === "YELLOW"
-            ? "#D97706"
-            : pt.statusCode === "GREY"
-            ? "#A3A3A3"
-            : accentHex;
-        return (
-          <div
-            key={`${pt.checkedAt}-${idx}`}
-            className="flex-1 flex flex-col items-center justify-end h-full group relative"
-            title={`${fmtDate(pt.checkedAt)} · ${pt.statusCode} · ${lat ? `${lat} ms` : "No latency"}`}
-          >
-            <div
-              className="w-full rounded-t-xs transition-all"
-              style={{ height: `${hPct}%`, backgroundColor: barColor, minHeight: "6px" }}
-            />
-          </div>
-        );
-      })}
-    </div>
-  );
+function formatHealthCell(item: IntegrationItem): string {
+  if (item.healthPercent === null || item.healthPercent === undefined) return "N/A";
+  return `${item.healthPercent}%`;
 }
 
 export const AdminIntegrationsPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
+  const { providerId } = useParams<{ providerId?: string }>();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab") || "overview";
-  const initialTab: MainTabKey =
+  const activeTab: MainTabKey =
     rawTab === "incidents" || rawTab === "maintenance" || rawTab === "support" ? rawTab : "overview";
 
-  const [activeTab, setActiveTab] = useState<MainTabKey>(initialTab);
   const [data, setData] = useState<OverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [runningAll, setRunningAll] = useState(false);
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
-  const [resolvingIncidentId, setResolvingIncidentId] = useState<string | null>(null);
   const [verifyingIncidentId, setVerifyingIncidentId] = useState<string | null>(null);
+  const [resolvingIncidentId, setResolvingIncidentId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Overview Dashboard search, filters, sort
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
-  const [sortBy, setSortBy] = useState<"health" | "latest" | "name">("health");
-  const [historyTriggerFilter, setHistoryTriggerFilter] = useState<string>("all");
-
-  // Clickable Integration Detail View Drawer/Modal
-  const [selectedIntegrationId, setSelectedIntegrationId] = useState<string | null>(null);
-  const [detailSubTab, setDetailSubTab] = useState<DetailSubTabKey>("details");
+  // Dedicated provider test result
   const [liveTestResult, setLiveTestResult] = useState<{
     providerId: string;
     startedAt: string;
     completedAt: string;
     success: boolean;
+    statusCode: StatusCode;
     statusLabel: string;
     latencyMs?: number | null;
+    operation?: string;
     message: string;
     errorDetails?: string | null;
   } | null>(null);
 
-  // Centralized Error & Incident Filters
-  const [incProviderFilter, setIncProviderFilter] = useState<string>("all");
-  const [incSeverityFilter, setIncSeverityFilter] = useState<string>("all");
-  const [incStatusFilter, setIncStatusFilter] = useState<string>("all");
-  const [incFeatureFilter, setIncFeatureFilter] = useState<string>("all");
-  const [incDateFrom, setIncDateFrom] = useState<string>("");
-  const [incDateTo, setIncDateTo] = useState<string>("");
-  const [incSearch, setIncSearch] = useState<string>("");
-  const [selectedIncident, setSelectedIncident] = useState<IncidentItem | null>(null);
+  // Incident filters & expanded terminal inspector + resolution action gate
+  const [incSearch, setIncSearch] = useState("");
+  const [incProviderFilter, setIncProviderFilter] = useState("all");
+  const [incSeverityFilter, setIncSeverityFilter] = useState("all");
+  const [incStatusFilter, setIncStatusFilter] = useState("all");
+  const [incDateFrom, setIncDateFrom] = useState("");
+  const [incDateTo, setIncDateTo] = useState("");
+  const [inspectedIncidentId, setInspectedIncidentId] = useState<string | null>(null);
+  const [resolvePromptIncidentId, setResolvePromptIncidentId] = useState<string | null>(null);
+  const [resolutionActionText, setResolutionActionText] = useState("");
 
-  // Support reference selector & copy state
-  const [supportIncidentId, setSupportIncidentId] = useState<string>("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Developer support state
+  const [supportIncidentId, setSupportIncidentId] = useState("");
+  const [copiedReportId, setCopiedReportId] = useState<string | null>(null);
 
   const switchTab = (next: MainTabKey) => {
-    setActiveTab(next);
     setSearchParams({ tab: next });
+  };
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 4500);
   };
 
   const fetchOverview = useCallback(async () => {
@@ -360,7 +255,7 @@ export const AdminIntegrationsPage: React.FC = () => {
       const res = await adminFetch("/api/admin/integrations/overview");
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.message || "Failed to load integration monitoring overview.");
+        throw new Error(json.message || "Failed to load API & Integration Center data.");
       }
       setData(json);
     } catch (err: any) {
@@ -374,11 +269,6 @@ export const AdminIntegrationsPage: React.FC = () => {
     fetchOverview();
   }, [fetchOverview]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 4500);
-  };
-
   const handleTestAll = async () => {
     try {
       setRunningAll(true);
@@ -386,52 +276,58 @@ export const AdminIntegrationsPage: React.FC = () => {
       const res = await adminFetch("/api/admin/integrations/test-all", { method: "POST" });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.message || "Full health check failed.");
+        throw new Error(json.message || "Health check run failed.");
       }
       setData(json.overview);
       showToast(
-        `Verified ${json.overview?.counts?.total ?? 14} integrations in ${json.run?.durationMs ?? 0} ms.`
+        `Checked ${json.overview?.counts?.total ?? 11} integrations in ${json.run?.durationMs ?? 0} ms.`
       );
     } catch (err: any) {
-      setErrorBanner(err.message || "Health check suite failed.");
+      setErrorBanner(err.message || "Health check run failed.");
     } finally {
       setRunningAll(false);
     }
   };
 
-  const handleTestSingle = async (providerId: string) => {
+  const handleTestSingle = async (targetId: string) => {
     const startedAt = new Date().toISOString();
     try {
-      setTestingProviderId(providerId);
+      setTestingProviderId(targetId);
       setErrorBanner(null);
-      const res = await adminFetch(`/api/admin/integrations/${providerId}/test`, { method: "POST" });
+      const res = await adminFetch(`/api/admin/integrations/${encodeURIComponent(targetId)}/test`, {
+        method: "POST"
+      });
       const json = await res.json();
       const completedAt = new Date().toISOString();
       if (!res.ok || !json.success) {
         setLiveTestResult({
-          providerId,
+          providerId: targetId,
           startedAt,
           completedAt,
           success: false,
-          statusLabel: "Failed",
+          statusCode: "RED",
+          statusLabel: "Critical Failure",
           latencyMs: null,
-          message: json.message || `Connection test failed for ${providerId}`,
+          message: json.message || `Connection test failed for ${targetId}`,
           errorDetails: json.message || `HTTP ${res.status}`
         });
-        throw new Error(json.message || `Test failed for ${providerId}`);
+        throw new Error(json.message || `Connection test failed for ${targetId}`);
       }
       setData(json.overview);
+      const r = json.result as IntegrationItem;
       setLiveTestResult({
-        providerId,
+        providerId: targetId,
         startedAt,
         completedAt,
-        success: json.result.statusCode !== "RED",
-        statusLabel: json.result.statusLabel,
-        latencyMs: json.result.latencyMs ?? null,
-        message: json.result.message,
-        errorDetails: json.result.statusCode === "RED" ? json.result.message : null
+        success: r.statusCode === "GREEN",
+        statusCode: r.statusCode,
+        statusLabel: r.statusLabel,
+        latencyMs: r.latencyMs ?? null,
+        operation: r.lastOperation,
+        message: r.message,
+        errorDetails: r.statusCode === "RED" || r.statusCode === "YELLOW" ? r.message : null
       });
-      showToast(`${json.result.name}: ${json.result.statusLabel} (${json.result.latencyMs ?? 0} ms)`);
+      showToast(`${r.name}: ${r.statusLabel}${r.latencyMs != null ? ` (${r.latencyMs} ms)` : ""}`);
     } catch (err: any) {
       setErrorBanner(err.message || "Provider connection test failed.");
     } finally {
@@ -443,59 +339,50 @@ export const AdminIntegrationsPage: React.FC = () => {
     try {
       setVerifyingIncidentId(inc.incidentId);
       setErrorBanner(null);
-      const res = await adminFetch(`/api/admin/integrations/${inc.providerId}/test`, { method: "POST" });
+      const res = await adminFetch(`/api/admin/integrations/${encodeURIComponent(inc.providerId)}/test`, {
+        method: "POST"
+      });
       const json = await res.json();
       if (!res.ok || !json.success) {
         throw new Error(json.message || "Live verification probe failed.");
       }
       setData(json.overview);
       showToast(
-        `Live Verify (${inc.providerName}): ${json.result.statusLabel} (${json.result.latencyMs ?? 0} ms) — ${json.result.message}`
+        `Verify (${inc.providerName}): ${json.result.statusLabel}${
+          json.result.latencyMs != null ? ` (${json.result.latencyMs} ms)` : ""
+        }`
       );
     } catch (err: any) {
-      setErrorBanner(err.message || "Live diagnostic verification failed.");
+      setErrorBanner(err.message || "Verification failed.");
     } finally {
       setVerifyingIncidentId(null);
     }
   };
 
-  const handleIncidentAction = async (incidentId: string, status: "acknowledged" | "resolved") => {
+  const submitResolveIncident = async (incidentId: string) => {
+    const cleanAction = resolutionActionText.trim();
+    if (!cleanAction) {
+      setErrorBanner("Please record the resolution action performed before marking an incident Resolved.");
+      return;
+    }
     try {
       setResolvingIncidentId(incidentId);
       setErrorBanner(null);
       const res = await adminFetch(`/api/admin/integrations/incidents/${encodeURIComponent(incidentId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status })
+        body: JSON.stringify({ status: "resolved", resolutionAction: cleanAction })
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(
-          json.message ||
-            (res.status === 409
-              ? "Verification failed: provider is still returning errors and cannot be marked Resolved."
-              : "Failed to update incident.")
-        );
+        throw new Error(json.message || "Unable to resolve incident.");
       }
+      setResolvePromptIncidentId(null);
+      setResolutionActionText("");
       await fetchOverview();
-      if (selectedIncident?.incidentId === incidentId) {
-        setSelectedIncident((prev) =>
-          prev
-            ? {
-                ...prev,
-                status,
-                verificationResult: json.verificationResult || prev.verificationResult
-              }
-            : null
-        );
-      }
-      showToast(
-        status === "resolved"
-          ? `Incident ${incidentId} verified operational and marked Resolved.`
-          : `Incident ${incidentId} acknowledged.`
-      );
+      showToast(`Incident ${incidentId} resolved with recorded action.`);
     } catch (err: any) {
-      setErrorBanner(err.message || "Could not update incident status.");
+      setErrorBanner(err.message || "Could not resolve incident.");
     } finally {
       setResolvingIncidentId(null);
     }
@@ -508,7 +395,6 @@ export const AdminIntegrationsPage: React.FC = () => {
         provider: incProviderFilter,
         severity: incSeverityFilter,
         status: incStatusFilter,
-        feature: incFeatureFilter,
         search: incSearch
       });
       const res = await adminFetch(`/api/admin/integrations/incidents/export?${qs.toString()}`);
@@ -520,123 +406,66 @@ export const AdminIntegrationsPage: React.FC = () => {
       a.download = `drmedex-integration-incidents.${format}`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast(`Exported sanitized incident report (${format.toUpperCase()}).`);
+      showToast(`Downloaded redacted ${format.toUpperCase()} incident report.`);
     } catch (err: any) {
       setErrorBanner(err.message || "Incident export failed.");
     }
   };
 
-  const handleCopyDiagnosticBundle = async (alert: IncidentItem) => {
+  const buildSafeSupportBundle = (alert: IncidentItem) => {
     const dev = alert.developerAction;
-    const bundle = {
-      platform: "DR.MEDEX Admin API & Integration Center",
+    return {
+      platform: "DR.MEDEX API & Integration Center",
       generatedAt: new Date().toISOString(),
       incidentId: alert.incidentId,
       correlationId: alert.correlationId || null,
-      serviceName: dev?.serviceName || alert.providerName,
+      provider: alert.providerName,
       affectedModule: alert.affectedFeature || alert.affectedOperation,
       environment: alert.environment,
       severity: normalizeSeverityLabel(alert.severity),
       httpStatus: alert.httpStatus || null,
       errorCode: alert.errorCode,
-      whatFailed: dev?.whatFailed || alert.message,
-      automaticRecoveryAttempted: dev?.attemptedActions || alert.recoveryAttempts || [],
-      whyAutoRecoveryFailed: dev?.whyAutoRecoveryFailed || alert.verificationResult || "",
-      recommendedDeveloperAction: dev?.recommendedNextAction || alert.suggestedResolution,
-      requiredAccess: dev?.requiredAccess || "Credentials / Dashboard Access",
+      errorMessage: dev?.whatFailed || alert.message,
+      recoveryAttempts: dev?.attemptedActions || alert.recoveryAttempts || [],
+      recommendedAction: dev?.recommendedNextAction || alert.suggestedResolution,
       occurrences: alert.occurrences,
       firstSeenAt: alert.firstSeenAt,
       latestOccurrenceAt: alert.latestOccurrenceAt
     };
+  };
+
+  const handleCopySafeReport = async (alert: IncidentItem) => {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
-      setCopiedId(alert.incidentId);
-      setTimeout(() => setCopiedId(null), 2500);
-      showToast("Redacted developer diagnostic report copied to clipboard.");
+      await navigator.clipboard.writeText(JSON.stringify(buildSafeSupportBundle(alert), null, 2));
+      setCopiedReportId(alert.incidentId);
+      setTimeout(() => setCopiedReportId(null), 2500);
+      showToast("Redacted diagnostic report copied to clipboard.");
     } catch {
       setErrorBanner("Clipboard write unavailable.");
     }
   };
 
   const integrations = data?.integrations || [];
-  const categories = useMemo(() => Array.from(new Set(integrations.map((i) => i.category))).sort(), [integrations]);
-
-  const filteredIntegrations = useMemo(() => {
-    const statusPriority: Record<StatusCode, number> = { RED: 0, YELLOW: 1, BLUE: 2, GREY: 3, GREEN: 4 };
-    const list = integrations.filter((item) => {
-      if (statusFilter !== "ALL" && item.statusCode !== statusFilter) return false;
-      if (categoryFilter !== "ALL" && item.category !== categoryFilter) return false;
-      if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase();
-        const hay = `${item.name} ${item.id} ${item.category} ${item.message} ${item.description}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    if (sortBy === "health") {
-      return [...list].sort((a, b) => (statusPriority[a.statusCode] ?? 9) - (statusPriority[b.statusCode] ?? 9));
-    }
-    if (sortBy === "latest") {
-      return [...list].sort(
-        (a, b) => Date.parse(b.checkedAt || "") - Date.parse(a.checkedAt || "")
-      );
-    }
-    return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [integrations, statusFilter, categoryFilter, searchTerm, sortBy]);
-
-  const selectedIntegration = useMemo(
-    () => integrations.find((i) => i.id === selectedIntegrationId) || null,
-    [integrations, selectedIntegrationId]
-  );
-
   const incidents = data?.incidents || [];
-  const featureOptions = useMemo(
-    () => Array.from(new Set(incidents.map((inc) => inc.affectedFeature || inc.affectedOperation).filter(Boolean))).sort(),
-    [incidents]
-  );
 
   const filteredIncidents = useMemo(() => {
     return incidents.filter((inc) => {
       if (incProviderFilter !== "all" && inc.providerId !== incProviderFilter) return false;
       if (incSeverityFilter !== "all") {
-        const norm = normalizeSeverityLabel(inc.severity).toLowerCase();
-        if (norm !== incSeverityFilter.toLowerCase()) return false;
+        if (normalizeSeverityLabel(inc.severity).toLowerCase() !== incSeverityFilter.toLowerCase()) return false;
       }
       if (incStatusFilter !== "all" && inc.status !== incStatusFilter) return false;
-      if (incFeatureFilter !== "all" && (inc.affectedFeature || inc.affectedOperation) !== incFeatureFilter) {
-        return false;
-      }
       const d = String(inc.latestOccurrenceAt || inc.firstSeenAt || "").slice(0, 10);
       if (incDateFrom && d && d < incDateFrom) return false;
       if (incDateTo && d && d > incDateTo) return false;
       if (incSearch.trim()) {
         const q = incSearch.toLowerCase();
-        const hay = `${inc.incidentId} ${inc.correlationId || ""} ${inc.providerName} ${inc.affectedFeature || ""} ${inc.errorCode} ${inc.errorTitle} ${inc.message}`.toLowerCase();
+        const hay = `${inc.incidentId} ${inc.correlationId || ""} ${inc.providerName} ${inc.affectedFeature || ""} ${inc.errorCode} ${inc.message}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [incidents, incProviderFilter, incSeverityFilter, incStatusFilter, incFeatureFilter, incDateFrom, incDateTo, incSearch]);
-
-  const filteredHistory = useMemo(() => {
-    const h = data?.history || [];
-    if (historyTriggerFilter === "all") return h;
-    return h.filter((r: any) =>
-      historyTriggerFilter === "auto"
-        ? String(r.trigger || "").includes("cron") || String(r.trigger || "").includes("sched") || r.trigger === "initial_discovery"
-        : !String(r.trigger || "").includes("cron") && !String(r.trigger || "").includes("sched")
-    );
-  }, [data, historyTriggerFilter]);
-
-  const selectedIntegrationIncidents = useMemo(() => {
-    if (!selectedIntegration) return [];
-    return incidents.filter((inc) => inc.providerId === selectedIntegration.id);
-  }, [incidents, selectedIntegration]);
-
-  const openIntegrationModal = (id: string, tab: DetailSubTabKey = "details") => {
-    setSelectedIntegrationId(id);
-    setDetailSubTab(tab);
-  };
+  }, [incidents, incProviderFilter, incSeverityFilter, incStatusFilter, incDateFrom, incDateTo, incSearch]);
 
   const activeSupportIncident = useMemo(() => {
     if (supportIncidentId) {
@@ -645,6 +474,407 @@ export const AdminIntegrationsPage: React.FC = () => {
     return data?.developerAlerts?.[0] || incidents[0] || null;
   }, [incidents, data, supportIncidentId]);
 
+  const selectedProvider = useMemo(() => {
+    if (!providerId) return null;
+    return integrations.find((i) => i.id === providerId) || null;
+  }, [integrations, providerId]);
+
+  const providerIncidents = useMemo(() => {
+    if (!selectedProvider) return [];
+    return incidents.filter((i) => i.providerId === selectedProvider.id);
+  }, [incidents, selectedProvider]);
+
+  const providerMaintenanceEvents = useMemo(() => {
+    if (!selectedProvider) return [];
+    const list: { timestamp: string; endTimestamp?: string | null; title: string; status: string; action: string; actor: string }[] = [];
+    if (selectedProvider.expiry?.label) {
+      list.push({
+        timestamp: selectedProvider.checkedAt || new Date().toISOString(),
+        title: selectedProvider.expiry.label,
+        status: selectedProvider.expiry.available ? "Verified" : "Not verified",
+        action: selectedProvider.maintenanceWarning || "Scheduled check",
+        actor: "System"
+      });
+    }
+    for (const inc of providerIncidents) {
+      list.push({
+        timestamp: inc.firstSeenAt,
+        endTimestamp: inc.resolvedAt,
+        title: `${inc.errorCode} — ${inc.errorTitle}`,
+        status: inc.status,
+        action: inc.resolutionAction || (inc.recoveryAttempts || []).join("; ") || inc.suggestedResolution,
+        actor: inc.resolvedBy || "System"
+      });
+    }
+    const audits = (data?.auditEvents || []).filter(
+      (a: any) => String(a.targetId || "").toLowerCase() === selectedProvider.id || String(a.action || "").includes(selectedProvider.id.toUpperCase())
+    );
+    for (const a of audits) {
+      list.push({
+        timestamp: a.timestamp,
+        title: a.action,
+        status: "Recorded",
+        action: typeof a.details === "object" ? JSON.stringify(a.details) : String(a.details || "Admin action"),
+        actor: a.adminEmail || "Admin"
+      });
+    }
+    return list;
+  }, [selectedProvider, providerIncidents, data?.auditEvents]);
+
+  // ============================================================================
+  // DEDICATED FULL PAGE: /admin/integrations/:providerId (NO MODAL / POPUP)
+  // ============================================================================
+  if (providerId) {
+    const providerTitle = selectedProvider?.name || providerId;
+    return (
+      <AdminLayout
+        title={providerTitle}
+        titleClassName="text-[#2D5A4A]"
+        subtitle={selectedProvider?.purpose || selectedProvider?.description || "Provider connection diagnostics and configuration"}
+        mainClassName="bg-white"
+        breadcrumbs={[
+          { label: "API & Integration Center", href: "/admin/integrations" },
+          { label: providerTitle }
+        ]}
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              to="/admin/integrations"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 bg-white hover:border-[#2D5A4A] text-xs font-bold text-black transition"
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Overview</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => handleTestSingle(providerId)}
+              disabled={testingProviderId === providerId || loading}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+            >
+              {testingProviderId === providerId ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
+              <span>{testingProviderId === providerId ? "Testing Connection..." : "Test Connection"}</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-6 bg-white text-black">
+          {errorBanner && (
+            <div className="bg-red-50 border border-red-300 rounded-lg px-4 py-3 flex items-center justify-between gap-3 text-xs text-red-800">
+              <span className="font-semibold">{errorBanner}</span>
+              <button type="button" onClick={() => setErrorBanner(null)} className="cursor-pointer" aria-label="Dismiss error">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {toast && (
+            <div className="bg-[#F3F8EE] border border-[#7AA05A] rounded-lg px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#2D5A4A]">
+              <span className="font-semibold">{toast}</span>
+              <button type="button" onClick={() => setToast(null)} className="cursor-pointer" aria-label="Dismiss notice">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {loading && !selectedProvider ? (
+            <div className="border border-neutral-200 rounded-xl p-10 text-center text-xs text-neutral-600 flex items-center justify-center gap-2">
+              <Loader2 size={16} className="animate-spin text-[#2D5A4A]" />
+              <span>Loading provider diagnostics...</span>
+            </div>
+          ) : !selectedProvider ? (
+            <div className="border border-neutral-200 rounded-xl p-8 text-center space-y-3">
+              <p className="text-sm font-bold text-black">Integration &ldquo;{providerId}&rdquo; not found in the 11 configured providers.</p>
+              <Link
+                to="/admin/integrations"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2D5A4A] text-white text-xs font-bold"
+              >
+                <ArrowLeft size={14} /> Return to API &amp; Integration Center
+              </Link>
+            </div>
+          ) : (
+            <>
+              {/* A. Overview */}
+              <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 pb-4">
+                  <div className="flex items-center gap-3.5">
+                    <ProviderBrandLogo id={selectedProvider.id} size={24} />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="text-lg font-extrabold text-black">{selectedProvider.name}</h2>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                            STATUS_BADGE[selectedProvider.statusCode] || STATUS_BADGE.GREY
+                          }`}
+                        >
+                          {selectedProvider.statusLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-600 mt-0.5">
+                        {selectedProvider.purpose || selectedProvider.description}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-xs text-right">
+                    <div className="text-neutral-500">Environment</div>
+                    <strong className="text-black">{selectedProvider.environment}</strong>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="border border-neutral-200 rounded-lg p-3">
+                    <span className="text-neutral-500 block">Last Successful Check</span>
+                    <strong className="text-[#2D5A4A] mt-0.5 block">{fmtDate(selectedProvider.lastSuccessAt)}</strong>
+                  </div>
+                  <div className="border border-neutral-200 rounded-lg p-3">
+                    <span className="text-neutral-500 block">Configuration Readiness</span>
+                    <strong className="text-black font-mono mt-0.5 block">
+                      {selectedProvider.configCompleteness}% ({selectedProvider.envVars.filter((v) => v.present).length}/{selectedProvider.envVars.length} vars)
+                    </strong>
+                  </div>
+                  <div className="border border-neutral-200 rounded-lg p-3">
+                    <span className="text-neutral-500 block">Health Score</span>
+                    <strong className="text-black font-mono mt-0.5 block">{formatHealthCell(selectedProvider)}</strong>
+                  </div>
+                  <div className="border border-neutral-200 rounded-lg p-3">
+                    <span className="text-neutral-500 block">Latest Latency</span>
+                    <strong className="text-black font-mono mt-0.5 block">
+                      {selectedProvider.latencyMs != null ? `${selectedProvider.latencyMs} ms` : "Not measured"}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3.5 text-xs space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-neutral-500">
+                    Latest Health-Check Result ({selectedProvider.lastOperation || "Health Check"})
+                  </span>
+                  <p className="text-black font-medium">{selectedProvider.message}</p>
+                </div>
+              </section>
+
+              {/* F. Test Connection Live Terminal Result */}
+              <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-black">Test Connection</h3>
+                    <p className="text-xs text-neutral-600">
+                      Runs a non-destructive provider check and updates the main integration table immediately.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleTestSingle(selectedProvider.id)}
+                    disabled={testingProviderId === selectedProvider.id}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {testingProviderId === selectedProvider.id ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
+                    <span>{testingProviderId === selectedProvider.id ? "Testing Connection..." : "Test Connection"}</span>
+                  </button>
+                </div>
+
+                {liveTestResult && liveTestResult.providerId === selectedProvider.id && (
+                  <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 font-mono text-xs space-y-1.5 text-neutral-200">
+                    <div className="text-neutral-400">
+                      $ drmedex-probe --provider={selectedProvider.id} --started={liveTestResult.startedAt}
+                    </div>
+                    <div
+                      className={
+                        liveTestResult.statusCode === "RED"
+                          ? "text-red-400 font-bold"
+                          : liveTestResult.statusCode === "YELLOW"
+                          ? "text-amber-400 font-bold"
+                          : "text-emerald-400 font-bold"
+                      }
+                    >
+                      [{liveTestResult.statusLabel}] {liveTestResult.message}
+                    </div>
+                    <div className="text-neutral-400">
+                      completedAt={liveTestResult.completedAt} latency={liveTestResult.latencyMs != null ? `${liveTestResult.latencyMs}ms` : "N/A"} operation={liveTestResult.operation || "probe"}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* B. View Error Logs (Terminal-Style Diagnostic Panel) */}
+              <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-black flex items-center gap-2">
+                    <Terminal size={16} className="text-[#2D5A4A]" />
+                    View Error Logs ({providerIncidents.length})
+                  </h3>
+                  <span className="text-[11px] font-mono text-neutral-500">Secrets &amp; credentials redacted</span>
+                </div>
+
+                <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 font-mono text-xs space-y-3 max-h-96 overflow-y-auto">
+                  {providerIncidents.length === 0 ? (
+                    <div className="text-emerald-400">
+                      [OK] Zero active or historical error logs recorded for {selectedProvider.name}.
+                    </div>
+                  ) : (
+                    providerIncidents.map((inc) => (
+                      <div key={inc.incidentId} className="border-b border-neutral-800/80 pb-3 last:border-b-0 last:pb-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-neutral-400">[{fmtDate(inc.latestOccurrenceAt)}]</span>
+                          <span
+                            className={
+                              inc.status === "resolved"
+                                ? "text-emerald-400 font-bold"
+                                : normalizeSeverityLabel(inc.severity) === "Critical"
+                                ? "text-red-400 font-bold"
+                                : "text-amber-400 font-bold"
+                            }
+                          >
+                            {inc.status === "resolved" ? "RESOLVED" : normalizeSeverityLabel(inc.severity).toUpperCase()}
+                          </span>
+                          <span className="text-red-400 font-bold">{inc.errorCode}</span>
+                          <span className="text-neutral-400">
+                            id={inc.incidentId} corr={inc.correlationId || "N/A"}
+                          </span>
+                        </div>
+                        <div className={inc.status === "resolved" ? "text-emerald-300" : "text-red-300"}>
+                          {inc.message}
+                        </div>
+                        <div className="text-neutral-400 text-[11px]">
+                          endpoint={inc.affectedOperation} | module={inc.affectedFeature || inc.affectedOperation} | retries={(inc.recoveryAttempts || []).length} ({(inc.recoveryAttempts || []).join(" ; ") || "none"})
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+
+              {/* C & D: Configuration Status + Usage & Quota */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                  <h3 className="text-sm font-extrabold text-black flex items-center gap-2">
+                    <Lock size={15} className="text-[#2D5A4A]" />
+                    View Configuration Status
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="border border-neutral-200 rounded-lg p-2.5">
+                      <span className="text-neutral-500 block">Provider Endpoint</span>
+                      <strong className="font-mono text-black break-all">{selectedProvider.apiEndpoint || "Not configured"}</strong>
+                    </div>
+                    <div className="border border-neutral-200 rounded-lg p-2.5">
+                      <span className="text-neutral-500 block">Environment</span>
+                      <strong className="text-black">{selectedProvider.environment}</strong>
+                    </div>
+                    <div className="border border-neutral-200 rounded-lg p-2.5 sm:col-span-2">
+                      <span className="text-neutral-500 block">Redirect / Callback Configuration</span>
+                      <strong className="font-mono text-black break-all">
+                        {selectedProvider.callbackConfig || (selectedProvider.webhookSupported ? (selectedProvider.webhookConfigured ? "Webhook secret configured" : "Webhook secret missing") : "Not applicable")}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedProvider.envVars.map((env) => (
+                      <div key={env.name} className="flex items-center justify-between border border-neutral-200 rounded-lg px-3 py-2 text-xs">
+                        <span className="font-mono font-bold text-black">{env.name}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            env.present
+                              ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                              : "bg-red-50 text-red-700 border-red-300"
+                          }`}
+                        >
+                          {env.present ? "Configured" : "Missing"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                  <h3 className="text-sm font-extrabold text-black">View Usage &amp; Quota</h3>
+                  {!selectedProvider.quota?.available ? (
+                    <div className="border border-neutral-200 rounded-lg p-5 bg-neutral-50 text-xs text-neutral-700">
+                      <strong className="text-black block mb-1">Not available for this provider</strong>
+                      <span>
+                        This provider does not expose usage or quota metrics via its server API.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Plan</span>
+                        <strong className="text-black">{selectedProvider.quota.plan || "Active"}</strong>
+                      </div>
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Percentage Used</span>
+                        <strong className="text-black font-mono">
+                          {selectedProvider.quota.usedPercent != null ? `${selectedProvider.quota.usedPercent}%` : "N/A"}
+                        </strong>
+                      </div>
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Usage</span>
+                        <strong className="text-black font-mono">
+                          {selectedProvider.quota.storageMb != null
+                            ? `${selectedProvider.quota.storageMb} MB`
+                            : selectedProvider.quota.used ?? "N/A"}
+                        </strong>
+                      </div>
+                      <div className="border border-neutral-200 rounded-lg p-3">
+                        <span className="text-neutral-500 block">Remaining Quota</span>
+                        <strong className="text-black font-mono">
+                          {selectedProvider.quota.remaining != null
+                            ? `${selectedProvider.quota.remaining}${selectedProvider.quota.limit === 512 ? " MB" : " credits"}`
+                            : "N/A"}
+                        </strong>
+                      </div>
+                      <div className="border border-neutral-200 rounded-lg p-3 sm:col-span-2">
+                        <span className="text-neutral-500 block">Last Updated</span>
+                        <strong className="text-black">{fmtDate(selectedProvider.quota.updatedAt || selectedProvider.checkedAt)}</strong>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+
+              {/* E. View Maintenance History */}
+              <section className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                <h3 className="text-sm font-extrabold text-black">View Maintenance History</h3>
+                {providerMaintenanceEvents.length === 0 ? (
+                  <p className="text-xs text-neutral-600 border border-neutral-200 rounded-lg p-4 bg-neutral-50">
+                    No maintenance events or incident resolution records logged for {selectedProvider.name}.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto border border-neutral-200 rounded-lg">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                        <tr>
+                          <th className="px-3 py-2.5">Start Time</th>
+                          <th className="px-3 py-2.5">End Time</th>
+                          <th className="px-3 py-2.5">Event / Incident</th>
+                          <th className="px-3 py-2.5">Resolution Status</th>
+                          <th className="px-3 py-2.5">Actions Performed</th>
+                          <th className="px-3 py-2.5">Recorded By</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200">
+                        {providerMaintenanceEvents.map((ev, idx) => (
+                          <tr key={idx}>
+                            <td className="px-3 py-2.5 whitespace-nowrap">{fmtDate(ev.timestamp)}</td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">{ev.endTimestamp ? fmtDate(ev.endTimestamp) : "Ongoing / N/A"}</td>
+                            <td className="px-3 py-2.5 font-semibold text-black">{ev.title}</td>
+                            <td className="px-3 py-2.5 uppercase font-bold text-[10px]">{ev.status}</td>
+                            <td className="px-3 py-2.5 text-neutral-700">{ev.action}</td>
+                            <td className="px-3 py-2.5">{ev.actor}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </AdminLayout>
+    );
+  }
+
+  // ============================================================================
+  // MAIN PAGE: /admin/integrations (4 CLEAN TABS + 11-ROW TABLE)
+  // ============================================================================
   return (
     <AdminLayout
       title="API & Integration Center"
@@ -666,7 +896,7 @@ export const AdminIntegrationsPage: React.FC = () => {
             type="button"
             onClick={handleTestAll}
             disabled={runningAll || loading}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
           >
             {runningAll ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
             <span>{runningAll ? "Running Live Checks..." : "Test All Integrations"}</span>
@@ -675,44 +905,33 @@ export const AdminIntegrationsPage: React.FC = () => {
       }
     >
       <div className="space-y-5 bg-white text-black">
-        {/* Feedback Banners */}
         {errorBanner && (
-          <div className="bg-red-50 border border-red-300 rounded-xl px-4 py-3 flex items-start justify-between gap-3 text-xs text-red-900">
-            <div className="flex items-start gap-2.5">
-              <XCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
+          <div className="bg-red-50 border border-red-300 rounded-lg px-4 py-3 flex items-start justify-between gap-3 text-xs text-red-800">
+            <div className="flex items-start gap-2">
+              <XCircle size={15} className="text-red-600 shrink-0 mt-0.5" />
               <span className="font-semibold">{errorBanner}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="text-red-700 hover:text-red-950 font-bold cursor-pointer"
-              aria-label="Dismiss error banner"
-            >
+            <button type="button" onClick={() => setErrorBanner(null)} className="cursor-pointer" aria-label="Dismiss error">
               <X size={14} />
             </button>
           </div>
         )}
 
         {toast && (
-          <div className="bg-[#F3F8EE] border border-[#7AA05A] rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#2D5A4A]">
-            <div className="flex items-center gap-2.5 font-semibold">
-              <CheckCircle2 size={16} className="text-[#7AA05A] shrink-0" />
+          <div className="bg-[#F3F8EE] border border-[#7AA05A] rounded-lg px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#2D5A4A]">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 size={15} className="text-[#7AA05A] shrink-0" />
               <span>{toast}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className="text-[#2D5A4A] font-bold cursor-pointer"
-              aria-label="Dismiss notice"
-            >
+            <button type="button" onClick={() => setToast(null)} className="cursor-pointer" aria-label="Dismiss notice">
               <X size={14} />
             </button>
           </div>
         )}
 
-        {/* 4 Streamlined Main Navigation Categories */}
-        <div className="bg-white border border-neutral-200 rounded-xl p-1.5 overflow-x-auto">
-          <div className="flex items-center gap-1.5 min-w-max">
+        {/* Only 4 Navigation Tabs */}
+        <div className="border-b border-neutral-200 overflow-x-auto">
+          <nav aria-label="API & Integration Center Tabs" className="flex items-center gap-1 min-w-max">
             {MAIN_TABS.map((t) => {
               const active = activeTab === t.key;
               return (
@@ -720,359 +939,107 @@ export const AdminIntegrationsPage: React.FC = () => {
                   key={t.key}
                   type="button"
                   onClick={() => switchTab(t.key)}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  className={`px-4 py-2.5 text-xs font-bold border-b-2 transition whitespace-nowrap cursor-pointer ${
                     active
-                      ? "bg-[#2D5A4A] text-white shadow-xs"
-                      : "text-black/80 hover:bg-neutral-100 hover:text-[#2D5A4A]"
+                      ? "border-[#2D5A4A] text-[#2D5A4A]"
+                      : "border-transparent text-neutral-600 hover:text-black"
                   }`}
                 >
                   {t.label}
                   {t.key === "incidents" && (data?.openIncidentsCount ?? 0) > 0 && (
-                    <span
-                      className={`ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                        active ? "bg-white text-[#2D5A4A]" : "bg-red-100 text-red-800"
-                      }`}
-                    >
+                    <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
                       {data?.openIncidentsCount}
                     </span>
                   )}
                 </button>
               );
             })}
-          </div>
+          </nav>
         </div>
 
-        {/* ================================================================ */}
-        {/* 1. OVERVIEW DASHBOARD (Centralized Integrations + Health + Hist) */}
-        {/* ================================================================ */}
+        {/* 1. OVERVIEW DASHBOARD — Single Clean 11-Integration Table */}
         {activeTab === "overview" && (
-          <div className="space-y-6">
-            {/* Search, Filter & Sort Toolbar for All Configured Integrations */}
-            <div className="bg-white border border-neutral-200 rounded-xl p-4 flex flex-col lg:flex-row gap-3 lg:items-center justify-between">
-              <div className="relative flex-1">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search integrations by name, service, category, or status..."
-                  className="w-full pl-9 pr-3 py-2 border border-neutral-300 rounded-lg text-xs text-black focus:outline-none focus:border-[#2D5A4A]"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  aria-label="Filter integrations by status"
-                  className="px-3 py-2 border border-neutral-300 rounded-lg text-xs font-semibold text-black bg-white"
-                >
-                  <option value="ALL">All Health States ({integrations.length})</option>
-                  <option value="GREEN">Operational</option>
-                  <option value="YELLOW">Degraded / Warning</option>
-                  <option value="RED">Failed</option>
-                  <option value="GREY">Not Configured</option>
-                  <option value="BLUE">Scheduled Maintenance</option>
-                </select>
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  aria-label="Filter integrations by category"
-                  className="px-3 py-2 border border-neutral-300 rounded-lg text-xs font-semibold text-black bg-white"
-                >
-                  <option value="ALL">All Categories</option>
-                  {categories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-2 border border-neutral-300 rounded-lg bg-white text-xs">
-                  <ArrowUpDown size={13} className="text-neutral-500" />
-                  <select
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as any)}
-                    aria-label="Sort integrations"
-                    className="font-semibold text-black bg-transparent focus:outline-none"
-                  >
-                    <option value="health">Sort: Attention First</option>
-                    <option value="latest">Sort: Latest Check</option>
-                    <option value="name">Sort: Name A–Z</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Distinct Identifiable Visual Chart Cards Grid (Every card clickable) */}
+          <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
             {loading && integrations.length === 0 ? (
-              <div className="border border-neutral-200 rounded-xl p-10 text-center text-xs text-neutral-600 flex items-center justify-center gap-2">
+              <div className="p-10 text-center text-xs text-neutral-600 flex items-center justify-center gap-2">
                 <Loader2 size={16} className="animate-spin text-[#2D5A4A]" />
-                <span>Loading discovered DR.MEDEX integrations...</span>
+                <span>Loading integrations...</span>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                {filteredIntegrations.map((item) => {
-                  const palette = getProviderColor(item.id);
-                  const isTesting = testingProviderId === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => openIntegrationModal(item.id, "details")}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          openIntegrationModal(item.id, "details");
-                        }
-                      }}
-                      className="bg-white border border-neutral-200 hover:border-[#2D5A4A] rounded-xl overflow-hidden shadow-2xs transition flex flex-col justify-between cursor-pointer group"
-                    >
-                      {/* Distinct Integration Accent Strip */}
-                      <div className="h-1.5 w-full" style={{ backgroundColor: palette.hex }} />
-
-                      <div className="p-4 sm:p-5 space-y-3.5 flex-1">
-                        {/* Header: Icon + Name + Environment + Status */}
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <div
-                              className="p-2 rounded-lg border shrink-0"
-                              style={{ backgroundColor: palette.softBg, borderColor: palette.border }}
-                            >
-                              <ProviderIcon id={item.id} colorHex={palette.hex} />
-                            </div>
-                            <div className="min-w-0">
-                              <h3 className="text-sm font-extrabold text-black truncate group-hover:text-[#2D5A4A] transition-colors">
-                                {item.name}
-                              </h3>
-                              <div className="text-[11px] text-neutral-600 flex flex-wrap items-center gap-1.5">
-                                <span>{item.category}</span>
-                                <span>·</span>
-                                <span className="font-semibold text-black">{item.environment}</span>
-                              </div>
-                            </div>
+              <div tabIndex={0} role="region" aria-label="Integrations Directory" className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="hidden md:table-header-group bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold tracking-wider">
+                    <tr>
+                      <th scope="col" className="px-4 py-3">Provider</th>
+                      <th scope="col" className="px-4 py-3">Integration / Purpose</th>
+                      <th scope="col" className="px-4 py-3">Status</th>
+                      <th scope="col" className="px-4 py-3">Last Successful Check</th>
+                      <th scope="col" className="px-4 py-3">Health</th>
+                      <th scope="col" className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200 block md:table-row-group">
+                    {integrations.map((item) => (
+                      <tr
+                        key={item.id}
+                        onClick={() => navigate(`/admin/integrations/${item.id}`)}
+                        className="block md:table-row p-4 md:p-0 hover:bg-neutral-50 transition-colors cursor-pointer"
+                      >
+                        <td className="flex md:table-cell items-center gap-3 md:px-4 md:py-3.5 mb-2 md:mb-0">
+                          <div className="flex items-center gap-3">
+                            <ProviderBrandLogo id={item.id} size={22} />
+                            <span className="font-bold text-sm md:text-xs text-black">{item.name}</span>
                           </div>
+                        </td>
+                        <td className="flex md:table-cell justify-between md:px-4 md:py-3.5 py-1 text-neutral-700">
+                          <span className="font-bold text-neutral-500 md:hidden">Purpose:</span>
+                          <span>{item.purpose || item.description}</span>
+                        </td>
+                        <td className="flex md:table-cell justify-between md:px-4 md:py-3.5 py-1">
+                          <span className="font-bold text-neutral-500 md:hidden">Status:</span>
                           <span
-                            className={`shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                               STATUS_BADGE[item.statusCode] || STATUS_BADGE.GREY
                             }`}
                           >
                             {item.statusLabel}
                           </span>
-                        </div>
-
-                        {/* Authentic Historical Latency / Health Visualization */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-semibold text-neutral-600">Recorded Health Trend</span>
-                            <span className="font-mono font-bold text-black">
-                              {item.latencyMs != null ? `${item.latencyMs} ms` : "No probe"}
-                            </span>
-                          </div>
-                          {formatTrendChart(item.trendHistory, palette.hex)}
-                        </div>
-
-                        {/* Service-Specific Metrics & Config Readiness Bar */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-neutral-600">Configuration Readiness</span>
-                            <strong className="text-black font-mono">{item.configCompleteness}%</strong>
-                          </div>
-                          <div className="w-full h-1.5 bg-neutral-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full transition-all"
-                              style={{ width: `${item.configCompleteness}%`, backgroundColor: palette.hex }}
-                            />
-                          </div>
-                        </div>
-
-                        <p className="text-xs text-neutral-800 line-clamp-2 min-h-[2rem]">
-                          {item.message}
-                        </p>
-
-                        <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-neutral-100">
-                          <div>
-                            <span className="text-neutral-500 block">Last Successful Check</span>
-                            <strong className="text-[#2D5A4A]">{fmtDate(item.lastSuccessAt)}</strong>
-                          </div>
-                          <div>
-                            <span className="text-neutral-500 block">Usage / Quota</span>
-                            <strong className="text-black truncate block" title={item.quota?.label || "Not available from provider"}>
-                              {item.quota?.available ? item.quota.label : "Not available from provider"}
-                            </strong>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Quick Action Footer (Stop propagation on buttons) */}
-                      <div
-                        className="px-4 py-2.5 bg-neutral-50 border-t border-neutral-200 flex items-center justify-between gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openIntegrationModal(item.id, "details")}
-                          className="text-xs font-bold text-[#2D5A4A] hover:underline cursor-pointer"
-                        >
-                          Manage &amp; Inspect →
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTestSingle(item.id)}
-                          disabled={isTesting}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-neutral-300 bg-white hover:border-[#2D5A4A] text-[11px] font-bold text-black cursor-pointer disabled:opacity-50"
-                        >
-                          {isTesting ? <Loader2 size={11} className="animate-spin" /> : <Activity size={11} />}
-                          <span>{isTesting ? "Testing..." : "Test Connection"}</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Integrated Section 6: Integration Health Monitoring Breakdown */}
-            <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
-                <div>
-                  <h2 className="text-sm font-extrabold text-black flex items-center gap-2">
-                    <Activity size={16} className="text-[#2D5A4A]" />
-                    Integration Health Monitoring
-                  </h2>
-                  <p className="text-xs text-neutral-600 mt-0.5">
-                    Live backend monitoring status across Operational, Degraded, Failed, and Unconfigured services. Last check: {fmtDate(data?.latestCheckAt)}.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                  <span className="px-2.5 py-1 rounded-full bg-[#F3F8EE] text-[#2D5A4A] border border-[#7AA05A]/40">
-                    Operational: {data?.counts?.operational ?? 0}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-300">
-                    Degraded: {data?.counts?.degraded ?? 0}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-full bg-red-50 text-red-800 border border-red-300">
-                    Failed: {data?.counts?.failed ?? 0}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-full bg-neutral-100 text-neutral-700 border border-neutral-300">
-                    Not Configured: {data?.counts?.notConfigured ?? 0}
-                  </span>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
-                    <tr>
-                      <th className="px-3 py-2.5">Integration</th>
-                      <th className="px-3 py-2.5">Health</th>
-                      <th className="px-3 py-2.5">Response Time</th>
-                      <th className="px-3 py-2.5">Last Success</th>
-                      <th className="px-3 py-2.5">Latest Check Summary</th>
-                      <th className="px-3 py-2.5 text-right">Inspect</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-200">
-                    {integrations.map((item) => (
-                      <tr key={item.id} className="hover:bg-neutral-50/70">
-                        <td className="px-3 py-2.5 font-bold text-black">{item.name}</td>
-                        <td className="px-3 py-2.5">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${STATUS_BADGE[item.statusCode]}`}>
-                            {item.statusLabel}
-                          </span>
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-black">
-                          {item.latencyMs != null ? `${item.latencyMs} ms` : "—"}
+                        <td className="flex md:table-cell justify-between md:px-4 md:py-3.5 py-1 text-neutral-700 whitespace-nowrap">
+                          <span className="font-bold text-neutral-500 md:hidden">Last Check:</span>
+                          <span>{fmtDate(item.lastSuccessAt)}</span>
                         </td>
-                        <td className="px-3 py-2.5 text-neutral-700">{fmtDate(item.lastSuccessAt)}</td>
-                        <td className="px-3 py-2.5 text-neutral-700 max-w-xs truncate">{item.message}</td>
-                        <td className="px-3 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openIntegrationModal(item.id, "details")}
-                            className="text-xs font-bold text-[#2D5A4A] hover:underline cursor-pointer"
+                        <td className="flex md:table-cell justify-between md:px-4 md:py-3.5 py-1 font-mono font-bold text-black">
+                          <span className="font-sans text-neutral-500 md:hidden">Health:</span>
+                          <span>{formatHealthCell(item)}</span>
+                        </td>
+                        <td
+                          className="flex md:table-cell justify-end md:px-4 md:py-3.5 pt-2 md:pt-3.5 md:text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Link
+                            to={`/admin/integrations/${item.id}`}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#2D5A4A] hover:underline whitespace-nowrap"
                           >
-                            Details
-                          </button>
+                            Manage &amp; Inspect →
+                          </Link>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
-
-            {/* Integrated Section 10: Automated & Manual Test History */}
-            <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
-                <div>
-                  <h2 className="text-sm font-extrabold text-black flex items-center gap-2">
-                    <History size={16} className="text-[#7AA05A]" />
-                    Automated &amp; Manual Test History
-                  </h2>
-                  <p className="text-xs text-neutral-600 mt-0.5">
-                    Scheduler: Vercel Cron (`/api/cron/cleanup-activity`) &amp; GitHub Actions (`daily-integration-health.yml`) —{" "}
-                    <strong>{data?.settings?.dailyMonitoringEnabled !== false ? data?.settings?.dailyScheduleUtc : "Paused"}</strong>.
-                  </p>
-                </div>
-                <select
-                  value={historyTriggerFilter}
-                  onChange={(e) => setHistoryTriggerFilter(e.target.value)}
-                  aria-label="Filter test history by trigger"
-                  className="px-2.5 py-1.5 border border-neutral-300 rounded-lg text-xs font-semibold bg-white"
-                >
-                  <option value="all">All Runs</option>
-                  <option value="auto">Automated Scheduled Runs</option>
-                  <option value="manual">Manual Triggered Runs</option>
-                </select>
-              </div>
-
-              {filteredHistory.length === 0 ? (
-                <p className="text-xs text-neutral-600 py-2">
-                  Historical monitoring runs have not been recorded yet. Click “Test All Integrations” above to execute and store a baseline run.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {filteredHistory.slice(0, 10).map((run: any) => (
-                    <div
-                      key={run.runId}
-                      className="border border-neutral-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200 font-bold text-[10px] uppercase">
-                          {run.trigger}
-                        </span>
-                        <strong className="text-black">{fmtDate(run.checkedAt)}</strong>
-                        <span className="text-neutral-500">by {run.triggeredBy || "System"}</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-                        <span className="text-[#2D5A4A] font-bold">OK: {run.counts?.operational ?? 0}</span>
-                        <span className="text-amber-800">Degraded: {run.counts?.degraded ?? 0}</span>
-                        <span className="text-red-700 font-bold">Failed: {run.counts?.failed ?? 0}</span>
-                        <span className="text-neutral-600">{run.durationMs ?? 0} ms</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
           </div>
         )}
 
-        {/* ================================================================ */}
-        {/* 2. ERROR & INCIDENT LOGS (Centralized Admin Error Center)        */}
-        {/* ================================================================ */}
+        {/* 2. ERROR & INCIDENT LOGS */}
         {activeTab === "incidents" && (
           <div className="space-y-4">
-            <div className="bg-white border border-neutral-200 rounded-xl p-4 sm:p-5 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-extrabold text-black">
-                    Centralized Error &amp; Incident Logs
-                  </h2>
-                  <p className="text-xs text-neutral-600">
-                    All API, database, authentication, payment, and webhook diagnostics are isolated here (never shown to customers). Secrets, tokens, and credentials are redacted prior to storage and export.
-                  </p>
-                </div>
+            {/* Search & Filters + Export */}
+            <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-black">Filter &amp; Export Diagnostic Logs</span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1091,22 +1058,24 @@ export const AdminIntegrationsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Search, Date Range, Integration, Severity, Status & Module Filters */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 pt-1">
-                <input
-                  type="text"
-                  value={incSearch}
-                  onChange={(e) => setIncSearch(e.target.value)}
-                  placeholder="Search ID, Correlation, Message..."
-                  className="xl:col-span-2 px-3 py-2 border border-neutral-300 rounded-lg text-xs text-black"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="relative lg:col-span-2">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                  <input
+                    type="text"
+                    value={incSearch}
+                    onChange={(e) => setIncSearch(e.target.value)}
+                    placeholder="Search error code, summary, correlation ID..."
+                    className="w-full pl-8 pr-3 py-2 border border-neutral-300 rounded-lg text-xs text-black"
+                  />
+                </div>
                 <select
                   value={incProviderFilter}
                   onChange={(e) => setIncProviderFilter(e.target.value)}
-                  aria-label="Filter incidents by integration"
-                  className="px-2.5 py-2 border border-neutral-300 rounded-lg text-xs font-semibold bg-white"
+                  aria-label="Filter incidents by provider"
+                  className="px-2.5 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
                 >
-                  <option value="all">All Integrations</option>
+                  <option value="all">All Providers</option>
                   {integrations.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.name}
@@ -1117,7 +1086,7 @@ export const AdminIntegrationsPage: React.FC = () => {
                   value={incSeverityFilter}
                   onChange={(e) => setIncSeverityFilter(e.target.value)}
                   aria-label="Filter incidents by severity"
-                  className="px-2.5 py-2 border border-neutral-300 rounded-lg text-xs font-semibold bg-white"
+                  className="px-2.5 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
                 >
                   <option value="all">All Severities</option>
                   <option value="critical">Critical</option>
@@ -1129,874 +1098,377 @@ export const AdminIntegrationsPage: React.FC = () => {
                   value={incStatusFilter}
                   onChange={(e) => setIncStatusFilter(e.target.value)}
                   aria-label="Filter incidents by status"
-                  className="px-2.5 py-2 border border-neutral-300 rounded-lg text-xs font-semibold bg-white"
+                  className="px-2.5 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
                 >
                   <option value="all">All Statuses</option>
                   <option value="open">Open</option>
                   <option value="acknowledged">Acknowledged</option>
                   <option value="resolved">Resolved</option>
                 </select>
-                <input
-                  type="date"
-                  value={incDateFrom}
-                  onChange={(e) => setIncDateFrom(e.target.value)}
-                  aria-label="Filter incidents from date"
-                  title="From Date"
-                  className="px-2.5 py-2 border border-neutral-300 rounded-lg text-xs bg-white"
-                />
-                <input
-                  type="date"
-                  value={incDateTo}
-                  onChange={(e) => setIncDateTo(e.target.value)}
-                  aria-label="Filter incidents to date"
-                  title="To Date"
-                  className="px-2.5 py-2 border border-neutral-300 rounded-lg text-xs bg-white"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={incDateFrom}
+                    onChange={(e) => setIncDateFrom(e.target.value)}
+                    aria-label="From date"
+                    className="w-1/2 px-2 py-2 border border-neutral-300 rounded-lg bg-white text-[11px]"
+                  />
+                  <input
+                    type="date"
+                    value={incDateTo}
+                    onChange={(e) => setIncDateTo(e.target.value)}
+                    aria-label="To date"
+                    className="w-1/2 px-2 py-2 border border-neutral-300 rounded-lg bg-white text-[11px]"
+                  />
+                </div>
               </div>
+            </div>
 
-              {featureOptions.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-semibold text-neutral-600">Application Module:</span>
-                  <select
-                    value={incFeatureFilter}
-                    onChange={(e) => setIncFeatureFilter(e.target.value)}
-                    aria-label="Filter incidents by application module"
-                    className="px-2.5 py-1.5 border border-neutral-300 rounded-lg text-xs font-semibold bg-white"
-                  >
-                    <option value="all">All Modules</option>
-                    {featureOptions.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
+            {/* Clean Incidents Table */}
+            <div className="border border-neutral-200 rounded-xl overflow-hidden bg-white">
+              {filteredIncidents.length === 0 ? (
+                <div className="p-8 text-center text-xs text-neutral-600">
+                  No incidents match the selected filters.
+                </div>
+              ) : (
+                <div tabIndex={0} role="region" aria-label="Incident Logs Table" className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                      <tr>
+                        <th className="px-3 py-2.5">Timestamp</th>
+                        <th className="px-3 py-2.5">Provider</th>
+                        <th className="px-3 py-2.5">Severity</th>
+                        <th className="px-3 py-2.5">Error Code</th>
+                        <th className="px-3 py-2.5">Error Summary</th>
+                        <th className="px-3 py-2.5">Affected Module</th>
+                        <th className="px-3 py-2.5">Status</th>
+                        <th className="px-3 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200">
+                      {filteredIncidents.map((inc) => {
+                        const isInspected = inspectedIncidentId === inc.incidentId;
+                        const isResolvingPrompt = resolvePromptIncidentId === inc.incidentId;
+                        return (
+                          <React.Fragment key={inc.incidentId}>
+                            <tr className="hover:bg-neutral-50/70">
+                              <td className="px-3 py-2.5 whitespace-nowrap text-neutral-700">
+                                {fmtDate(inc.latestOccurrenceAt)}
+                              </td>
+                              <td className="px-3 py-2.5 font-bold text-black whitespace-nowrap">
+                                {inc.providerName}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${severityBadgeClass(
+                                    inc.severity
+                                  )}`}
+                                >
+                                  {normalizeSeverityLabel(inc.severity)}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 font-mono font-bold text-red-700 whitespace-nowrap">
+                                {inc.errorCode}
+                              </td>
+                              <td className="px-3 py-2.5 text-neutral-800 max-w-xs truncate">
+                                {inc.message}
+                              </td>
+                              <td className="px-3 py-2.5 text-neutral-700 whitespace-nowrap">
+                                {inc.affectedFeature || inc.affectedOperation}
+                              </td>
+                              <td className="px-3 py-2.5 uppercase font-bold text-[10px] whitespace-nowrap">
+                                {inc.status}
+                              </td>
+                              <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setInspectedIncidentId(isInspected ? null : inc.incidentId)
+                                    }
+                                    className="px-2 py-1 rounded border border-neutral-300 text-[11px] font-bold hover:border-[#2D5A4A] cursor-pointer"
+                                  >
+                                    Inspect Details
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVerifyIncident(inc)}
+                                    disabled={verifyingIncidentId === inc.incidentId}
+                                    className="px-2 py-1 rounded border border-neutral-300 text-[11px] font-bold hover:border-[#2D5A4A] cursor-pointer disabled:opacity-50"
+                                  >
+                                    {verifyingIncidentId === inc.incidentId ? "..." : "Verify"}
+                                  </button>
+                                  {inc.status !== "resolved" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setInspectedIncidentId(inc.incidentId);
+                                        setResolvePromptIncidentId(isResolvingPrompt ? null : inc.incidentId);
+                                        setResolutionActionText("");
+                                      }}
+                                      className="px-2 py-1 rounded bg-[#2D5A4A] text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      Resolve
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTestSingle(inc.providerId)}
+                                    disabled={testingProviderId === inc.providerId}
+                                    className="px-2 py-1 rounded border border-neutral-300 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer disabled:opacity-50"
+                                  >
+                                    Retry
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIncProviderFilter(inc.providerId)}
+                                    className="px-2 py-1 rounded border border-neutral-300 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                                  >
+                                    View Related Logs
+                                  </button>
+                                  <Link
+                                    to={`/admin/integrations/${inc.providerId}`}
+                                    className="px-2 py-1 rounded border border-neutral-300 text-[11px] font-semibold text-[#2D5A4A] hover:border-[#2D5A4A]"
+                                  >
+                                    View Affected Module
+                                  </Link>
+                                </div>
+                              </td>
+                            </tr>
+
+                            {/* Dark Terminal-Style Detail Area + Mandatory Resolution Action Input */}
+                            {(isInspected || isResolvingPrompt) && (
+                              <tr>
+                                <td colSpan={8} className="p-4 bg-neutral-50">
+                                  <div className="space-y-3">
+                                    <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 font-mono text-xs space-y-1.5 text-neutral-200">
+                                      <div className="text-neutral-400">
+                                        incident={inc.incidentId} | corr={inc.correlationId || "N/A"} | provider={inc.providerName} | env={inc.environment}
+                                      </div>
+                                      <div className="text-red-400 font-bold">
+                                        [ERROR] {inc.errorCode} (HTTP {inc.httpStatus || "—"}): {inc.message}
+                                      </div>
+                                      <div className="text-amber-400">
+                                        [RETRIES] {(inc.recoveryAttempts || []).join(" -> ") || "No automated retries recorded"}
+                                      </div>
+                                      <div className="text-emerald-400">
+                                        [GUIDANCE] {inc.suggestedResolution}
+                                      </div>
+                                      {inc.resolutionAction && (
+                                        <div className="text-emerald-300 font-bold">
+                                          [RESOLVED ACTION] {inc.resolutionAction} ({inc.resolvedBy || "Admin"})
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {isResolvingPrompt && inc.status !== "resolved" && (
+                                      <div className="bg-white border border-neutral-300 rounded-xl p-3.5 flex flex-col sm:flex-row gap-2.5 sm:items-center">
+                                        <input
+                                          type="text"
+                                          value={resolutionActionText}
+                                          onChange={(e) => setResolutionActionText(e.target.value)}
+                                          placeholder="Required: describe the resolution action taken..."
+                                          className="flex-1 px-3 py-2 border border-neutral-300 rounded-lg text-xs text-black"
+                                        />
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => submitResolveIncident(inc.incidentId)}
+                                            disabled={resolvingIncidentId === inc.incidentId || !resolutionActionText.trim()}
+                                            className="px-3.5 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                          >
+                                            {resolvingIncidentId === inc.incidentId ? "Verifying..." : "Confirm Resolve"}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setResolvePromptIncidentId(null)}
+                                            className="px-3 py-2 rounded-lg border border-neutral-300 text-xs font-semibold cursor-pointer"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>
-
-            {filteredIncidents.length === 0 ? (
-              <div className="bg-white border border-neutral-200 rounded-xl p-8 text-center text-xs text-neutral-600">
-                No incidents match the selected filters.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {filteredIncidents.map((inc) => (
-                  <div
-                    key={inc.incidentId}
-                    className="bg-white border border-neutral-200 rounded-xl p-4 space-y-3"
-                  >
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${severityBadgeClass(inc.severity)}`}>
-                          {normalizeSeverityLabel(inc.severity)}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-300 text-[10px] font-bold uppercase">
-                          {inc.status}
-                        </span>
-                        <strong className="text-sm text-black">
-                          {inc.providerName} — {inc.errorTitle}
-                        </strong>
-                        <span className="text-[11px] font-mono text-neutral-500">
-                          {inc.incidentId}
-                        </span>
-                      </div>
-
-                      {/* All 6 Incident Actions */}
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedIncident(inc)}
-                          className="px-2.5 py-1 rounded-md border border-neutral-300 text-[11px] font-bold hover:border-[#2D5A4A] cursor-pointer"
-                        >
-                          Inspect Details
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyIncident(inc)}
-                          disabled={verifyingIncidentId === inc.incidentId}
-                          className="px-2.5 py-1 rounded-md border border-neutral-300 text-[11px] font-bold hover:border-[#2D5A4A] cursor-pointer disabled:opacity-50"
-                        >
-                          {verifyingIncidentId === inc.incidentId ? "Verifying..." : "Verify"}
-                        </button>
-                        {inc.status !== "resolved" && (
-                          <button
-                            type="button"
-                            onClick={() => handleIncidentAction(inc.incidentId, "resolved")}
-                            disabled={resolvingIncidentId === inc.incidentId}
-                            className="px-2.5 py-1 rounded-md bg-[#2D5A4A] hover:bg-[#23473A] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                          >
-                            {resolvingIncidentId === inc.incidentId ? "Verifying..." : "Resolve"}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIncProviderFilter(inc.providerId);
-                            setIncStatusFilter("all");
-                          }}
-                          className="px-2.5 py-1 rounded-md border border-neutral-300 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
-                        >
-                          View Related Logs
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTestSingle(inc.providerId)}
-                          disabled={testingProviderId === inc.providerId}
-                          title="Safe read-only probe only"
-                          className="px-2.5 py-1 rounded-md border border-neutral-300 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer disabled:opacity-50"
-                        >
-                          {testingProviderId === inc.providerId ? "Retrying..." : "Retry"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openIntegrationModal(inc.providerId, "details")}
-                          className="px-2.5 py-1 rounded-md border border-neutral-300 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
-                        >
-                          View Affected Module
-                        </button>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-neutral-900 bg-neutral-50 border border-neutral-200 rounded-lg px-3 py-2">
-                      {inc.message}
-                    </p>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[11px] text-neutral-600">
-                      <div>
-                        <span className="block text-[10px] uppercase">Timestamp</span>
-                        <strong className="text-black">{fmtDate(inc.latestOccurrenceAt)}</strong>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] uppercase">Endpoint / Operation</span>
-                        <strong className="text-black truncate block">{inc.affectedOperation}</strong>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] uppercase">HTTP / Error Code</span>
-                        <strong className="font-mono text-black">
-                          {inc.httpStatus ? `${inc.httpStatus} · ` : ""}{inc.errorCode}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] uppercase">Module</span>
-                        <strong className="text-black truncate block">{inc.affectedFeature || inc.affectedOperation}</strong>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] uppercase">Category / Env</span>
-                        <strong className="text-black">{inc.category} · {inc.environment}</strong>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] uppercase">Retries / Occurrences</span>
-                        <strong className="text-black">
-                          {(inc.recoveryAttempts || []).length} retries · {inc.occurrences}×
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
-        {/* ================================================================ */}
-        {/* 3. EXPIRY & MAINTENANCE                                          */}
-        {/* ================================================================ */}
+        {/* 3. EXPIRY & MAINTENANCE */}
         {activeTab === "maintenance" && (
-          <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-4">
+          <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
             <div>
-              <h2 className="text-base font-extrabold text-black flex items-center gap-2">
-                <CalendarClock size={18} className="text-[#2D5A4A]" />
-                Expiry &amp; Maintenance Schedule
+              <h2 className="text-sm font-extrabold text-black flex items-center gap-2">
+                <CalendarClock size={16} className="text-[#2D5A4A]" />
+                Expiry &amp; Maintenance
               </h2>
               <p className="text-xs text-neutral-600 mt-0.5">
-                Live TLS certificate expirations, provider migration cutover dates, and quota warnings. Unverified external dates are explicitly marked without fabrication.
+                Verified SSL/certificate dates, migration cutover targets, and quota warnings. Unverified dates are labeled Not verified.
               </p>
             </div>
 
             {(data?.maintenanceItems || []).length === 0 ? (
               <div className="border border-neutral-200 rounded-lg p-6 text-center text-xs text-neutral-600">
-                No upcoming expirations or maintenance events detected.
+                No verified expiry or maintenance alerts right now.
               </div>
             ) : (
-              <div className="space-y-3">
-                {(data?.maintenanceItems || []).map((m: any, idx: number) => (
-                  <div
-                    key={`${m.providerId}-${idx}`}
-                    className="border border-neutral-200 rounded-xl p-4 space-y-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-extrabold text-sm text-black">
-                        {m.providerName} — {m.kind}
-                      </div>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                          m.verifiedByApi
-                            ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
-                            : "bg-amber-50 text-amber-900 border-amber-300"
-                        }`}
-                      >
-                        {m.badge}
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-800">{m.detail}</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1 text-[11px] text-neutral-600">
-                      <div>
-                        Expiry / Target Date:{" "}
-                        <strong className="text-black">
-                          {m.expiresAt ? fmtDate(m.expiresAt) : m.migrationTargetDate || "Ongoing"}
-                        </strong>
-                      </div>
-                      <div>
-                        Days Remaining:{" "}
-                        <strong className="text-black">
-                          {typeof m.daysRemaining === "number" ? `${m.daysRemaining} days` : "Manual Verification Required"}
-                        </strong>
-                      </div>
-                      <div>
-                        Affected Integration: <strong className="text-black">{m.providerName}</strong>
-                      </div>
-                      <div className="sm:text-right">
-                        <button
-                          type="button"
-                          onClick={() => openIntegrationModal(m.providerId, "maintenance")}
-                          className="font-bold text-[#2D5A4A] hover:underline cursor-pointer"
-                        >
-                          Inspect Integration →
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+              <div className="overflow-x-auto border border-neutral-200 rounded-lg">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 uppercase text-[10px] font-bold">
+                    <tr>
+                      <th className="px-3 py-2.5">Provider</th>
+                      <th className="px-3 py-2.5">Event</th>
+                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-3 py-2.5">Date / Window</th>
+                      <th className="px-3 py-2.5 text-right">Inspect</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200">
+                    {(data?.maintenanceItems || []).map((m: any, idx: number) => (
+                      <tr key={`${m.providerId}-${idx}`}>
+                        <td className="px-3 py-3 font-bold text-black">{m.providerName}</td>
+                        <td className="px-3 py-3 text-neutral-800">{m.kind}</td>
+                        <td className="px-3 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              m.verifiedByApi
+                                ? "bg-[#F3F8EE] text-[#2D5A4A] border-[#7AA05A]"
+                                : "bg-neutral-100 text-neutral-700 border-neutral-300"
+                            }`}
+                          >
+                            {m.verifiedByApi ? m.badge : "Not verified"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-neutral-700">
+                          {m.verifiedByApi && m.expiresAt ? fmtDate(m.expiresAt) : m.migrationTargetDate ? `Target ${m.migrationTargetDate} (Not verified)` : "Not verified"}
+                        </td>
+                        <td className="px-3 py-3 text-right">
+                          <Link
+                            to={`/admin/integrations/${m.providerId}`}
+                            className="font-bold text-[#2D5A4A] hover:underline whitespace-nowrap"
+                          >
+                            Inspect Provider →
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
         )}
 
-        {/* ================================================================ */}
-        {/* 4. DEVELOPER SUPPORT                                             */}
-        {/* ================================================================ */}
+        {/* 4. DEVELOPER SUPPORT */}
         {activeTab === "support" && (
-          <div className="space-y-4">
-            <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200 pb-4">
-                <div className="flex items-start gap-3">
-                  <div className="p-2.5 rounded-lg bg-[#F3F8EE] border border-[#7AA05A]/40">
-                    <LifeBuoy size={20} className="text-[#2D5A4A]" />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-extrabold text-black">
-                      Developer Support &amp; Diagnostic Escalation
-                    </h2>
-                    <p className="text-xs text-neutral-600 mt-0.5">
-                      Internal administrator support channel. Export credential-free incident diagnostics and contact engineering directly.
-                    </p>
-                  </div>
-                </div>
+          <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200 pb-4">
+              <div>
+                <h2 className="text-sm font-extrabold text-black">Developer Support</h2>
+                <p className="text-xs text-neutral-600 mt-0.5">
+                  Select an incident to inspect its credential-redacted diagnostic report and escalate to engineering.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {activeSupportIncident && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopySafeReport(activeSupportIncident)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] text-xs font-bold cursor-pointer"
+                  >
+                    {copiedReportId === activeSupportIncident.incidentId ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedReportId === activeSupportIncident.incidentId ? "Copied" : "Copy Safe Report"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleExportIncidents("json")}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] text-xs font-bold cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>Download JSON</span>
+                </button>
                 <a
                   href={`mailto:${data?.settings?.developerContactEmail || "support@drmedex.com"}?subject=${encodeURIComponent(
                     `DR.MEDEX Integration Support${activeSupportIncident ? ` (${activeSupportIncident.incidentId})` : ""}`
                   )}`}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold"
                 >
-                  <Mail size={14} />
-                  <span>Contact Developer to Resolve</span>
+                  <Mail size={13} />
+                  <span>Contact Developer</span>
                 </a>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="border border-neutral-200 rounded-lg p-4 space-y-1">
-                  <div className="font-bold text-black">Configured Developer Email</div>
-                  <div className="text-[#2D5A4A] font-semibold">
-                    {data?.settings?.developerContactEmail || "support@drmedex.com"}
-                  </div>
-                </div>
-                <div className="border border-neutral-200 rounded-lg p-4 space-y-1">
-                  <div className="font-bold text-black">Developer Portfolio / Reference</div>
-                  <a
-                    href={data?.settings?.developerPortfolioUrl || "https://www.shivanshnarain.me/"}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[#2D5A4A] font-bold hover:underline"
-                  >
-                    {data?.settings?.developerPortfolioUrl || "https://www.shivanshnarain.me/"}
-                    <ExternalLink size={12} />
-                  </a>
-                </div>
-              </div>
-
-              {/* Error Report Reference + Diagnostic Export */}
-              <div className="border border-neutral-200 rounded-xl p-4 space-y-3 bg-neutral-50">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-xs text-black uppercase tracking-wider">
-                    Redacted Diagnostic Report Generator
-                  </strong>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={activeSupportIncident?.incidentId || ""}
-                      onChange={(e) => setSupportIncidentId(e.target.value)}
-                      aria-label="Select incident for support report"
-                      className="px-2.5 py-1.5 border border-neutral-300 rounded-lg text-xs bg-white"
-                    >
-                      {incidents.length === 0 ? (
-                        <option value="">No recorded incidents</option>
-                      ) : (
-                        incidents.map((inc) => (
-                          <option key={inc.incidentId} value={inc.incidentId}>
-                            {inc.incidentId} — {inc.providerName} ({inc.errorCode})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    {activeSupportIncident && (
-                      <button
-                        type="button"
-                        onClick={() => handleCopyDiagnosticBundle(activeSupportIncident)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-neutral-300 hover:border-[#2D5A4A] text-xs font-bold cursor-pointer"
-                      >
-                        {copiedId === activeSupportIncident.incidentId ? <Check size={12} /> : <Copy size={12} />}
-                        <span>
-                          {copiedId === activeSupportIncident.incidentId ? "Copied Report" : "Copy Safe Report"}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleExportIncidents("json")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-neutral-300 hover:border-[#2D5A4A] text-xs font-bold cursor-pointer"
-                    >
-                      <Download size={12} />
-                      <span>Download JSON</span>
-                    </button>
-                  </div>
-                </div>
-
-                {activeSupportIncident ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="bg-white border border-neutral-200 rounded-lg p-3 space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-neutral-500">
-                        Incident Reference &amp; Diagnostic Summary
-                      </span>
-                      <p className="font-mono text-[11px] text-black font-bold">
-                        {activeSupportIncident.incidentId} · {activeSupportIncident.errorCode}
-                      </p>
-                      <p className="text-neutral-800">{activeSupportIncident.message}</p>
-                    </div>
-                    <div className="bg-white border border-neutral-200 rounded-lg p-3 space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-[#2D5A4A]">
-                        Troubleshooting Next Action
-                      </span>
-                      <p className="text-black font-semibold">
-                        {activeSupportIncident.developerAction?.recommendedNextAction ||
-                          activeSupportIncident.suggestedResolution}
-                      </p>
-                      <p className="text-[11px] text-neutral-500">
-                        Access Scope: {activeSupportIncident.developerAction?.requiredAccess || "Credentials / Dashboard Access"}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#2D5A4A] font-semibold">
-                    Zero open incidents right now. All diagnostics are healthy.
-                  </p>
-                )}
-              </div>
             </div>
-          </div>
-        )}
 
-        {/* ================================================================ */}
-        {/* CLICKABLE INTEGRATION DETAIL VIEW MODAL (Sections A–F)           */}
-        {/* ================================================================ */}
-        {selectedIntegration && (
-          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-6">
-            <div className="bg-white border border-neutral-300 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-black">
-              <div
-                className="h-2 w-full shrink-0"
-                style={{ backgroundColor: getProviderColor(selectedIntegration.id).hex }}
-              />
-              <div className="p-4 sm:p-5 border-b border-neutral-200 flex items-start justify-between gap-3 bg-white">
-                <div className="flex items-start gap-3">
-                  <div
-                    className="p-2.5 rounded-xl border"
-                    style={{
-                      backgroundColor: getProviderColor(selectedIntegration.id).softBg,
-                      borderColor: getProviderColor(selectedIntegration.id).border
-                    }}
-                  >
-                    <ProviderIcon
-                      id={selectedIntegration.id}
-                      colorHex={getProviderColor(selectedIntegration.id).hex}
-                    />
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-lg font-extrabold text-black">{selectedIntegration.name}</h3>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                          STATUS_BADGE[selectedIntegration.statusCode]
-                        }`}
-                      >
-                        {selectedIntegration.statusLabel}
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-600 mt-0.5">
-                      {selectedIntegration.category} · Environment: <strong>{selectedIntegration.environment}</strong>
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedIntegrationId(null)}
-                  className="p-1.5 rounded-lg hover:bg-neutral-100 cursor-pointer"
-                  aria-label="Close integration details"
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 flex-1">
+                <label htmlFor="support-incident-select" className="font-bold text-black shrink-0">
+                  Incident:
+                </label>
+                <select
+                  id="support-incident-select"
+                  value={activeSupportIncident?.incidentId || ""}
+                  onChange={(e) => setSupportIncidentId(e.target.value)}
+                  className="flex-1 max-w-md px-3 py-2 border border-neutral-300 rounded-lg bg-white text-xs text-black"
                 >
-                  <X size={18} />
-                </button>
+                  {incidents.length === 0 ? (
+                    <option value="">No recorded incidents</option>
+                  ) : (
+                    incidents.map((inc) => (
+                      <option key={inc.incidentId} value={inc.incidentId}>
+                        {inc.incidentId} — {inc.providerName} ({inc.errorCode})
+                      </option>
+                    ))
+                  )}
+                </select>
               </div>
-
-              {/* Detail View Sub-Navigation (A–F) */}
-              <div className="px-4 py-2 bg-neutral-50 border-b border-neutral-200 overflow-x-auto shrink-0">
-                <div className="flex items-center gap-1 min-w-max">
-                  {[
-                    { key: "details" as DetailSubTabKey, label: "View Details", icon: FileText },
-                    { key: "errors" as DetailSubTabKey, label: `View Error Logs (${selectedIntegrationIncidents.length})`, icon: AlertTriangle },
-                    { key: "config" as DetailSubTabKey, label: "View Configuration Status", icon: Lock },
-                    { key: "usage" as DetailSubTabKey, label: "View Usage", icon: Gauge },
-                    { key: "maintenance" as DetailSubTabKey, label: "View Maintenance History", icon: Wrench },
-                    { key: "test" as DetailSubTabKey, label: "Test Connection", icon: Activity }
-                  ].map((st) => {
-                    const Icon = st.icon;
-                    const active = detailSubTab === st.key;
-                    return (
-                      <button
-                        key={st.key}
-                        type="button"
-                        onClick={() => setDetailSubTab(st.key)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                          active
-                            ? "bg-[#2D5A4A] text-white"
-                            : "text-neutral-700 hover:bg-neutral-200/70"
-                        }`}
-                      >
-                        <Icon size={13} />
-                        <span>{st.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Detail Body */}
-              <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
-                {/* A. View Details */}
-                {detailSubTab === "details" && (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Integration Purpose</span>
-                        <strong className="text-black mt-0.5 block">
-                          {selectedIntegration.purpose || selectedIntegration.description}
-                        </strong>
-                      </div>
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Connected Application Modules</span>
-                        <div className="flex flex-wrap gap-1.5 mt-1">
-                          {(selectedIntegration.connectedModules || [selectedIntegration.category]).map((mod) => (
-                            <span
-                              key={mod}
-                              className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200 font-semibold text-black text-[11px]"
-                            >
-                              {mod}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Last Successful Connection Check</span>
-                        <strong className="text-[#2D5A4A]">{fmtDate(selectedIntegration.lastSuccessAt)}</strong>
-                      </div>
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Last Failed Connection Check</span>
-                        <strong className={selectedIntegration.lastErrorAt ? "text-red-700" : "text-black"}>
-                          {fmtDate(selectedIntegration.lastErrorAt)}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3.5 space-y-1">
-                      <span className="text-[11px] font-bold uppercase text-neutral-500">
-                        Latest Response Info ({selectedIntegration.lastOperation || "Health Check"})
-                      </span>
-                      <p className="text-black font-medium">{selectedIntegration.message}</p>
-                      <div className="text-[11px] text-neutral-600 pt-1">
-                        Response latency: <strong>{selectedIntegration.latencyMs != null ? `${selectedIntegration.latencyMs} ms` : "Not measured"}</strong> · Checked: <strong>{fmtDate(selectedIntegration.checkedAt)}</strong>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-bold uppercase text-neutral-500">
-                        Recorded Historical Health Trend
-                      </div>
-                      {formatTrendChart(
-                        selectedIntegration.trendHistory,
-                        getProviderColor(selectedIntegration.id).hex
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* B. View Error Logs */}
-                {detailSubTab === "errors" && (
-                  <div className="space-y-3">
-                    {selectedIntegrationIncidents.length === 0 ? (
-                      <div className="border border-neutral-200 rounded-lg p-6 text-center text-neutral-600">
-                        No error incidents logged for {selectedIntegration.name}.
-                      </div>
-                    ) : (
-                      selectedIntegrationIncidents.map((inc) => (
-                        <div key={inc.incidentId} className="border border-neutral-200 rounded-xl p-3.5 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${severityBadgeClass(inc.severity)}`}>
-                                {normalizeSeverityLabel(inc.severity)}
-                              </span>
-                              <strong className="text-black">{inc.errorTitle}</strong>
-                              <span className="font-mono text-neutral-500">{inc.errorCode}</span>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-300 text-[10px] font-bold uppercase">
-                              {inc.status}
-                            </span>
-                          </div>
-                          <p className="text-neutral-800">{inc.message}</p>
-                          <div className="flex flex-wrap gap-4 text-[11px] text-neutral-600">
-                            <span>Timestamp: <strong className="text-black">{fmtDate(inc.latestOccurrenceAt)}</strong></span>
-                            <span>HTTP: <strong className="text-black">{inc.httpStatus || "—"}</strong></span>
-                            <span>Endpoint: <strong className="text-black">{inc.affectedOperation}</strong></span>
-                            <span>Module: <strong className="text-black">{inc.affectedFeature || inc.affectedOperation}</strong></span>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-
-                {/* C. View Configuration Status (Zero secrets exposed) */}
-                {detailSubTab === "config" && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Environment Mode</span>
-                        <strong className="text-black">{selectedIntegration.environment}</strong>
-                      </div>
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">API Endpoint</span>
-                        <strong className="font-mono text-black">{selectedIntegration.apiEndpoint || "Configured via environment"}</strong>
-                      </div>
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Authentication Configuration</span>
-                        <strong className="text-black">{selectedIntegration.authMethod || "Server-side Credentials"}</strong>
-                      </div>
-                      <div className="border border-neutral-200 rounded-lg p-3">
-                        <span className="text-neutral-500 block">Webhook Configuration Status</span>
-                        <strong className="text-black">
-                          {selectedIntegration.webhookSupported
-                            ? selectedIntegration.webhookConfigured
-                              ? "Configured & Secret Verified"
-                              : "Webhook Secret Missing"
-                            : "Not applicable for this provider"}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-neutral-600">
-                        <span>Environment Variables Presence (Values never transmitted or shown)</span>
-                        <span>Last validated: {fmtDate(selectedIntegration.checkedAt)}</span>
-                      </div>
-                      {selectedIntegration.envVars.map((env) => (
-                        <div
-                          key={env.name}
-                          className="flex items-center justify-between border border-neutral-200 rounded-lg px-3 py-2"
-                        >
-                          <span className="font-mono font-bold text-black">{env.name}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              env.present ? "bg-[#F3F8EE] text-[#2D5A4A]" : "bg-red-50 text-red-700"
-                            }`}
-                          >
-                            {env.present ? "Configured" : "Missing"}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* D. View Usage (Honest provider metrics, never fabricated quotas) */}
-                {detailSubTab === "usage" && (
-                  <div className="space-y-3">
-                    {!selectedIntegration.quota?.available ? (
-                      <div className="border border-neutral-200 rounded-lg p-5 space-y-1.5 bg-neutral-50">
-                        <strong className="text-black">Provider Usage &amp; Quota</strong>
-                        <p className="text-neutral-700">
-                          Not available from provider (this provider API does not expose live billing/quota counters via server SDK).
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        <div className="border border-neutral-200 rounded-lg p-3">
-                          <span className="text-neutral-500 block">Plan / Utilization</span>
-                          <strong className="text-black">
-                            {selectedIntegration.quota.plan || "Active"} ·{" "}
-                            {selectedIntegration.quota.usedPercent != null
-                              ? `${selectedIntegration.quota.usedPercent}%`
-                              : "Not available from provider"}
-                          </strong>
-                        </div>
-                        <div className="border border-neutral-200 rounded-lg p-3">
-                          <span className="text-neutral-500 block">Storage Used</span>
-                          <strong className="text-black">
-                            {selectedIntegration.quota.storageMb != null
-                              ? `${selectedIntegration.quota.storageMb} MB`
-                              : "Not available from provider"}
-                          </strong>
-                        </div>
-                        <div className="border border-neutral-200 rounded-lg p-3">
-                          <span className="text-neutral-500 block">Bandwidth Used</span>
-                          <strong className="text-black">
-                            {selectedIntegration.quota.bandwidthMb != null
-                              ? `${selectedIntegration.quota.bandwidthMb} MB`
-                              : "Not available from provider"}
-                          </strong>
-                        </div>
-                        <div className="border border-neutral-200 rounded-lg p-3">
-                          <span className="text-neutral-500 block">Transformations / Requests</span>
-                          <strong className="text-black">
-                            {selectedIntegration.quota.transformationsUsed != null
-                              ? selectedIntegration.quota.transformationsUsed
-                              : selectedIntegration.quota.collections != null
-                              ? `${selectedIntegration.quota.collections} collections (${selectedIntegration.quota.objects ?? 0} docs)`
-                              : "Not available from provider"}
-                          </strong>
-                        </div>
-                        <div className="border border-neutral-200 rounded-lg p-3">
-                          <span className="text-neutral-500 block">Credits / Limit</span>
-                          <strong className="text-black">
-                            {selectedIntegration.quota.used != null && selectedIntegration.quota.limit != null
-                              ? `${selectedIntegration.quota.used} / ${selectedIntegration.quota.limit}`
-                              : "Not available from provider"}
-                          </strong>
-                        </div>
-                        <div className="border border-neutral-200 rounded-lg p-3">
-                          <span className="text-neutral-500 block">Stored Asset / DB Summary</span>
-                          <strong className="text-black">
-                            {selectedIntegration.quota.resourcesCount != null
-                              ? `${selectedIntegration.quota.resourcesCount} resources`
-                              : selectedIntegration.quota.dataMb != null
-                              ? `${selectedIntegration.quota.dataMb} MB data`
-                              : selectedIntegration.quota.label || "Not available from provider"}
-                          </strong>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* E. View Maintenance History */}
-                {detailSubTab === "maintenance" && (
-                  <div className="space-y-3">
-                    <div className="border border-neutral-200 rounded-lg p-3.5 space-y-1">
-                      <strong className="text-black">Expiry &amp; Maintenance Notice</strong>
-                      <p className="text-neutral-800">
-                        {selectedIntegration.expiry?.label || selectedIntegration.maintenanceWarning || "No active maintenance or expiry warnings."}
-                      </p>
-                    </div>
-                    {(selectedIntegration.recoveryAttempts || []).length > 0 && (
-                      <div className="border border-neutral-200 rounded-lg p-3.5 space-y-1.5">
-                        <strong className="text-black">Recovery Attempts</strong>
-                        <ul className="list-disc pl-4 space-y-1 text-neutral-800">
-                          {selectedIntegration.recoveryAttempts!.map((a, idx) => (
-                            <li key={idx}>{a}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    <div className="border border-neutral-200 rounded-lg p-3.5 space-y-1.5">
-                      <strong className="text-black">Recent Probe History ({selectedIntegration.trendHistory?.length || 0} recorded runs)</strong>
-                      {!selectedIntegration.trendHistory?.length ? (
-                        <p className="text-neutral-600">No historical probe runs recorded yet.</p>
-                      ) : (
-                        <div className="space-y-1">
-                          {[...selectedIntegration.trendHistory].reverse().slice(0, 8).map((pt, i) => (
-                            <div key={i} className="flex items-center justify-between border-b border-neutral-100 py-1 text-[11px]">
-                              <span>{fmtDate(pt.checkedAt)} ({pt.trigger || "check"})</span>
-                              <span className="font-mono font-bold">
-                                {pt.statusCode} {pt.latencyMs != null ? `· ${pt.latencyMs} ms` : ""}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* F. Dedicated Safe Test Connection Tab */}
-                {detailSubTab === "test" && (
-                  <div className="space-y-4">
-                    <div className="border border-neutral-200 rounded-xl p-4 bg-neutral-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <strong className="text-black block">Safe Non-Destructive Connection Probe</strong>
-                        <p className="text-neutral-600 mt-0.5">
-                          Executes a read-only credential and endpoint check without creating payments, orders, shipments, or customer mutations.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleTestSingle(selectedIntegration.id)}
-                        disabled={testingProviderId === selectedIntegration.id}
-                        className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        {testingProviderId === selectedIntegration.id ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : (
-                          <Activity size={14} />
-                        )}
-                        <span>
-                          {testingProviderId === selectedIntegration.id ? "Testing Connection..." : "Run Test Connection"}
-                        </span>
-                      </button>
-                    </div>
-
-                    {liveTestResult && liveTestResult.providerId === selectedIntegration.id && (
-                      <div
-                        className={`border rounded-xl p-4 space-y-2 ${
-                          liveTestResult.success
-                            ? "bg-[#F3F8EE] border-[#7AA05A]"
-                            : "bg-red-50 border-red-300"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <strong className="text-black">Result: {liveTestResult.statusLabel}</strong>
-                          <span className="font-mono font-bold">
-                            {liveTestResult.latencyMs != null ? `${liveTestResult.latencyMs} ms` : "—"}
-                          </span>
-                        </div>
-                        <p>{liveTestResult.message}</p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-neutral-700 pt-1">
-                          <span>Started: <strong>{fmtDate(liveTestResult.startedAt)}</strong></span>
-                          <span>Completed: <strong>{fmtDate(liveTestResult.completedAt)}</strong></span>
-                        </div>
-                        {liveTestResult.errorDetails && (
-                          <div className="text-[11px] text-red-800 font-semibold">
-                            Error details: {liveTestResult.errorDetails}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+              {data?.settings?.developerPortfolioUrl && (
+                <a
+                  href={data.settings.developerPortfolioUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#2D5A4A] hover:underline"
+                >
+                  <span>{data.settings.developerPortfolioUrl}</span>
+                  <ExternalLink size={12} />
+                </a>
+              )}
             </div>
-          </div>
-        )}
 
-        {/* INCIDENT INSPECT MODAL */}
-        {selectedIncident && (
-          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-            <div className="bg-white border border-neutral-300 rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-5 space-y-4 shadow-2xl text-black">
-              <div className="flex items-start justify-between gap-3 border-b border-neutral-200 pb-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${severityBadgeClass(selectedIncident.severity)}`}>
-                      {normalizeSeverityLabel(selectedIncident.severity)}
-                    </span>
-                    <span className="text-xs font-mono text-neutral-500">{selectedIncident.incidentId}</span>
+            <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 font-mono text-xs space-y-2 text-neutral-200 overflow-x-auto">
+              {activeSupportIncident ? (
+                <>
+                  <div className="text-neutral-400">
+                    # Redacted Diagnostic Bundle ({activeSupportIncident.incidentId})
                   </div>
-                  <h3 className="mt-1 text-base font-extrabold text-black">
-                    {selectedIncident.providerName} — {selectedIncident.errorTitle}
-                  </h3>
+                  <div className="text-red-400 font-bold">
+                    ERROR [{activeSupportIncident.errorCode}]: {activeSupportIncident.message}
+                  </div>
+                  <div className="text-amber-400">
+                    WARNING: Affected module = {activeSupportIncident.affectedFeature || activeSupportIncident.affectedOperation} · Severity = {normalizeSeverityLabel(activeSupportIncident.severity)}
+                  </div>
+                  <div className="text-emerald-400">
+                    NEXT ACTION: {activeSupportIncident.developerAction?.recommendedNextAction || activeSupportIncident.suggestedResolution}
+                  </div>
+                  <pre className="text-neutral-400 text-[11px] pt-2 border-t border-neutral-800 whitespace-pre-wrap break-all">
+                    {JSON.stringify(buildSafeSupportBundle(activeSupportIncident), null, 2)}
+                  </pre>
+                </>
+              ) : (
+                <div className="text-emerald-400">
+                  [OK] Zero active incidents. All diagnostic checks healthy.
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedIncident(null)}
-                  className="p-1 rounded-lg hover:bg-neutral-100 cursor-pointer"
-                  aria-label="Close incident modal"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div className="border border-neutral-200 rounded-lg p-3">
-                  <span className="text-neutral-500 block">Application Module</span>
-                  <strong>{selectedIncident.affectedFeature || selectedIncident.affectedOperation}</strong>
-                </div>
-                <div className="border border-neutral-200 rounded-lg p-3">
-                  <span className="text-neutral-500 block">Correlation ID</span>
-                  <strong className="font-mono">{selectedIncident.correlationId || "—"}</strong>
-                </div>
-                <div className="border border-neutral-200 rounded-lg p-3">
-                  <span className="text-neutral-500 block">HTTP Status / Code</span>
-                  <strong>
-                    {selectedIncident.httpStatus ? `HTTP ${selectedIncident.httpStatus} · ` : ""}
-                    {selectedIncident.errorCode}
-                  </strong>
-                </div>
-                <div className="border border-neutral-200 rounded-lg p-3">
-                  <span className="text-neutral-500 block">Occurrences &amp; Window</span>
-                  <strong>
-                    {selectedIncident.occurrences}× ({fmtDate(selectedIncident.firstSeenAt)} → {fmtDate(selectedIncident.latestOccurrenceAt)})
-                  </strong>
-                </div>
-              </div>
-
-              <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3 text-xs space-y-1">
-                <strong className="text-black">Safe Diagnostic Message</strong>
-                <p className="text-neutral-800">{selectedIncident.message}</p>
-              </div>
-
-              <div className="border border-neutral-200 rounded-lg p-3 text-xs space-y-1">
-                <strong className="text-black">Retry History &amp; Verification Result</strong>
-                <ul className="list-disc pl-4 space-y-0.5 text-neutral-800">
-                  {(selectedIncident.recoveryAttempts || ["Safe diagnostic probe recorded"]).map((r, i) => (
-                    <li key={i}>{r}</li>
-                  ))}
-                </ul>
-                {selectedIncident.verificationResult && (
-                  <p className="pt-1 font-semibold text-[#2D5A4A]">
-                    Verification: {selectedIncident.verificationResult}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-neutral-200">
-                <button
-                  type="button"
-                  onClick={() => handleVerifyIncident(selectedIncident)}
-                  disabled={verifyingIncidentId === selectedIncident.incidentId}
-                  className="px-3 py-1.5 rounded-lg border border-neutral-300 text-xs font-bold cursor-pointer"
-                >
-                  {verifyingIncidentId === selectedIncident.incidentId ? "Verifying..." : "Verify"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopyDiagnosticBundle(selectedIncident)}
-                  className="px-3 py-1.5 rounded-lg border border-neutral-300 text-xs font-bold cursor-pointer"
-                >
-                  Copy Safe Report
-                </button>
-                {selectedIncident.status !== "resolved" && (
-                  <button
-                    type="button"
-                    onClick={() => handleIncidentAction(selectedIncident.incidentId, "resolved")}
-                    disabled={resolvingIncidentId === selectedIncident.incidentId}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#2D5A4A] hover:bg-[#23473A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                  >
-                    {resolvingIncidentId === selectedIncident.incidentId ? "Verifying Live..." : "Verify & Resolve"}
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
         )}

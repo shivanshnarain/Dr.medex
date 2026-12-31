@@ -37,10 +37,10 @@ const AUDIT_COLLECTION = "admin_audit_logs";
 
 const STATUS_LABELS = {
   GREEN: "Operational",
-  YELLOW: "Degraded / Warning",
+  YELLOW: "Degraded",
   RED: "Critical Failure",
   GREY: "Not Configured",
-  BLUE: "Maintenance / Migration"
+  BLUE: "Maintenance"
 };
 
 const DEFAULT_SETTINGS = {
@@ -199,64 +199,18 @@ function checkTlsCertificate(hostname, port = 443, timeoutMs = 6000) {
   });
 }
 
+function normalizeProviderIdAlias(providerId) {
+  const id = String(providerId || "").trim().toLowerCase();
+  if (id === "firebase") return "firebase_global";
+  return id;
+}
+
 function getProviderDefinitions() {
   return [
     {
-      id: "cloudinary",
-      name: "Cloudinary",
-      category: "Media & CDN",
-      envVars: ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"],
-      environment: "Production",
-      description: "Product gallery image optimization, delivery CDN, and storage management.",
-      purpose: "Product image storage, WebP optimization, and global CDN asset delivery.",
-      connectedModules: ["Admin Products", "Storage Management", "Public Storefront"],
-      apiEndpoint: "https://api.cloudinary.com/v1_1",
-      authMethod: "API Key + API Secret (Basic Auth)",
-      webhookSupported: false
-    },
-    {
-      id: "mongodb",
-      name: "MongoDB Atlas",
-      category: "Database",
-      envVars: ["MONGODB_URI", "MONGODB_DB"],
-      environment: "Production",
-      description: "Primary transactional database for products, orders, profiles, and monitoring logs.",
-      purpose: "Authoritative transactional store for catalogue products, customer orders, profiles, and integration incidents.",
-      connectedModules: ["Product Catalogue", "Checkout & Orders", "Customer Profiles", "API & Integration Center"],
-      apiEndpoint: "MongoDB Atlas Cluster (MONGODB_URI)",
-      authMethod: "SCRAM URI Authentication",
-      webhookSupported: false
-    },
-    {
-      id: "gemini",
-      name: "Google Gemini AI",
-      category: "AI & Vision",
-      envVars: ["GEMINI_API_KEY", "GEMINI_PROJECT_NAME"],
-      environment: "Production",
-      description: "Multimodal equipment identification and clinical review assistant.",
-      purpose: "Multimodal product identity assistance and grounded clinical customer review drafting.",
-      connectedModules: ["Product Editor AI", "Customer Review AI Assist"],
-      apiEndpoint: "https://generativelanguage.googleapis.com/v1beta",
-      authMethod: "x-goog-api-key Header",
-      webhookSupported: false
-    },
-    {
-      id: "firebase",
-      name: "Firebase Auth & Firestore",
-      category: "Auth & Reviews",
-      envVars: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY", "VITE_FIREBASE_API_KEY", "VITE_FIREBASE_PROJECT_ID"],
-      environment: "Production",
-      description: "Cloud Firestore customer reviews and scheduled customer Auth migration target (20 Nov 2027).",
-      purpose: "Verified customer product reviews in Firestore and target customer authentication platform for November 2027 cutover.",
-      connectedModules: ["Product Reviews (Firestore)", "Auth Migration Readiness"],
-      apiEndpoint: "Firestore & Firebase Identity Toolkit",
-      authMethod: "Service Account Admin SDK + Client Web Config",
-      webhookSupported: false
-    },
-    {
       id: "supabase",
       name: "Supabase",
-      category: "Customer Auth & Recovery",
+      category: "Authentication & Recovery",
       envVars: [
         "SUPABASE_URL",
         "VITE_SUPABASE_URL",
@@ -268,129 +222,153 @@ function getProviderDefinitions() {
         "SUPABASE_SERVICE_ROLE_KEY"
       ],
       environment: "Production",
-      description: "Active customer sign-in and password recovery until scheduled Firebase cutover.",
-      purpose: "Customer authentication, email/password sign-in, and password reset dispatch prior to cutover.",
+      description: "Customer sign-in and password recovery until scheduled Firebase cutover.",
+      purpose: "Authentication & Recovery",
       connectedModules: ["Customer Sign-In", "Forgot Password", "Reset Password"],
       apiEndpoint: cleanEnv(process.env.SUPABASE_URL) || "Not configured",
       authMethod: "Publishable / Anon Key + Service Role Key",
+      callbackConfig: "https://drmedex.vercel.app/account/reset-password",
+      webhookSupported: false
+    },
+    {
+      id: "vercel_github",
+      name: "Vercel & GitHub",
+      category: "Hosting & Deployment",
+      envVars: ["VERCEL_ENV", "VERCEL_GIT_COMMIT_SHA", "VERCEL_URL"],
+      environment: cleanEnv(process.env.VERCEL_ENV) || "Production",
+      description: "Hosting availability, SSL certificate expiry, GitHub commit sync, and daily cron.",
+      purpose: "Hosting and Deployment",
+      connectedModules: ["Production Storefront & API", "Daily Integration Cron"],
+      apiEndpoint: "https://drmedex.vercel.app & https://api.github.com",
+      authMethod: "GitHub Repository / Vercel Edge Runtime",
+      callbackConfig: "https://drmedex.vercel.app/api/cron/cleanup-activity",
+      webhookSupported: true
+    },
+    {
+      id: "firebase_auth",
+      name: "Firebase Authentication",
+      category: "Customer Authentication",
+      envVars: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY", "VITE_FIREBASE_API_KEY", "VITE_FIREBASE_PROJECT_ID"],
+      environment: "Production",
+      description: "Target customer Identity Toolkit & password reset platform for scheduled 20 Nov 2027 cutover.",
+      purpose: "Customer Authentication",
+      connectedModules: ["Customer Sign-In Cutover", "Auth Migration Readiness"],
+      apiEndpoint: "https://identitytoolkit.googleapis.com/v1",
+      authMethod: "Firebase Admin Auth SDK + Client API Key",
+      callbackConfig: "https://drmedex.vercel.app/account/reset-password",
+      webhookSupported: false
+    },
+    {
+      id: "firebase_global",
+      name: "Firebase Global",
+      category: "Firebase Services",
+      envVars: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY"],
+      environment: "Production",
+      description: "Firebase Admin SDK & Cloud Firestore database powering verified customer product reviews.",
+      purpose: "Firebase Services",
+      connectedModules: ["Product Reviews (Firestore)", "Admin Review Moderation"],
+      apiEndpoint: "https://firestore.googleapis.com/v1",
+      authMethod: "Service Account Admin SDK",
+      callbackConfig: null,
+      webhookSupported: false
+    },
+    {
+      id: "dhl",
+      name: "DHL",
+      category: "International Shipping",
+      envVars: ["DHL_API_KEY", "DHL_API_SECRET", "DHL_ACCOUNT_NUMBER"],
+      environment: "Not Configured",
+      description: "Reserved MyDHL Express international shipping slot (carrier labels referenced in metadata only).",
+      purpose: "International Shipping",
+      connectedModules: ["Track Order Display Labels"],
+      apiEndpoint: "Not configured",
+      authMethod: "MyDHL API Key + Secret",
+      callbackConfig: null,
+      webhookSupported: false
+    },
+    {
+      id: "cloudinary",
+      name: "Cloudinary",
+      category: "Product Image Storage",
+      envVars: ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"],
+      environment: "Production",
+      description: "Product gallery image optimization, delivery CDN, and verified asset storage management.",
+      purpose: "Product Image Storage",
+      connectedModules: ["Admin Products", "Storage Management", "Public Storefront"],
+      apiEndpoint: "https://api.cloudinary.com/v1_1",
+      authMethod: "API Key + API Secret (Basic Auth)",
+      callbackConfig: null,
+      webhookSupported: false
+    },
+    {
+      id: "mongodb",
+      name: "MongoDB Atlas",
+      category: "Database",
+      envVars: ["MONGODB_URI", "MONGODB_DB"],
+      environment: "Production",
+      description: "Authoritative transactional store for products, orders, customer profiles, and monitoring logs.",
+      purpose: "Database",
+      connectedModules: ["Product Catalogue", "Checkout & Orders", "Customer Profiles", "API & Integration Center"],
+      apiEndpoint: "MongoDB Atlas Cluster (MONGODB_URI)",
+      authMethod: "SCRAM URI Authentication",
+      callbackConfig: null,
+      webhookSupported: false
+    },
+    {
+      id: "gemini",
+      name: "Google Gemini AI",
+      category: "AI Services",
+      envVars: ["GEMINI_API_KEY", "GEMINI_PROJECT_NAME"],
+      environment: "Production",
+      description: "Multimodal equipment identification and clinical review assistant.",
+      purpose: "AI Services",
+      connectedModules: ["Product Editor AI", "Customer Review AI Assist"],
+      apiEndpoint: "https://generativelanguage.googleapis.com/v1beta",
+      authMethod: "x-goog-api-key Header",
+      callbackConfig: null,
       webhookSupported: false
     },
     {
       id: "cloudflare",
-      name: "Cloudflare Workers AI & Edge",
-      category: "AI & Edge Security",
+      name: "Cloudflare",
+      category: "DNS and Security",
       envVars: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_AI_MODEL"],
       environment: "Production",
-      description: "Workers AI review generation plus domain DNS/TLS edge reachability monitoring.",
-      purpose: "Fallback serverless AI inference and edge TLS certificate verification.",
+      description: "Edge DNS/TLS reachability monitoring and Workers AI fallback inference.",
+      purpose: "DNS and Security",
       connectedModules: ["Review AI Assist Fallback", "Edge TLS Monitoring"],
       apiEndpoint: "https://api.cloudflare.com/client/v4",
       authMethod: "Bearer API Token",
+      callbackConfig: null,
       webhookSupported: false
     },
     {
       id: "razorpay",
       name: "Razorpay",
-      category: "Payment Gateway",
+      category: "Payments",
       envVars: ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_MODE"],
       environment: cleanEnv(process.env.RAZORPAY_MODE).toLowerCase() === "live" ? "Production" : "Sandbox / Test",
-      description: "INR cards, UPI, PhonePe, Paytm, Google Pay, and webhook verification.",
-      purpose: "Indian domestic INR checkout orders, HMAC signature verification, and payment webhooks.",
+      description: "Indian domestic INR checkout orders, HMAC signature verification, and payment webhooks.",
+      purpose: "Payments",
       connectedModules: ["Checkout (India / INR)", "Order Confirmation", "Razorpay Webhook"],
       apiEndpoint: "https://api.razorpay.com/v1",
       authMethod: "Key ID + Key Secret (Basic Auth)",
+      callbackConfig: "https://drmedex.vercel.app/api/razorpay/webhook",
       webhookSupported: true
     },
     {
       id: "paypal",
-      name: "PayPal Commerce",
-      category: "Payment Gateway",
+      name: "PayPal",
+      category: "International Payments",
       envVars: ["PAYPAL_MODE", "PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID"],
       environment: paypalService.getMode() === "live" ? "Production" : "Sandbox",
-      description: "International multi-currency checkout orders, captures, and webhooks.",
-      purpose: "International multi-currency Express Checkout order creation, capture, and webhook verification.",
+      description: "International multi-currency Express Checkout order creation, capture, and webhooks.",
+      purpose: "International Payments",
       connectedModules: ["Checkout (International)", "Order Capture", "PayPal Webhook"],
       apiEndpoint: paypalService.getMode() === "live" ? "https://api-m.paypal.com/v2" : "https://api-m.sandbox.paypal.com/v2",
       authMethod: "OAuth2 Client Credentials",
+      callbackConfig: "https://drmedex.vercel.app/api/paypal/webhook",
       webhookSupported: true
-    },
-    {
-      id: "shipglobal",
-      name: "ShipGlobal",
-      category: "Shipping & Logistics",
-      envVars: ["SHIPGLOBAL_BASE_URL", "SHIPGLOBAL_USERNAME", "SHIPGLOBAL_PASSWORD", "SHIPGLOBAL_ENV"],
-      environment: cleanEnv(process.env.SHIPGLOBAL_ENV).toLowerCase() === "production" ? "Production" : "Sandbox",
-      description: "International cross-border shipping integration (staged on feat/shipglobal-sandbox).",
-      purpose: "International air freight rate calculation, shipment creation, labels, and tracking.",
-      connectedModules: ["Shipping Rate Quote", "Air Freight Logistics"],
-      apiEndpoint: cleanEnv(process.env.SHIPGLOBAL_BASE_URL) || "Not configured",
-      authMethod: "Username + Password Headers",
-      webhookSupported: false
-    },
-    {
-      id: "shiprocket",
-      name: "Shiprocket",
-      category: "Shipping & Logistics",
-      envVars: ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD", "SHIPROCKET_API_TOKEN"],
-      environment: "Production",
-      description: "Courier AWB & tracking module implemented in server/services/shiprocketService.js.",
-      purpose: "Domestic courier dispatch, AWB generation, and shipment status tracking.",
-      connectedModules: ["Admin Orders Fulfillment", "Order Tracking"],
-      apiEndpoint: "https://apiv2.shiprocket.in/v1/external",
-      authMethod: "Email + Password / Bearer Token",
-      webhookSupported: false
-    },
-    {
-      id: "dhl",
-      name: "DHL Express / MyDHL API",
-      category: "Shipping & Logistics",
-      envVars: ["DHL_API_KEY", "DHL_API_SECRET", "DHL_ACCOUNT_NUMBER"],
-      environment: "Not Configured",
-      description: "No live MyDHL API client in codebase; only carrier display references in product metadata.",
-      purpose: "Reserved international express courier API slot (currently carrier reference only).",
-      connectedModules: ["Track Order Display Labels"],
-      apiEndpoint: "Not configured",
-      authMethod: "MyDHL API Key + Secret",
-      webhookSupported: false
-    },
-    {
-      id: "email_smtp",
-      name: "Email / SMTP Provider",
-      category: "Transactional Email",
-      envVars: ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "RESEND_API_KEY", "SENDGRID_API_KEY"],
-      environment: "Production",
-      description: "Direct SMTP / Resend / SendGrid fallback transport for recovery and security alerts.",
-      purpose: "Order invoices, password recovery fallback emails, and security alerts.",
-      connectedModules: ["Order Invoices", "Password Recovery", "Notification Emails"],
-      apiEndpoint: cleanEnv(process.env.SMTP_HOST) || (cleanEnv(process.env.RESEND_API_KEY) ? "https://api.resend.com" : "Not configured"),
-      authMethod: "SMTP Auth / Provider API Key",
-      webhookSupported: false
-    },
-    {
-      id: "vercel_github",
-      name: "Vercel & GitHub Deployment",
-      category: "Hosting & CI/CD",
-      envVars: ["VERCEL_ENV", "VERCEL_GIT_COMMIT_SHA", "VERCEL_URL"],
-      environment: cleanEnv(process.env.VERCEL_ENV) || "Production",
-      description: "Hosting availability, SSL certificate expiry, GitHub commit sync, and daily cron.",
-      purpose: "Serverless frontend/API hosting, SSL certificate monitoring, repository CI, and scheduled cron execution.",
-      connectedModules: ["Production Storefront & API", "Daily Integration Cron"],
-      apiEndpoint: "https://drmedex.vercel.app & https://api.github.com",
-      authMethod: "GitHub Repository / Vercel Edge Runtime",
-      webhookSupported: true
-    },
-    {
-      id: "web_push",
-      name: "Web Push Notifications (VAPID)",
-      category: "Notifications",
-      envVars: ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"],
-      environment: "Production",
-      description: "W3C VAPID browser push broadcasts and order status alerts.",
-      purpose: "Web Push browser subscriptions and administrator campaign broadcasts.",
-      connectedModules: ["Push Subscriptions", "Admin Notifications"],
-      apiEndpoint: "W3C Web Push Protocol",
-      authMethod: "VAPID ECDSA Key Pair",
-      webhookSupported: false
     }
   ];
 }
@@ -539,9 +517,10 @@ class IntegrationMonitorService {
     );
   }
 
-  async _runSingleCheckRaw(providerId, settings) {
+  async _runSingleCheckRaw(rawProviderId, settings) {
+    const providerId = normalizeProviderIdAlias(rawProviderId);
     const def = getProviderDefinitions().find((p) => p.id === providerId);
-    if (!def) throw new Error(`Unknown integration provider: ${providerId}`);
+    if (!def) throw new Error(`Unknown integration provider: ${rawProviderId}`);
 
     const nowIso = new Date().toISOString();
     const envFlags = getEnvVarStatus(def.envVars);
@@ -558,6 +537,7 @@ class IntegrationMonitorService {
       connectedModules: def.connectedModules || [],
       apiEndpoint: def.apiEndpoint || "Not configured",
       authMethod: def.authMethod || "Environment Credentials",
+      callbackConfig: def.callbackConfig || null,
       webhookSupported: Boolean(def.webhookSupported),
       webhookConfigured:
         def.id === "razorpay"
@@ -608,17 +588,24 @@ class IntegrationMonitorService {
             };
           }
           const pct = usage.credits?.usedPercent ?? 0;
+          const usedCredits = usage.credits?.usage ?? null;
+          const limitCredits = usage.credits?.limit ?? null;
+          const remainingCredits = usedCredits !== null && limitCredits !== null
+            ? Number(Math.max(0, limitCredits - usedCredits).toFixed(2))
+            : null;
           base.quota = {
             available: true,
             plan: usage.plan || "Free",
-            used: usage.credits?.usage ?? null,
-            limit: usage.credits?.limit ?? null,
+            used: usedCredits,
+            limit: limitCredits,
+            remaining: remainingCredits,
             usedPercent: pct,
             storageMb: usage.storage?.mb ?? null,
             bandwidthMb: usage.bandwidth?.mb ?? null,
             transformationsUsed: usage.transformations?.usage ?? null,
             resourcesCount: usage.resources ?? usage.derived_resources ?? null,
-            label: `${pct}% of ${usage.credits?.limit ?? 25} credits (${usage.storage?.mb ?? 0} MB stored)`
+            updatedAt: nowIso,
+            label: `${pct}% of ${limitCredits ?? 25} credits (${usage.storage?.mb ?? 0} MB stored)`
           };
           if (pct >= settings.quotaWarningPercent) {
             return {
@@ -656,12 +643,17 @@ class IntegrationMonitorService {
           base.quota = dataMb !== null
             ? {
                 available: true,
+                plan: "MongoDB Atlas Cluster",
                 usedPercent: Number(((storageMb / 512) * 100).toFixed(1)),
+                used: storageMb,
+                limit: 512,
+                remaining: Number(Math.max(0, 512 - storageMb).toFixed(2)),
                 storageMb,
                 dataMb,
                 collections: stats.collections || 0,
                 objects: stats.objects || 0,
-                label: `${storageMb} MB storage / ~512 MB M0 Free reference (${stats.collections || 0} collections)`
+                updatedAt: nowIso,
+                label: `${storageMb} MB storage / ~512 MB M0 reference (${stats.collections || 0} collections)`
               }
             : base.quota;
           return {
@@ -719,11 +711,48 @@ class IntegrationMonitorService {
           };
         }
 
-        case "firebase": {
+        case "firebase_auth": {
           const t0 = Date.now();
           const probe = await authMigrationService.probeFirebaseServices(true);
           base.latencyMs = Date.now() - t0;
-          base.lastOperation = "Firestore reviews limit(1) + Auth listUsers()";
+          base.lastOperation = "Firebase Auth Identity Toolkit listUsers()";
+          if (!probe.adminInitialized) {
+            return {
+              ...base,
+              statusCode: "RED",
+              statusLabel: STATUS_LABELS.RED,
+              errorCode: "FIREBASE_ADMIN_UNINITIALIZED",
+              errorTitle: "Firebase Admin SDK Initialization Failed",
+              message: redactSecrets(probe.firestoreError || "Unable to initialize Firebase Admin SDK for Auth."),
+              suggestedResolution: "Verify FIREBASE_SERVICE_ACCOUNT_KEY and FIREBASE_PROJECT_ID.",
+              requiresDeveloperIntervention: true
+            };
+          }
+          if (!probe.authEnabled) {
+            return {
+              ...base,
+              statusCode: "BLUE",
+              statusLabel: STATUS_LABELS.BLUE,
+              errorCode: probe.authCode || "auth/configuration-not-found",
+              errorTitle: "Firebase Authentication Pending Enablement",
+              message: redactSecrets(probe.authError || "Email/Password Auth is not enabled in Firebase Console prior to 20 Nov 2027 cutover."),
+              maintenanceWarning: `Scheduled cutover target: ${settings.supabaseMigrationTargetDate}`,
+              suggestedResolution: "In Firebase Console → Authentication → Get Started → enable Email/Password sign-in & Authorized Domains."
+            };
+          }
+          return {
+            ...base,
+            statusCode: "GREEN",
+            statusLabel: STATUS_LABELS.GREEN,
+            message: `Firebase Authentication active (client env ${probe.clientEnvConfigured ? "configured" : "partial"}, Node ${probe.nodeVersion}).`
+          };
+        }
+
+        case "firebase_global": {
+          const t0 = Date.now();
+          const probe = await authMigrationService.probeFirebaseServices(true);
+          base.latencyMs = Date.now() - t0;
+          base.lastOperation = "Firestore reviews.limit(1) & Admin SDK check";
           if (!probe.adminInitialized || !probe.firestoreConnected) {
             return {
               ...base,
@@ -736,23 +765,11 @@ class IntegrationMonitorService {
               requiresDeveloperIntervention: true
             };
           }
-          if (!probe.authEnabled) {
-            return {
-              ...base,
-              statusCode: "BLUE",
-              statusLabel: STATUS_LABELS.BLUE,
-              errorCode: probe.authCode || "auth/configuration-not-found",
-              errorTitle: "Firebase Auth Not Enabled (Pre-Migration)",
-              message: `Firestore reviews active (${probe.firestoreReviewsSample} doc sampled). ${probe.authError || "Enable Email/Password Auth in Firebase Console before 20 Nov 2027 cutover."}`,
-              maintenanceWarning: `Migration target: ${settings.supabaseMigrationTargetDate}`,
-              suggestedResolution: "In Firebase Console → Authentication → Get Started → enable Email/Password sign-in & verify Authorized Domains."
-            };
-          }
           return {
             ...base,
             statusCode: "GREEN",
             statusLabel: STATUS_LABELS.GREEN,
-            message: `Firestore reviews active & Firebase Auth enabled (Node ${probe.nodeVersion}).`
+            message: `Firebase Project (${probe.projectId || "drmedex"}) & Cloud Firestore reviews active (${probe.firestoreReviewsSample} doc sampled).`
           };
         }
 
@@ -1200,7 +1217,8 @@ class IntegrationMonitorService {
   /**
    * Run health check with safe bounded exponential-backoff retry for transient errors.
    */
-  async checkProvider(providerId, { trigger = "manual", triggeredBy = "Admin" } = {}) {
+  async checkProvider(rawProviderId, { trigger = "manual", triggeredBy = "Admin" } = {}) {
+    const providerId = normalizeProviderIdAlias(rawProviderId);
     const settings = await this.getSettings();
     let result = await this._runSingleCheckRaw(providerId, settings);
     const attemptedActions = [`Initial ${result.verificationType || "read-only"} check on ${result.lastOperation || providerId}`];
@@ -1318,7 +1336,7 @@ class IntegrationMonitorService {
    * Ensures technical diagnostics are recorded centrally while customer UI sees only safe messages.
    */
   async recordRuntimeIncident({
-    providerId = "vercel_github",
+    providerId: rawProviderId = "vercel_github",
     affectedFeature = "Customer API",
     severity = "critical",
     errorTitle = "Service Failure",
@@ -1331,6 +1349,10 @@ class IntegrationMonitorService {
     environment = cleanEnv(process.env.VERCEL_ENV) || "Production",
     attemptedActions = []
   } = {}) {
+    const providerId =
+      rawProviderId === "firebase" && /auth|sign|login|reset/i.test(String(affectedFeature))
+        ? "firebase_auth"
+        : normalizeProviderIdAlias(rawProviderId);
     const def = getProviderDefinitions().find((p) => p.id === providerId);
     const now = new Date().toISOString();
     const resItem = {
@@ -1611,8 +1633,11 @@ class IntegrationMonitorService {
       }
     }
 
-    return list.filter((item) => {
-      if (provider && provider !== "all" && item.providerId !== provider) return false;
+      const allowedIds = new Set(getProviderDefinitions().map((d) => d.id));
+      return list.filter((item) => {
+      const normalizedItemPid = normalizeProviderIdAlias(item.providerId);
+      if (!allowedIds.has(normalizedItemPid)) return false;
+      if (provider && provider !== "all" && normalizedItemPid !== normalizeProviderIdAlias(provider)) return false;
       const normSev = this._normalizeSeverity(item.severity, item.statusCode);
       if (severity && severity !== "all" && normSev !== severity.toLowerCase()) return false;
       if (status && status !== "all" && item.status !== status) return false;
@@ -1631,10 +1656,11 @@ class IntegrationMonitorService {
     });
   }
 
-  async updateIncidentStatus(incidentId, status, adminActor = "Admin", { skipLiveVerification = false } = {}) {
+  async updateIncidentStatus(incidentId, status, adminActor = "Admin", { skipLiveVerification = false, resolutionAction = "" } = {}) {
     if (!["open", "acknowledged", "resolved"].includes(status)) {
       throw new Error("Invalid incident status.");
     }
+    const cleanResolutionAction = redactSecrets(String(resolutionAction || "").trim()).slice(0, 500);
     const all = await this.getIncidents({});
     const target = all.find((i) => i.incidentId === incidentId);
     let verificationResult = target?.verificationResult || "Acknowledged by Admin";
@@ -1659,6 +1685,14 @@ class IntegrationMonitorService {
     }
 
     const now = new Date().toISOString();
+    const resolvedPatch =
+      status === "resolved"
+        ? {
+            resolvedAt: now,
+            resolvedBy: adminActor,
+            resolutionAction: cleanResolutionAction || "Verified via Admin inspection"
+          }
+        : {};
     for (const [k, v] of inMemoryIncidents.entries()) {
       if (v.incidentId === incidentId) {
         inMemoryIncidents.set(k, {
@@ -1667,7 +1701,7 @@ class IntegrationMonitorService {
           verificationResult,
           updatedAt: now,
           updatedBy: adminActor,
-          ...(status === "resolved" ? { resolvedAt: now, resolvedBy: adminActor } : {})
+          ...resolvedPatch
         });
       }
     }
@@ -1681,12 +1715,19 @@ class IntegrationMonitorService {
             verificationResult,
             updatedAt: now,
             updatedBy: adminActor,
-            ...(status === "resolved" ? { resolvedAt: now, resolvedBy: adminActor } : {})
+            ...resolvedPatch
           }
         }
       );
     }
-    return { success: true, incidentId, status, verificationResult, updatedAt: now };
+    return {
+      success: true,
+      incidentId,
+      status,
+      verificationResult,
+      resolutionAction: resolvedPatch.resolutionAction || null,
+      updatedAt: now
+    };
   }
 
   async getRecoveryAttempts(limit = 30) {
@@ -1726,14 +1767,31 @@ class IntegrationMonitorService {
           });
         }
       }
+      // Compute genuine health percentage ONLY from measured non-GREY health checks
+      const measurablePts = pts.filter((p) => p.statusCode && p.statusCode !== "GREY");
+      let healthPercent = null;
+      if (measurablePts.length > 0) {
+        const sum = measurablePts.reduce((acc, p) => {
+          if (p.statusCode === "GREEN") return acc + 100;
+          if (p.statusCode === "BLUE") return acc + 75;
+          if (p.statusCode === "YELLOW") return acc + 50;
+          return acc;
+        }, 0);
+        healthPercent = Math.round(sum / measurablePts.length);
+      } else if (item.checkedAt && item.statusCode !== "GREY") {
+        healthPercent = item.statusCode === "GREEN" ? 100 : item.statusCode === "BLUE" ? 75 : item.statusCode === "YELLOW" ? 50 : 0;
+      }
+
       return {
         ...def,
         ...item,
-        purpose: item.purpose || def?.purpose || item.description,
+        purpose: def?.purpose || item.purpose || item.description,
         connectedModules: item.connectedModules || def?.connectedModules || [],
         apiEndpoint: item.apiEndpoint || def?.apiEndpoint || "Not configured",
         authMethod: item.authMethod || def?.authMethod || "Environment Credentials",
+        callbackConfig: def?.callbackConfig || item.callbackConfig || null,
         webhookSupported: Boolean(def?.webhookSupported),
+        healthPercent,
         trendHistory: pts.slice(-12)
       };
     });
@@ -1758,8 +1816,10 @@ class IntegrationMonitorService {
     } catch {}
 
     // Aggregate genuine expiry & maintenance items (no invented expiry dates!)
+    const allowedMaintenanceIds = new Set(getProviderDefinitions().map((d) => d.id));
     const maintenanceItems = [];
     for (const item of integrations) {
+      if (!allowedMaintenanceIds.has(item.id)) continue;
       if (item.expiry?.available && typeof item.expiry.daysRemaining === "number") {
         let state = "Healthy";
         if (item.expiry.daysRemaining <= 0) state = "Expired";

@@ -19,8 +19,6 @@ import {
   ChevronRight,
   Menu,
   X,
-  Search,
-  CheckCircle2,
   Sliders,
   ShieldCheck,
   Bell,
@@ -73,7 +71,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   mainClassName,
   headerClassName
 }) => {
-  const { adminUser, isAuthenticated, isLoading, logout, adminFetch } = useAdminAuth();
+  const { adminUser, isAuthenticated, isLoading, logout } = useAdminAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -233,19 +231,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     location.pathname.startsWith("/admin/product-configuration");
   const [isProductsExpanded, setIsProductsExpanded] = useState(true);
 
-  // Audit modal state
-  const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  const [isLoadingLogs, setIsLoadingLogs] = useState(false);
-
-  // Global search state
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
-
   // Protected route check: redirect unauthenticated access to standard customer sign-in with safe return URL
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
@@ -253,69 +238,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       navigate(`/account/signin?redirect=${returnUrl}`, { state: { from: location }, replace: true });
     }
   }, [isLoading, isAuthenticated, navigate, location]);
-
-  // Debounced real-time global admin search
-  useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) {
-      setSearchResults([]);
-      setIsSearching(false);
-      return;
-    }
-    setIsSearching(true);
-    const timer = setTimeout(async () => {
-      try {
-        const res = await adminFetch(`/api/admin/search?q=${encodeURIComponent(trimmed)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
-            setSearchResults(data.results || []);
-            setSelectedIndex(0);
-          }
-        }
-      } catch (err) {
-        console.error("Global search error:", err);
-      } finally {
-        setIsSearching(false);
-      }
-    }, 250);
-
-    return () => clearTimeout(timer);
-  }, [searchQuery, adminFetch]);
-
-  // Click outside listener for search dropdown
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
-        setIsSearchOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setSelectedIndex((prev) => (searchResults.length > 0 ? (prev + 1) % searchResults.length : 0));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setSelectedIndex((prev) => (searchResults.length > 0 ? (prev - 1 + searchResults.length) % searchResults.length : 0));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (searchResults.length > 0 && searchResults[selectedIndex]) {
-        const target = searchResults[selectedIndex];
-        setIsSearchOpen(false);
-        setSearchQuery("");
-        navigate(target.url);
-      } else if (searchQuery.trim()) {
-        setIsSearchOpen(false);
-        navigate(`/admin/products?search=${encodeURIComponent(searchQuery.trim())}`);
-      }
-    } else if (e.key === "Escape") {
-      setIsSearchOpen(false);
-    }
-  };
 
   const handleLogout = async () => {
     try {
@@ -328,24 +250,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       localStorage.removeItem("drmedex_admin_token");
       localStorage.removeItem("drmedex_customer_profile");
       navigate("/admin/login", { replace: true });
-    }
-  };
-
-  const loadAuditLogs = async () => {
-    setIsLoadingLogs(true);
-    setIsAuditModalOpen(true);
-    try {
-      const res = await adminFetch("/api/admin/audit-logs");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setAuditLogs(data.logs || []);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to load audit logs:", e);
-    } finally {
-      setIsLoadingLogs(false);
     }
   };
 
@@ -964,155 +868,24 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             )}
 
             {/* Breadcrumb Navigation */}
-            <div className="flex items-center gap-2 text-xs text-neutral-500 font-medium min-w-0 truncate">
-              <Link to="/admin" className="hover:text-black text-neutral-600 transition-colors">Admin</Link>
-              <span className="text-neutral-400">/</span>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-neutral-500 font-medium min-w-0 truncate">
+              <Link to="/admin" className="hover:text-black text-neutral-600 transition-colors shrink-0">Admin</Link>
+              <span className="text-neutral-400 shrink-0">/</span>
               {breadcrumbs && breadcrumbs.length > 0 ? (
                 breadcrumbs.map((b, i) => (
                   <React.Fragment key={i}>
                     {b.href ? (
-                      <Link to={b.href} className="hover:text-black text-neutral-600 transition-colors">{b.label}</Link>
+                      <Link to={b.href} className="hover:text-black text-neutral-600 transition-colors truncate">{b.label}</Link>
                     ) : (
-                      <span className="text-neutral-900 font-semibold">{b.label}</span>
+                      <span className="text-neutral-900 font-semibold truncate">{b.label}</span>
                     )}
-                    {i < breadcrumbs.length - 1 && <span className="text-neutral-400">/</span>}
+                    {i < breadcrumbs.length - 1 && <span className="text-neutral-400 shrink-0">/</span>}
                   </React.Fragment>
                 ))
               ) : (
-                <span className="text-neutral-900 font-semibold">{title}</span>
+                <span className="text-neutral-900 font-semibold truncate">{title}</span>
               )}
-            </div>
-          </div>
-
-          {/* Right Header Actions: Functional Global Search, Storefront, Audit Log, Admin Profile */}
-          <div className="flex items-center gap-3">
-            {/* Functional Global Admin Search */}
-            <div ref={searchContainerRef} className="hidden md:flex items-center relative">
-              <Search size={14} className="absolute left-3 text-neutral-400 z-10" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setIsSearchOpen(true);
-                }}
-                onFocus={() => {
-                  if (searchQuery.trim()) setIsSearchOpen(true);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                placeholder="Global admin search..."
-                className="pl-9 pr-8 py-1.5 bg-neutral-100 border border-neutral-300 rounded-lg text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-black focus:bg-white w-52 lg:w-72 transition-all"
-              />
-              {isSearching && (
-                <div className="absolute right-3 w-3 h-3 border-2 border-neutral-600 border-t-transparent rounded-full animate-spin" />
-              )}
-              {searchQuery && !isSearching && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setSearchResults([]);
-                    setIsSearchOpen(false);
-                  }}
-                  className="absolute right-2.5 text-neutral-400 hover:text-black p-0.5 cursor-pointer"
-                >
-                  <X size={12} />
-                </button>
-              )}
-
-              {/* Search Results Dropdown */}
-              {isSearchOpen && searchQuery.trim() && (
-                <div className="absolute top-full left-0 right-0 mt-2 bg-white border border-neutral-300 rounded-xl shadow-2xl overflow-hidden z-50 max-h-96 overflow-y-auto divide-y divide-neutral-100 text-neutral-900">
-                  {isSearching && searchResults.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
-                      <div className="w-3 h-3 border-2 border-[#FFD400] border-t-transparent rounded-full animate-spin" />
-                      <span>Searching catalogue &amp; system...</span>
-                    </div>
-                  ) : searchResults.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-neutral-500">
-                      No admin records found matching &ldquo;{searchQuery}&rdquo;
-                    </div>
-                  ) : (
-                    searchResults.map((item, idx) => {
-                      const isSelected = idx === selectedIndex;
-                      return (
-                        <div
-                          key={`${item.type}-${item.id}-${idx}`}
-                          onClick={() => {
-                            setIsSearchOpen(false);
-                            setSearchQuery("");
-                            navigate(item.url);
-                          }}
-                          onMouseEnter={() => setSelectedIndex(idx)}
-                          className={`px-4 py-3 flex items-start gap-3 cursor-pointer transition-colors ${
-                            isSelected ? "bg-neutral-100 border-l-4 border-[#FFD400]" : "hover:bg-neutral-50"
-                          }`}
-                        >
-                          <div className="mt-0.5 text-neutral-600 shrink-0">
-                            {item.type === "product" && <Package size={14} className="text-[#FFD400]" />}
-                            {(item.type === "category" || item.type === "subcategory" || item.type === "equipment-type") && (
-                              <Layers size={14} className="text-emerald-600" />
-                            )}
-                            {item.type === "order" && <ShoppingCart size={14} className="text-amber-600" />}
-                            {item.type === "customer" && <Users size={14} className="text-purple-600" />}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-neutral-900 truncate">{item.title}</span>
-                              <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-300 shrink-0">
-                                {item.type}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-neutral-500 truncate mt-0.5">{item.subtitle}</div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Storefront Button */}
-            <a
-              href="https://dr-medex.vercel.app"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-neutral-800 bg-neutral-50 border border-neutral-300 hover:bg-neutral-100 transition-colors"
-            >
-              <span>Storefront</span>
-              <ExternalLink size={12} className="text-neutral-600" />
-            </a>
-
-            {/* Notifications / Audit Log */}
-            <button
-              type="button"
-              onClick={loadAuditLogs}
-              className="p-2 text-neutral-600 hover:text-black hover:bg-neutral-100 rounded-lg transition-colors relative cursor-pointer"
-              title="Audit Log & Notifications"
-            >
-              <Clock size={16} className="text-neutral-700" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#FFD400] rounded-full ring-2 ring-white" />
-            </button>
-
-            {/* Administrator Profile */}
-            <div className="flex items-center gap-2 pl-3 border-l border-neutral-200">
-              <div className="w-8 h-8 rounded-full bg-neutral-900 border border-neutral-300 flex items-center justify-center font-bold text-xs text-white shadow-2xs">
-                {adminUser?.name ? adminUser.name.charAt(0).toUpperCase() : "R"}
-              </div>
-              <div className="hidden xl:block text-left">
-                <div className="text-xs font-bold text-neutral-900 leading-none">{adminUser?.name || "Roshan"}</div>
-                <div className="text-[10px] text-neutral-500 font-mono leading-tight mt-0.5">{adminUser?.role || "DR.MEDEX Super Admin"}</div>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="Sign Out"
-                className="p-1.5 text-neutral-500 hover:text-black hover:bg-neutral-100 rounded-lg transition-colors ml-1 cursor-pointer"
-              >
-                <LogOut size={14} className="text-neutral-700" />
-              </button>
-            </div>
+            </nav>
           </div>
         </header>
 
@@ -1141,63 +914,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           </div>
         </main>
       </div>
-
-      {/* ============================================================ */}
-      {/* 3. AUDIT TRAIL MODAL (MINIMAL WHITE THEME)                   */}
-      {/* ============================================================ */}
-      {isAuditModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
-          <div className="bg-white text-neutral-900 rounded-2xl max-w-2xl w-full border border-neutral-300 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
-              <div className="flex items-center gap-2">
-                <Clock size={16} className="text-neutral-900" />
-                <h3 className="font-bold text-sm uppercase tracking-wider font-mono text-neutral-900">
-                  Administrative Audit Trail
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAuditModalOpen(false)}
-                className="text-neutral-400 hover:text-black p-1 rounded cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto flex-1 divide-y divide-neutral-100">
-              {isLoadingLogs ? (
-                <div className="py-12 text-center text-xs text-neutral-500">Loading audit records...</div>
-              ) : auditLogs.length === 0 ? (
-                <div className="py-12 text-center text-xs text-neutral-500">No actions recorded in audit session yet.</div>
-              ) : (
-                auditLogs.map((log: any, idx: number) => (
-                  <div key={idx} className="py-3 flex items-start justify-between gap-4 text-xs">
-                    <div>
-                      <div className="font-bold text-neutral-900 font-mono">{log.action}</div>
-                      <div className="text-[11px] text-neutral-500 mt-0.5">
-                        By {log.adminEmail} • Target: {log.targetId || "System"}
-                      </div>
-                    </div>
-                    <div className="text-[10px] font-mono text-neutral-400 shrink-0">
-                      {new Date(log.timestamp).toLocaleString()}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="px-6 py-3 border-t border-neutral-200 bg-neutral-50 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setIsAuditModalOpen(false)}
-                className="px-4 py-2 bg-[#C62828] hover:bg-[#B71C1C] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-              >
-                Close Audit Log
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -177,6 +177,7 @@ function AppContent() {
             <Route path="/admin/paypal-health" element={<AdminPayPalHealthPage />} />
             <Route path="/admin/migration" element={<AdminMigrationPage />} />
             <Route path="/admin/integrations" element={<AdminIntegrationsPage />} />
+            <Route path="/admin/integrations/:providerId" element={<AdminIntegrationsPage />} />
 
             {/* 404 Fallback */}
             <Route path="*" element={<HomePage />} />

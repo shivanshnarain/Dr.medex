@@ -4191,10 +4191,10 @@ router.get("/integrations/incidents/export", requireAdmin, async (req, res) => {
       res.setHeader("Content-Disposition", `attachment; filename="drmedex-incidents-${new Date().toISOString().slice(0, 10)}.json"`);
       return res.send(JSON.stringify({ exportedAt: new Date().toISOString(), incidents }, null, 2));
     }
-    const headers = ["Incident ID", "Provider", "Severity", "Status", "Environment", "Error Code", "Title", "Occurrences", "Latest Occurrence", "Message", "Recommended Action"];
+    const headers = ["Incident ID", "Correlation ID", "Provider", "Severity", "Status", "Environment", "Error Code", "Title", "Affected Module", "Occurrences", "Latest Occurrence", "Message", "Recommended Action", "Resolution Action"];
     const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = incidents.map((i) =>
-      [i.incidentId, i.providerName, i.severity, i.status, i.environment, i.errorCode, i.errorTitle, i.occurrences, i.latestOccurrenceAt, i.message, i.suggestedResolution]
+      [i.incidentId, i.correlationId || "", i.providerName, i.severity, i.status, i.environment, i.errorCode, i.errorTitle, i.affectedFeature || i.affectedOperation || "", i.occurrences, i.latestOccurrenceAt, i.message, i.suggestedResolution, i.resolutionAction || ""]
         .map(escapeCsv)
         .join(",")
     );
@@ -4209,12 +4209,22 @@ router.get("/integrations/incidents/export", requireAdmin, async (req, res) => {
 router.put("/integrations/incidents/:incidentId", requireAdmin, async (req, res) => {
   try {
     const incidentId = String(req.params.incidentId || "").trim();
-    const { status } = req.body || {};
+    const { status, resolutionAction } = req.body || {};
     const adminActor = req.admin?.email || "Admin";
-    const result = await integrationMonitorService.updateIncidentStatus(incidentId, status, adminActor);
+    if (status === "resolved" && !String(resolutionAction || "").trim()) {
+      return res.status(400).json({
+        success: false,
+        code: "RESOLUTION_ACTION_REQUIRED",
+        message: "Please record the resolution action performed before marking an incident Resolved."
+      });
+    }
+    const result = await integrationMonitorService.updateIncidentStatus(incidentId, status, adminActor, {
+      resolutionAction
+    });
     if (typeof auditService.logAction === "function") {
       auditService.logAction(adminActor, "UPDATE_INTEGRATION_INCIDENT", incidentId, {
         status,
+        resolutionAction: result.resolutionAction || null,
         verificationResult: result.verificationResult
       });
     }

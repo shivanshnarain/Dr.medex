@@ -56,26 +56,24 @@ async function runTests() {
       passed++;
     }
 
-    // Test 2: Overview returns all 14 discovered providers with zero secrets leaked
+    // Test 2: Overview returns exact 11 approved integrations with zero secrets leaked
     {
       // Stub external network probes for deterministic fast offline unit test
       const origRaw = integrationMonitorService._runSingleCheckRaw.bind(integrationMonitorService);
       integrationMonitorService._runSingleCheckRaw = async (id, settings) => {
-        if (id === "supabase" || id === "email_smtp" || id === "dhl") {
+        if (id === "supabase" || id === "dhl") {
           return origRaw(id, settings);
         }
         const envVarsMap = {
+          vercel_github: ["VERCEL_ENV"],
+          firebase_auth: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY"],
+          firebase_global: ["FIREBASE_PROJECT_ID", "FIREBASE_SERVICE_ACCOUNT_KEY"],
           cloudinary: ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"],
           mongodb: ["MONGODB_URI", "MONGODB_DB"],
           gemini: ["GEMINI_API_KEY"],
-          firebase: ["FIREBASE_PROJECT_ID"],
           cloudflare: ["CLOUDFLARE_API_TOKEN"],
           razorpay: ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"],
-          paypal: ["PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET"],
-          shipglobal: ["SHIPGLOBAL_USERNAME", "SHIPGLOBAL_PASSWORD"],
-          shiprocket: ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD"],
-          vercel_github: ["VERCEL_ENV"],
-          web_push: ["VAPID_PUBLIC_KEY"]
+          paypal: ["PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET"]
         };
         return {
           id,
@@ -91,8 +89,8 @@ async function runTests() {
           latencyMs: 12,
           lastOperation: "Safe test ping",
           message: `OK (contains ${process.env.GEMINI_API_KEY ? "AIzaFakeSecretShouldRedact123456" : "ok"})`,
-          quota: { available: false, label: "Manual Verification Required" },
-          expiry: { available: false, label: "Manual Verification Required" }
+          quota: { available: false, label: "Not available for this provider" },
+          expiry: { available: false, label: "Not verified" }
         };
       };
       const res = await fetch(`${baseUrl}/api/admin/integrations/overview`, {
@@ -101,7 +99,25 @@ async function runTests() {
       assert.strictEqual(res.status, 200);
       const data = await res.json();
       assert.strictEqual(data.success, true);
-      assert.strictEqual(data.integrations.length, 14, "Expected all 14 integrations discovered");
+      const expectedIds = [
+        "supabase",
+        "vercel_github",
+        "firebase_auth",
+        "firebase_global",
+        "dhl",
+        "cloudinary",
+        "mongodb",
+        "gemini",
+        "cloudflare",
+        "razorpay",
+        "paypal"
+      ];
+      assert.strictEqual(data.integrations.length, 11, "Expected exact 11 approved integrations");
+      assert.deepStrictEqual(
+        data.integrations.map((i) => i.id),
+        expectedIds,
+        "Overview must expose exact 11 approved integrations in order"
+      );
 
       const serialized = JSON.stringify(data);
       for (const secretName of ["MONGODB_URI", "GEMINI_API_KEY", "RAZORPAY_KEY_SECRET", "PAYPAL_CLIENT_SECRET", "SUPABASE_SECRET_KEY", "CLOUDINARY_API_SECRET"]) {
@@ -228,13 +244,17 @@ async function runTests() {
       });
       assert.strictEqual(unknownRes.status, 404);
 
-      const okRes = await fetch(`${baseUrl}/api/admin/integrations/email_smtp/test`, {
+      const okRes = await fetch(`${baseUrl}/api/admin/integrations/dhl/test`, {
         method: "POST",
         headers: { Authorization: `Bearer ${adminToken}` }
       });
       assert.strictEqual(okRes.status, 200);
       const okJson = await okRes.json();
       assert.strictEqual(okJson.success, true);
+      // DHL without API keys must stay Not Configured (GREY) and report null healthPercent (never fake 0% / 100%)
+      assert.strictEqual(okJson.result.statusCode, "GREY");
+      const dhlRow = okJson.overview.integrations.find((i) => i.id === "dhl");
+      assert.strictEqual(dhlRow.healthPercent, null);
       passed++;
     }
 
@@ -382,8 +402,8 @@ async function runTests() {
           message: "Simulated runtime failure"
         });
 
-        // Attempt resolve while provider is still RED -> must return 409 VERIFICATION_FAILED
-        const blockedRes = await fetch(
+        // Attempt resolve WITHOUT resolutionAction -> must return 400 RESOLUTION_ACTION_REQUIRED
+        const missingActionRes = await fetch(
           `${baseUrl}/api/admin/integrations/incidents/${encodeURIComponent(liveInc.incidentId)}`,
           {
             method: "PUT",
@@ -394,11 +414,27 @@ async function runTests() {
             body: JSON.stringify({ status: "resolved" })
           }
         );
+        assert.strictEqual(missingActionRes.status, 400, "Expected 400 when resolutionAction is missing");
+        const missingJson = await missingActionRes.json();
+        assert.strictEqual(missingJson.code, "RESOLUTION_ACTION_REQUIRED");
+
+        // Attempt resolve WITH resolutionAction while provider is still RED -> must return 409 VERIFICATION_FAILED
+        const blockedRes = await fetch(
+          `${baseUrl}/api/admin/integrations/incidents/${encodeURIComponent(liveInc.incidentId)}`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${adminToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ status: "resolved", resolutionAction: "Checked Gemini API key config" })
+          }
+        );
         assert.strictEqual(blockedRes.status, 409, "Expected 409 when live verification fails");
         const blockedJson = await blockedRes.json();
         assert.strictEqual(blockedJson.code, "VERIFICATION_FAILED");
 
-        // Now recover provider to GREEN -> resolve must succeed cleanly
+        // Now recover provider to GREEN -> resolve with recorded action must succeed cleanly
         failLive = false;
         const verifiedRes = await fetch(
           `${baseUrl}/api/admin/integrations/incidents/${encodeURIComponent(liveInc.incidentId)}`,
@@ -408,12 +444,13 @@ async function runTests() {
               Authorization: `Bearer ${adminToken}`,
               "Content-Type": "application/json"
             },
-            body: JSON.stringify({ status: "resolved" })
+            body: JSON.stringify({ status: "resolved", resolutionAction: "Rotated GEMINI_API_KEY and verified health probe" })
           }
         );
         assert.strictEqual(verifiedRes.status, 200, "Expected 200 once live check returns GREEN");
         const verifiedJson = await verifiedRes.json();
         assert.strictEqual(verifiedJson.status, "resolved");
+        assert.strictEqual(verifiedJson.resolutionAction, "Rotated GEMINI_API_KEY and verified health probe");
         assert.ok(String(verifiedJson.verificationResult || "").includes("Verified Operational"));
       } finally {
         integrationMonitorService._runSingleCheckRaw = origRaw;
@@ -440,22 +477,27 @@ async function runTests() {
       assert.ok(!forgotSrc.includes("Supabase password recovery error"), "ForgotPasswordPage must not expose provider error strings");
 
       const adminIntSrc = fs.readFileSync(path.join(rootDir, "client/src/pages/AdminIntegrationsPage.tsx"), "utf8");
+      const logoSrc = fs.readFileSync(path.join(rootDir, "client/src/components/admin/ProviderBrandLogo.tsx"), "utf8");
+      const appSrc = fs.readFileSync(path.join(rootDir, "client/src/App.tsx"), "utf8");
+
+      assert.ok(appSrc.includes("/admin/integrations/:providerId"), "Dedicated provider details route must exist");
       assert.ok(adminIntSrc.includes("API & Integration Center"), "Main heading present");
-      assert.ok(adminIntSrc.includes("text-[#2D5A4A]"), "DR. brand dark-green accent color applied to heading");
+      assert.ok(adminIntSrc.includes("text-[#2D5A4A]"), "DR. brand dark-green accent color applied");
       assert.ok(adminIntSrc.includes("Centralized real-time monitoring, automatic recovery, and incident diagnostics."));
-      assert.ok(!adminIntSrc.includes("DR.MEDEX Centralized Infrastructure"), "Introductory card must be completely removed");
       for (const mainTab of ["Overview Dashboard", "Error & Incident Logs", "Expiry & Maintenance", "Developer Support"]) {
         assert.ok(adminIntSrc.includes(mainTab), `Missing main tab: ${mainTab}`);
       }
-      for (const actionLabel of [
-        "Test Connection",
-        "View Details",
+      assert.ok(!adminIntSrc.includes("Integration Settings"), "Redundant settings tab removed");
+      assert.ok(!adminIntSrc.includes("Automated Test History"), "Redundant test history tab removed");
+      assert.ok(adminIntSrc.includes("Manage &amp; Inspect →"), "Table primary Manage & Inspect link present");
+      for (const sectionTitle of [
         "View Error Logs",
         "View Configuration Status",
-        "View Usage",
-        "View Maintenance History"
+        "View Usage &amp; Quota",
+        "View Maintenance History",
+        "Test Connection"
       ]) {
-        assert.ok(adminIntSrc.includes(actionLabel), `Missing detail action: ${actionLabel}`);
+        assert.ok(adminIntSrc.includes(sectionTitle), `Missing dedicated provider section: ${sectionTitle}`);
       }
       for (const incAction of [
         "Inspect Details",
@@ -467,13 +509,24 @@ async function runTests() {
       ]) {
         assert.ok(adminIntSrc.includes(incAction), `Missing incident action: ${incAction}`);
       }
-      assert.ok(adminIntSrc.includes("PROVIDER_COLOR_MAP"));
-      assert.ok(adminIntSrc.includes("Historical monitoring data not yet available"));
-      assert.ok(adminIntSrc.includes("Not available from provider"));
-      assert.ok(adminIntSrc.includes("Contact Developer to Resolve"));
+      assert.ok(adminIntSrc.includes("Not yet recorded"));
+      assert.ok(adminIntSrc.includes("Not available for this provider"));
+      assert.ok(adminIntSrc.includes("Not verified"));
+      assert.ok(adminIntSrc.includes("bg-neutral-950"), "Dark terminal diagnostic panel present");
+      assert.ok(adminIntSrc.includes("Copy Safe Report"));
+      assert.ok(adminIntSrc.includes("Download JSON"));
+      assert.ok(adminIntSrc.includes("Contact Developer"));
+      assert.ok(adminIntSrc.includes("ProviderBrandLogo") && logoSrc.includes("firebase_auth") && logoSrc.includes("firebase_global"));
 
       const adminLayoutSrc = fs.readFileSync(path.join(rootDir, "client/src/components/admin/AdminLayout.tsx"), "utf8");
-      assert.ok(adminLayoutSrc.includes("#FFD400"), "Existing AdminLayout #FFD400 theme must remain untouched");
+      assert.ok(!adminLayoutSrc.includes("Global admin search..."), "Global Admin Search must be removed from top navbar");
+      assert.ok(!adminLayoutSrc.includes("Audit Log & Notifications"), "Timer/clock button must be removed from top navbar");
+      const headerMatch = adminLayoutSrc.match(/<header[\s\S]*?<\/header>/);
+      assert.ok(headerMatch, "AdminLayout header present");
+      assert.ok(!headerMatch[0].includes("Storefront"), "Storefront button must be removed from top navbar");
+      assert.ok(!headerMatch[0].includes("Super Admin"), "Admin profile section must be removed from top navbar");
+      assert.ok(adminLayoutSrc.includes("Live Storefront"), "Sidebar footer Live Storefront link preserved");
+      assert.ok(adminLayoutSrc.includes("API & Integration Center"), "Sidebar API & Integration Center preserved");
       passed++;
     }
 
