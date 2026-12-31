@@ -67,6 +67,22 @@ function getMerchantConfig(overrides = {}) {
   };
 }
 
+function isCodTestModeEnabled() {
+  return String(process.env.COD_TEST_MODE_ENABLED || "").trim().toLowerCase() === "true";
+}
+
+function isCodTestEmailAllowed(email) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail) return false;
+  const adminEmail = String(process.env.ADMIN_EMAIL || "roshan.official0009@gmail.com").trim().toLowerCase();
+  if (adminEmail && cleanEmail === adminEmail) return true;
+  const extra = String(process.env.COD_TEST_ALLOWED_EMAILS || "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return extra.includes(cleanEmail);
+}
+
 /**
  * Evaluate payment provider eligibility for an order / checkout session
  *
@@ -74,12 +90,14 @@ function getMerchantConfig(overrides = {}) {
  * @param {string} params.shippingCountryCode - ISO-2 destination country
  * @param {string} [params.billingCountryCode] - ISO-2 billing country
  * @param {string} [params.requestedCurrency="INR"] - Display / requested currency
+ * @param {boolean} [params.codTestAuthorized=false] - True only when COD_TEST_MODE_ENABLED=true and caller is authorized Admin/test account
  * @param {Object} [params.merchantOverrides] - Optional config overrides for automated testing
  */
 function evaluateEligibility({
   shippingCountryCode,
   billingCountryCode,
   requestedCurrency = "INR",
+  codTestAuthorized = false,
   merchantOverrides = {}
 } = {}) {
   const config = getMerchantConfig(merchantOverrides);
@@ -96,7 +114,8 @@ function evaluateEligibility({
       eligibleProviders: [],
       providers: {
         RAZORPAY: { eligible: false, reason: "Destination country is required to determine payment eligibility.", currency: null },
-        PAYPAL: { eligible: false, reason: "Destination country is required to determine payment eligibility.", currency: null }
+        PAYPAL: { eligible: false, reason: "Destination country is required to determine payment eligibility.", currency: null },
+        COD_TEST: { eligible: false, reason: "Destination country is required.", currency: null, mode: "disabled" }
       },
       unavailableReason: "Please select a valid delivery country to view available payment methods."
     };
@@ -155,9 +174,21 @@ function evaluateEligibility({
     ppReason = `Eligible for international PayPal Express checkout (${resolvedPayPalCurrency}).`;
   }
 
+  const codTestEnabled =
+    merchantOverrides.codTestModeEnabled !== undefined
+      ? Boolean(merchantOverrides.codTestModeEnabled)
+      : isCodTestModeEnabled();
+  const codTestEligible = Boolean(codTestEnabled && codTestAuthorized && !isSanctionedDestination);
+  const codTestReason = codTestEligible
+    ? "Temporary COD Testing Only mode enabled for authorized Admin/test account."
+    : isSanctionedDestination
+    ? `COD Testing Only is unavailable for restricted destination ${shipCountry}.`
+    : "COD Testing Only is disabled or requires authorized Admin/test access.";
+
   const eligibleProviders = [];
   if (rzpEligible) eligibleProviders.push("RAZORPAY");
   if (ppEligible) eligibleProviders.push("PAYPAL");
+  if (codTestEligible) eligibleProviders.push("COD_TEST");
 
   let unavailableReason = null;
   if (eligibleProviders.length === 0) {
@@ -186,6 +217,13 @@ function evaluateEligibility({
         currency: ppEligible ? ppCurrency : null,
         mode: config.paypalMode,
         reason: ppReason
+      },
+      COD_TEST: {
+        eligible: codTestEligible,
+        currency: codTestEligible ? reqCurrency : null,
+        mode: codTestEligible ? "test" : "disabled",
+        label: "Cash on Delivery (Testing Only)",
+        reason: codTestReason
       }
     },
     unavailableReason
@@ -194,6 +232,8 @@ function evaluateEligibility({
 
 module.exports = {
   evaluateEligibility,
+  isCodTestModeEnabled,
+  isCodTestEmailAllowed,
   SANCTIONED_COUNTRIES,
   PAYPAL_UNSUPPORTED_COUNTRIES
 };

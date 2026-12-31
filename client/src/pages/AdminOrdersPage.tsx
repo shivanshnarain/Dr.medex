@@ -86,7 +86,7 @@ interface OrderPricing {
 interface OrderPayment {
   provider: string;
   method: string;
-  status: "PENDING" | "PAID" | "FAILED" | "CANCELLED" | "REFUND_PENDING" | "PARTIALLY_REFUNDED" | "REFUNDED" | "REVERSED";
+  status: "PENDING" | "PAID" | "FAILED" | "CANCELLED" | "REFUND_PENDING" | "PARTIALLY_REFUNDED" | "REFUNDED" | "REVERSED" | "COD_TEST_PENDING";
   paypalOrderId?: string | null;
   paypalCaptureId?: string | null;
   transactionId?: string | null;
@@ -115,8 +115,10 @@ interface OrderRecord {
   items: OrderItem[];
   pricing: OrderPricing;
   payment: OrderPayment;
-  orderStatus: "PLACED" | "CONFIRMED" | "PROCESSING" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+  orderStatus: "PLACED" | "CONFIRMED" | "PROCESSING" | "SHIPPED" | "DELIVERED" | "CANCELLED" | "TEST_ORDER";
   status?: string;
+  isTestOrder?: boolean;
+  testMode?: string;
   fulfillmentStatus?: string;
   createdAt: string;
   updatedAt?: string;
@@ -728,8 +730,17 @@ export const AdminOrdersPage: React.FC = () => {
                     </tr>
                   ) : (
                     (shipmentsData?.shipments || []).map((row) => (
-                      <tr key={row.orderNumber} className="hover:bg-neutral-50/70">
-                        <td className="p-3 font-mono font-bold text-[#2D5A4A]">{row.orderNumber}</td>
+                      <tr key={row.orderNumber} className={row.isTestOrder ? "bg-amber-50/40 hover:bg-amber-50/70" : "hover:bg-neutral-50/70"}>
+                        <td className="p-3 font-mono font-bold text-[#2D5A4A]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{row.orderNumber}</span>
+                            {row.isTestOrder && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 text-[9px] font-black uppercase tracking-wider">
+                                TEST ORDER • SANDBOX
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="p-3">
                           <div className="font-bold text-black">{row.customerName}</div>
                           <div className="text-[11px] text-neutral-500">{row.customerEmail}</div>
@@ -852,6 +863,7 @@ export const AdminOrdersPage: React.FC = () => {
               className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
             >
               <option value="ALL">All Order Statuses</option>
+              <option value="TEST_ORDER">Test Order (COD)</option>
               <option value="PLACED">Placed</option>
               <option value="CONFIRMED">Confirmed</option>
               <option value="PROCESSING">Processing</option>
@@ -872,6 +884,7 @@ export const AdminOrdersPage: React.FC = () => {
               <option value="ALL">All Payment Statuses</option>
               <option value="PAID">Paid</option>
               <option value="PENDING">Pending</option>
+              <option value="COD_TEST_PENDING">Test Payment Pending (COD)</option>
               <option value="FAILED">Failed</option>
               <option value="PARTIALLY_REFUNDED">Partially Refunded</option>
               <option value="REFUNDED">Refunded</option>
@@ -940,22 +953,41 @@ export const AdminOrdersPage: React.FC = () => {
                     <th className="py-3 px-4">Payment</th>
                     <th className="py-3 px-4">Payment Status</th>
                     <th className="py-3 px-4">Order Status</th>
+                    <th className="py-3 px-4">Shipping &amp; Tracking</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200">
                   {orders.map((order) => {
-                    const isPaid = order.payment?.status === "PAID";
+                    const isCodTest =
+                      order.isTestOrder === true ||
+                      order.payment?.provider === "COD_TEST" ||
+                      order.payment?.status === "COD_TEST_PENDING";
+                    const isPaid = !isCodTest && order.payment?.status === "PAID";
                     const isFailed = order.payment?.status === "FAILED" || order.payment?.status === "CANCELLED";
                     const curr = order.pricing?.displayCurrency || order.pricing?.currency || "USD";
                     const grandTotal = Number(order.pricing?.grandTotal || order.pricing?.grandTotalINR || 0).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2
                     });
+                    const sgCarrier = order.shipglobal?.carrier || order.shippingMethod?.carrier || "";
+                    const sgService = order.shipglobal?.selectedService || order.shippingMethod?.shipglobalService || order.shippingMethod?.name || "Standard";
+                    const sgCostINR = order.shipglobal?.shippingAmountINR ?? order.pricing?.shippingINR ?? 0;
+                    const sgStatus = order.shipglobal?.shipmentStatus || "NOT_DISPATCHED";
+                    const sgTracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber || "";
 
                     return (
-                      <tr key={order.orderNumber} className="hover:bg-neutral-50 transition-colors">
-                        <td className="py-3.5 px-4 font-mono font-bold text-black">#{order.orderNumber}</td>
+                      <tr key={order.orderNumber} className={`transition-colors ${isCodTest ? "bg-amber-50/40 hover:bg-amber-50/70" : "hover:bg-neutral-50"}`}>
+                        <td className="py-3.5 px-4 font-mono font-bold text-black">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>#{order.orderNumber}</span>
+                            {isCodTest && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 text-[9px] font-black uppercase tracking-wider">
+                                TEST ORDER
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-black">{order.customer?.fullName || "Guest Customer"}</div>
                           <div className="text-[11px] text-neutral-600">{order.customer?.email}</div>
@@ -967,7 +999,7 @@ export const AdminOrdersPage: React.FC = () => {
                           {curr} {grandTotal}
                         </td>
                         <td className="py-3.5 px-4 text-neutral-700">
-                          {order.payment?.method || order.payment?.provider || "Online"}
+                          {isCodTest ? "COD (Testing Only)" : order.payment?.method || order.payment?.provider || "Online"}
                         </td>
                         <td className="py-3.5 px-4">
                           <span
@@ -979,13 +1011,26 @@ export const AdminOrdersPage: React.FC = () => {
                                 : "bg-amber-50 text-amber-800 border-amber-300"
                             }`}
                           >
-                            {order.payment?.status || "PENDING"}
+                            {isCodTest ? "Test Payment Pending" : order.payment?.status || "PENDING"}
                           </span>
                         </td>
                         <td className="py-3.5 px-4">
-                          <span className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-300 text-[10px] font-mono font-bold uppercase text-neutral-800">
+                          <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase ${isCodTest ? "bg-amber-100 border-amber-300 text-amber-950" : "bg-neutral-100 border-neutral-300 text-neutral-800"}`}>
                             {order.orderStatus || order.status || "PLACED"}
                           </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-[11px]">
+                          <div className="font-semibold text-neutral-900">
+                            {sgCarrier ? `${sgCarrier} • ` : ""}{sgService}
+                          </div>
+                          <div className="text-neutral-500">
+                            ₹{Number(sgCostINR).toFixed(2)} • {sgStatus}
+                          </div>
+                          {sgTracking && (
+                            <div className="font-mono text-[10px] text-[#2D5A4A] font-bold">
+                              {sgTracking}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           <button
@@ -1070,6 +1115,21 @@ export const AdminOrdersPage: React.FC = () => {
 
               {/* Scrollable Body with Required Sections A to G */}
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 text-xs print:p-0">
+                {(selectedOrder.isTestOrder || selectedOrder.payment?.provider === "COD_TEST" || selectedOrder.payment?.status === "COD_TEST_PENDING") && (
+                  <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <div className="font-black uppercase tracking-wider text-[11px]">
+                        COD Test Order — Temporary Testing Mode (Not Paid)
+                      </div>
+                      <div className="text-xs text-amber-900 mt-0.5">
+                        No commercial payment was collected. ShipGlobal actions below execute strictly in Sandbox and cannot trigger real Production shipments or refunds.
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded bg-amber-200 text-amber-950 font-black text-[10px] uppercase">
+                      TEST PAYMENT PENDING
+                    </span>
+                  </div>
+                )}
                 {/* Section A & B: Customer Details & Delivery Address */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* A. Customer Details */}
@@ -1223,11 +1283,16 @@ export const AdminOrdersPage: React.FC = () => {
                       className="px-2.5 py-1 text-xs border border-neutral-300 rounded-lg bg-white font-bold"
                     >
                       <option value="PENDING">PENDING</option>
-                      <option value="PAID">PAID</option>
+                      <option value="COD_TEST_PENDING">COD_TEST_PENDING</option>
+                      {!(selectedOrder.isTestOrder || selectedOrder.payment?.provider === "COD_TEST" || selectedOrder.payment?.status === "COD_TEST_PENDING") && (
+                        <>
+                          <option value="PAID">PAID</option>
+                          <option value="REFUND_PENDING">REFUND_PENDING</option>
+                          <option value="PARTIALLY_REFUNDED">PARTIALLY_REFUNDED</option>
+                          <option value="REFUNDED">REFUNDED</option>
+                        </>
+                      )}
                       <option value="FAILED">FAILED</option>
-                      <option value="REFUND_PENDING">REFUND_PENDING</option>
-                      <option value="PARTIALLY_REFUNDED">PARTIALLY_REFUNDED</option>
-                      <option value="REFUNDED">REFUNDED</option>
                       <option value="CANCELLED">CANCELLED</option>
                     </select>
                     {newPaymentStatus === "PAID" && (
@@ -1351,6 +1416,7 @@ export const AdminOrdersPage: React.FC = () => {
                         onChange={(e) => setNewOrderStatus(e.target.value)}
                         className="px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white font-bold"
                       >
+                        <option value="TEST_ORDER">TEST_ORDER</option>
                         <option value="PLACED">PLACED</option>
                         <option value="CONFIRMED">CONFIRMED</option>
                         <option value="PROCESSING">PROCESSING</option>
@@ -1387,7 +1453,8 @@ export const AdminOrdersPage: React.FC = () => {
                       <span>View Invoice Document</span>
                     </a>
 
-                    {(selectedOrder.payment?.status === "PAID" || selectedOrder.payment?.status === "PARTIALLY_REFUNDED") && (
+                    {!(selectedOrder.isTestOrder || selectedOrder.payment?.provider === "COD_TEST" || selectedOrder.payment?.status === "COD_TEST_PENDING") &&
+                      (selectedOrder.payment?.status === "PAID" || selectedOrder.payment?.status === "PARTIALLY_REFUNDED") && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1523,7 +1590,7 @@ export const AdminOrdersPage: React.FC = () => {
                       <span>H. ShipGlobal Carrier, Label & Tracking</span>
                     </div>
                     <span className="text-3xs font-bold px-2 py-0.5 rounded bg-white border border-[#7AA05A]/40 text-[#2D5A4A] uppercase">
-                      Env: {selectedOrder.shipglobal?.environment || "production"}
+                      Env: {selectedOrder.shipglobal?.environment || (selectedOrder.isTestOrder || selectedOrder.payment?.provider === "COD_TEST" ? "sandbox" : "production")}
                     </span>
                   </div>
 

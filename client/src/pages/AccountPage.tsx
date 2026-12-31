@@ -890,8 +890,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
 
   const placedOrders = orders.filter((o) => {
     const payStatus = String(o?.payment?.status || "").toUpperCase();
-    const ordStatus = String(o?.status || "").toUpperCase();
+    const ordStatus = String(o?.orderStatus || o?.status || "").toUpperCase();
+    const isCodTest =
+      o?.isTestOrder === true ||
+      o?.payment?.provider === "COD_TEST" ||
+      payStatus === "COD_TEST_PENDING" ||
+      ordStatus === "TEST_ORDER";
     return (
+      isCodTest ||
       payStatus === "PAID" ||
       ["CONFIRMED", "PROCESSING", "SHIPPED", "IN_TRANSIT", "IN TRANSIT (AIR)", "DELIVERED"].includes(ordStatus)
     );
@@ -1355,26 +1361,38 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                 ) : (
                   <div className="space-y-4">
                     {placedOrders.map((ord) => {
+                      const isCodTest =
+                        ord.isTestOrder === true ||
+                        ord.payment?.provider === "COD_TEST" ||
+                        ord.payment?.status === "COD_TEST_PENDING";
                       const orderCurr = ord.pricing?.displayCurrency || ord.pricing?.currency || "USD";
                       const orderTotal = ord.pricing?.grandTotalDisplay ?? ord.pricing?.grandTotal ?? 0;
                       const payCurr = ord.pricing?.currency || orderCurr;
                       const payTotal = ord.pricing?.grandTotal ?? orderTotal;
-                      const carrierLabel = ord.shippingMethod?.carrier || "Express Freight";
-                      const payStatus = ord.payment?.status || "PAID";
+                      const carrierLabel = ord.shipglobal?.carrier || ord.shippingMethod?.carrier || ord.shippingMethod?.name || "Express Freight";
+                      const shippingChargeINR = ord.shipglobal?.shippingAmountINR ?? ord.pricing?.shippingINR ?? 0;
+                      const payStatus = isCodTest ? "Test Payment Pending (COD Testing Only)" : ord.payment?.status || "PAID";
                       return (
-                      <div key={ord.id || ord.orderNumber} className="p-5 bg-[#FAFAFA] rounded-xl border border-[#EAEAEA] space-y-4">
+                      <div key={ord.id || ord.orderNumber} className={`p-5 rounded-xl border space-y-4 ${isCodTest ? "bg-amber-50/40 border-amber-300" : "bg-[#FAFAFA] border-[#EAEAEA]"}`}>
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3.5 border-b border-[#EAEAEA]">
                           <div>
                             <div className="text-3xs font-bold text-neutral-400 uppercase tracking-wider">Order ID</div>
-                            <div className="text-sm font-mono font-bold text-[#111111]">{ord.orderNumber}</div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-mono font-bold text-[#111111]">{ord.orderNumber}</span>
+                              {isCodTest && (
+                                <span className="px-2 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10px] font-black uppercase tracking-wider">
+                                  TEST ORDER
+                                </span>
+                              )}
+                            </div>
                             <div className="text-3xs text-neutral-400 mt-0.5">
                               Placed on {new Date(ord.createdAt).toLocaleDateString()}
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2.5">
-                            <span className="px-2.5 py-1 text-3xs font-extrabold uppercase bg-[#EAF5EF] border border-[#1F7A4D]/20 text-[#145A38] rounded-md">
-                              {ord.status || "CONFIRMED"}
+                            <span className={`px-2.5 py-1 text-3xs font-extrabold uppercase rounded-md border ${isCodTest ? "bg-amber-100 border-amber-300 text-amber-950" : "bg-[#EAF5EF] border-[#1F7A4D]/20 text-[#145A38]"}`}>
+                              {ord.orderStatus || ord.status || "CONFIRMED"}
                             </span>
                             <Link
                               to={`/track-order?orderId=${encodeURIComponent(ord.orderNumber)}`}
@@ -1413,9 +1431,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                           <div className="text-3xs text-neutral-500 space-y-0.5">
                             <div>
                               Type: <strong>{(ord.shippingAddress?.countryCode || "IN") === "IN" ? "Domestic (India)" : "International Export"}</strong>{" "}
-                              • Carrier: <strong>{ord.shipglobal?.selectedService || carrierLabel}</strong>{" "}
+                              {ord.shipglobal?.carrier || ord.shippingMethod?.carrier ? (
+                                <>• Carrier: <strong>{ord.shipglobal?.carrier || ord.shippingMethod?.carrier}</strong>{" "}</>
+                              ) : null}
+                              • Service: <strong>{ord.shipglobal?.selectedService || carrierLabel}</strong>{" "}
+                              • Shipping: <strong>₹{Number(shippingChargeINR).toFixed(2)} INR</strong>{" "}
                               • Payment: <strong>{payStatus}</strong>
-                              {payCurr !== orderCurr && (
+                              {!isCodTest && payCurr !== orderCurr && (
                                 <span> • Settled: <strong>{formatCurrencyAmount(payTotal, payCurr)}</strong></span>
                               )}
                             </div>

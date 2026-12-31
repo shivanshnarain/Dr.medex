@@ -880,6 +880,10 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
     throw new Error(`Order #${orderNumber} not found.`);
   }
 
+  if (isCodTestOrder(order)) {
+    throw new Error(`COD test Order #${orderNumber} cannot be marked as PAID.`);
+  }
+
   // Idempotency: If already paid, return safely without double deduction or double notification
   if (order.payment && order.payment.status === "PAID") {
     return order;
@@ -1795,7 +1799,7 @@ async function getAllOrdersAdmin({
  */
 async function updateOrderStatusAdmin(orderNumber, newStatus, adminUser = "Admin", note = "") {
   await ensureIndexes();
-  const validStatuses = ["PLACED", "CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"];
+  const validStatuses = ["PLACED", "CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED", "TEST_ORDER"];
   const cleanStatus = (newStatus || "").toUpperCase();
   if (!validStatuses.includes(cleanStatus)) {
     throw new Error(`Invalid order status "${newStatus}". Valid options: ${validStatuses.join(", ")}`);
@@ -1869,7 +1873,7 @@ async function updateOrderStatusAdmin(orderNumber, newStatus, adminUser = "Admin
  */
 async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser = "Admin", note = "", verificationProof = null) {
   await ensureIndexes();
-  const validPaymentStatuses = ["PENDING", "PAID", "FAILED", "CANCELLED", "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED"];
+  const validPaymentStatuses = ["PENDING", "PAID", "FAILED", "CANCELLED", "REFUND_PENDING", "PARTIALLY_REFUNDED", "REFUNDED", "COD_TEST_PENDING"];
   const cleanStatus = (newPaymentStatus || "").toUpperCase();
   if (!validPaymentStatuses.includes(cleanStatus)) {
     throw new Error(`Invalid payment status "${newPaymentStatus}". Valid options: ${validPaymentStatuses.join(", ")}`);
@@ -1877,6 +1881,10 @@ async function updatePaymentStatusAdmin(orderNumber, newPaymentStatus, adminUser
 
   const order = await getOrder(orderNumber);
   if (!order) throw new Error(`Order #${orderNumber} not found.`);
+
+  if (isCodTestOrder(order) && cleanStatus === "PAID") {
+    throw new Error(`COD test Order #${orderNumber} cannot be marked as PAID.`);
+  }
 
   // Enforce payment verification rule: never mark an unverified order PAID without gateway verification/transaction ID
   if (cleanStatus === "PAID") {
@@ -2186,18 +2194,50 @@ async function persistOrderUpdate(order) {
   return order;
 }
 
+function isCodTestOrder(order) {
+  if (!order) return false;
+  return Boolean(
+    order.isTestOrder === true ||
+      order.testMode === "COD_TEST" ||
+      order.payment?.provider === "COD_TEST" ||
+      order.payment?.status === "COD_TEST_PENDING"
+  );
+}
+
+function isOrderEligibleForShipGlobal(order) {
+  if (!order) return false;
+  if (order.payment?.status === "PAID") return true;
+  if (isCodTestOrder(order) && order.payment?.status === "COD_TEST_PENDING") return true;
+  return false;
+}
+
+function getShipGlobalOptionsForOrder(order) {
+  if (isCodTestOrder(order)) {
+    return { configOverrides: { environment: "sandbox" } };
+  }
+  return {};
+}
+
 async function createShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin", overrides = {}) {
   const order = await getOrder(orderNumber);
   if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  if (!isOrderEligibleForShipGlobal(order)) {
+    const err = new Error(`Order #${orderNumber} is not eligible for ShipGlobal fulfillment (payment status: ${order.payment?.status || "PENDING"}).`);
+    err.httpStatus = 400;
+    err.errorCode = "SHIPGLOBAL_PAYMENT_REQUIRED";
+    throw err;
+  }
   if (order.shipglobal?.trackingNumber && !overrides.force) {
     return { order, result: { trackingNumber: order.shipglobal.trackingNumber, shipmentId: order.shipglobal.shipmentId, duplicatePrevented: true } };
   }
   const now = new Date().toISOString();
+  const sgOptions = getShipGlobalOptionsForOrder(order);
   try {
-    const sgRes = await shipglobalService.addOrder(order, overrides);
+    const sgRes = await shipglobalService.addOrder(order, overrides, sgOptions);
     order.shipglobal = {
       ...(order.shipglobal || {}),
-      environment: sgRes.environment,
+      environment: isCodTestOrder(order) ? "sandbox" : sgRes.environment,
+      isTestShipment: isCodTestOrder(order),
       selectedService: sgRes.service,
       shipmentId: sgRes.shipmentId,
       trackingNumber: sgRes.trackingNumber,
@@ -2210,7 +2250,7 @@ async function createShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin", o
     }
     order.updatedAt = now;
     if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
-    order.auditLogs.unshift({ action: "SHIPGLOBAL_CREATE_SHIPMENT", adminUser, note: `Tracking: ${sgRes.trackingNumber || "pending"}`, timestamp: now });
+    order.auditLogs.unshift({ action: "SHIPGLOBAL_CREATE_SHIPMENT", adminUser, note: `Env: ${order.shipglobal.environment} | Tracking: ${sgRes.trackingNumber || "pending"}`, timestamp: now });
     await persistOrderUpdate(order);
     return { order, result: sgRes };
   } catch (err) {
@@ -2223,10 +2263,16 @@ async function createShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin", o
 async function getShipGlobalLabelAdmin(orderNumber, adminUser = "Admin") {
   const order = await getOrder(orderNumber);
   if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  if (!isOrderEligibleForShipGlobal(order)) {
+    const err = new Error(`Order #${orderNumber} is not eligible for ShipGlobal label retrieval.`);
+    err.httpStatus = 400;
+    err.errorCode = "SHIPGLOBAL_PAYMENT_REQUIRED";
+    throw err;
+  }
   const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
   if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
   const now = new Date().toISOString();
-  const labelRes = await shipglobalService.getLabel(tracking);
+  const labelRes = await shipglobalService.getLabel(tracking, getShipGlobalOptionsForOrder(order));
   order.shipglobal = {
     ...(order.shipglobal || {}),
     labelUrl: labelRes.labelUrl || order.shipglobal?.labelUrl || null,
@@ -2244,7 +2290,7 @@ async function refreshShipGlobalTracking(orderNumber, { forceRefresh = false } =
   const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
   if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
   const now = new Date().toISOString();
-  const trackRes = await shipglobalService.trackShipment(tracking, { forceRefresh });
+  const trackRes = await shipglobalService.trackShipment(tracking, { forceRefresh, ...getShipGlobalOptionsForOrder(order) });
   order.shipglobal = {
     ...(order.shipglobal || {}),
     shipmentStatus: trackRes.shipmentStatus,
@@ -2264,7 +2310,7 @@ async function cancelShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin") {
   const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
   if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
   const now = new Date().toISOString();
-  const cancelRes = await shipglobalService.cancelOrder(tracking);
+  const cancelRes = await shipglobalService.cancelOrder(tracking, getShipGlobalOptionsForOrder(order));
   order.shipglobal = {
     ...(order.shipglobal || {}),
     cancellationStatus: "CANCELLED",
@@ -2343,6 +2389,9 @@ async function getShipmentsDashboardAdmin(filters = {}) {
       shipmentStatus: rawStatus,
       labelUrl: o.shipglobal?.labelUrl || null,
       paymentStatus: o.payment?.status || "PENDING",
+      paymentMethod: o.payment?.method || o.payment?.provider || "Online",
+      isTestOrder: isCodTestOrder(o),
+      environment: o.shipglobal?.environment || (isCodTestOrder(o) ? "sandbox" : "production"),
       createdAt: o.createdAt,
       rawOrder: o
     };
@@ -2385,6 +2434,9 @@ module.exports = {
   refreshShipGlobalTracking,
   cancelShipGlobalShipmentAdmin,
   getShipmentsDashboardAdmin,
+  isCodTestOrder,
+  isOrderEligibleForShipGlobal,
+  persistOrderUpdate,
   isOrderSessionExpired,
   markOrderAsExpired,
   getOrderBySessionId,

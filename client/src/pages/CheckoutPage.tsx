@@ -57,10 +57,11 @@ interface PaymentEligibilityResult {
   shippingCountryCode: string;
   billingCountryCode: string;
   transactionType: string;
-  eligibleProviders: Array<"RAZORPAY" | "PAYPAL">;
+  eligibleProviders: Array<"RAZORPAY" | "PAYPAL" | "COD_TEST">;
   providers: {
     RAZORPAY: ProviderEligibilityInfo;
     PAYPAL: ProviderEligibilityInfo;
+    COD_TEST?: ProviderEligibilityInfo;
   };
   unavailableReason: string | null;
 }
@@ -228,7 +229,27 @@ export const CheckoutPage: React.FC = () => {
   const routeLocation = useLocation();
   const { items, appliedCoupon, clearCart, updateQuantity, removeFromCart } = useCart();
   const { currentCountry, currentCurrency, formatPrice, exchangeRates, setCountry } = useCurrency();
-  const { user, signIn } = useAuth();
+  const { user, firebaseUser, signIn } = useAuth();
+
+  const getCodTestAuthHeaders = async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    const adminTok =
+      localStorage.getItem("drmedex_admin_session_token") ||
+      sessionStorage.getItem("drmedex_admin_session_token") ||
+      localStorage.getItem("drmedex_admin_token") ||
+      sessionStorage.getItem("drmedex_admin_token") ||
+      "";
+    if (adminTok) headers["x-admin-token"] = adminTok;
+    if (firebaseUser) {
+      try {
+        const fbToken = await firebaseUser.getIdToken();
+        if (fbToken) headers["x-firebase-token"] = fbToken;
+      } catch {
+        // Ignore Firebase token fetch failure
+      }
+    }
+    return headers;
+  };
 
   // Primary 3-step checkout state: 1 = CART, 2 = CHECKOUT, 3 = PAYMENT
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(() => {
@@ -258,6 +279,7 @@ export const CheckoutPage: React.FC = () => {
   const [isInitializingSession, setIsInitializingSession] = useState(false);
   const [isRazorpayLoading, setIsRazorpayLoading] = useState(false);
   const [isPaypalLoading, setIsPaypalLoading] = useState(false);
+  const [isCodTestLoading, setIsCodTestLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   // Optional Sign In modal in Step 2 (so existing buyers can sign in without blocking guests)
@@ -658,33 +680,42 @@ export const CheckoutPage: React.FC = () => {
     const storedSubView = sessionStorage.getItem("drmedex_payment_subview");
     if (!storedOrderNumber || items.length === 0) return;
 
-    fetch(`/api/checkout/session/${encodeURIComponent(storedOrderNumber)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        const sessionDisplayCurrency = data?.pricing?.displayCurrency;
-        const mismatchesCurrency =
-          Boolean(sessionDisplayCurrency) && sessionDisplayCurrency !== currentCurrency;
-        if (!data || !data.success || data.paymentStatus === "PAID" || mismatchesCurrency) {
-          sessionStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
-          sessionStorage.removeItem("drmedex_payment_subview");
-          return;
-        }
-        const serverNowMs = new Date(data.serverNow || Date.now()).getTime();
-        const offset = serverNowMs - Date.now();
-        setActivePaymentSession({
-          orderNumber: data.orderNumber,
-          checkoutSessionId: data.checkoutSessionId || checkoutSessionId,
-          paymentExpiresAt: data.paymentExpiresAt,
-          clockOffsetMs: offset,
-          pricing: data.pricing,
-          eligibility: data.eligibility
-        });
-        if (storedSubView === "providers") {
-          setCurrentStep(3);
-          setPaymentSubView("providers");
-        }
-      })
-      .catch(() => {});
+    let cancelled = false;
+    (async () => {
+      const headers = await getCodTestAuthHeaders();
+      if (cancelled) return;
+      fetch(`/api/checkout/session/${encodeURIComponent(storedOrderNumber)}`, { headers })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled) return;
+          const sessionDisplayCurrency = data?.pricing?.displayCurrency;
+          const mismatchesCurrency =
+            Boolean(sessionDisplayCurrency) && sessionDisplayCurrency !== currentCurrency;
+          if (!data || !data.success || data.paymentStatus === "PAID" || mismatchesCurrency) {
+            sessionStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
+            sessionStorage.removeItem("drmedex_payment_subview");
+            return;
+          }
+          const serverNowMs = new Date(data.serverNow || Date.now()).getTime();
+          const offset = serverNowMs - Date.now();
+          setActivePaymentSession({
+            orderNumber: data.orderNumber,
+            checkoutSessionId: data.checkoutSessionId || checkoutSessionId,
+            paymentExpiresAt: data.paymentExpiresAt,
+            clockOffsetMs: offset,
+            pricing: data.pricing,
+            eligibility: data.eligibility
+          });
+          if (storedSubView === "providers") {
+            setCurrentStep(3);
+            setPaymentSubView("providers");
+          }
+        })
+        .catch(() => {});
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Synchronized countdown timer driven by backend `paymentExpiresAt` + server clock offset
@@ -1151,9 +1182,11 @@ export const CheckoutPage: React.FC = () => {
         refreshExpired
       });
 
+      const authHeaders = await getCodTestAuthHeaders();
+
       const res = await fetch("/api/checkout/session", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify(payload)
       });
 
@@ -1198,6 +1231,43 @@ export const CheckoutPage: React.FC = () => {
       setErrorMessage(err.message || "Could not prepare payment session. Please verify your cart and details.");
     } finally {
       setIsInitializingSession(false);
+    }
+  };
+
+  // Trigger Temporary COD (Testing Only) Order Placement without Online Payment
+  const handleSelectCodTest = async () => {
+    if (!activePaymentSession || isSessionExpired || isCodTestLoading) return;
+    setIsCodTestLoading(true);
+    setErrorMessage("");
+    try {
+      const payload = buildOrderPayload({
+        orderNumber: activePaymentSession.orderNumber,
+        refreshExpired: false
+      });
+      const authHeaders = await getCodTestAuthHeaders();
+      const headers: Record<string, string> = { "Content-Type": "application/json", ...authHeaders };
+
+      const res = await fetch("/api/payment/cod/create-order", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.order) {
+        throw new Error(data.message || "Unable to place COD test order.");
+      }
+
+      sessionStorage.removeItem(SESSION_ID_STORAGE_KEY);
+      sessionStorage.removeItem(ACTIVE_ORDER_STORAGE_KEY);
+      sessionStorage.removeItem("drmedex_payment_subview");
+      setActivePaymentSession(null);
+      setCompletedOrder(data.order);
+      clearCart();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to place COD test order.");
+    } finally {
+      setIsCodTestLoading(false);
     }
   };
 
@@ -1454,30 +1524,39 @@ export const CheckoutPage: React.FC = () => {
 
   // ORDER CONFIRMATION VIEW (Shown only after verified payment confirmation)
   if (completedOrder) {
-    const isCod = completedOrder.payment?.provider === "COD";
+    const isCodTest = completedOrder.payment?.provider === "COD_TEST" || completedOrder.isTestOrder === true;
+    const isCod = completedOrder.payment?.provider === "COD" || isCodTest;
     const isRazorpay = completedOrder.payment?.provider === "RAZORPAY" || completedOrder.payment?.method?.toLowerCase().includes("razorpay");
-    const orderStatus = completedOrder.orderStatus || completedOrder.status || "PLACED";
-    const paymentStatus = completedOrder.payment?.status || (isCod ? "PENDING" : "PAID");
+    const orderStatus = completedOrder.orderStatus || completedOrder.status || (isCodTest ? "TEST_ORDER" : "PLACED");
+    const paymentStatus = completedOrder.payment?.status || (isCodTest ? "COD_TEST_PENDING" : isCod ? "PENDING" : "PAID");
 
     return (
       <div className="w-full bg-[#FFFFFF] min-h-screen py-8 sm:py-12">
         <div className="max-w-3xl mx-auto px-4 sm:px-6">
           <div className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-10 shadow-xs space-y-6">
             <div className="text-center space-y-3">
-              <div className="w-16 h-16 bg-[#F4F7F2] text-[#2D5A4A] rounded-full flex items-center justify-center mx-auto ring-8 ring-[#F4F7F2]/50">
+              <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto ring-8 ${isCodTest ? "bg-amber-50 text-amber-700 ring-amber-50/60" : "bg-[#F4F7F2] text-[#2D5A4A] ring-[#F4F7F2]/50"}`}>
                 <CheckCircle2 size={36} />
               </div>
               <div className="space-y-1">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-2xs font-bold tracking-wider uppercase bg-[#F4F7F2] text-[#2D5A4A]">
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-2xs font-bold tracking-wider uppercase ${isCodTest ? "bg-amber-100 text-amber-900 border border-amber-300" : "bg-[#F4F7F2] text-[#2D5A4A]"}`}>
                   <ShieldCheck size={13} />
-                  {isRazorpay ? "Verified Razorpay Payment" : isCod ? "Order Placed" : "Verified PayPal Transaction"}
+                  {isCodTest ? "COD Test Order (Not Paid — Testing Only)" : isRazorpay ? "Verified Razorpay Payment" : isCod ? "Order Placed" : "Verified PayPal Transaction"}
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-black text-[#171717] tracking-tight">
-                  Order Confirmed &amp; Payment Verified
+                  {isCodTest ? "Test Order Placed (COD Testing Only)" : "Order Confirmed & Payment Verified"}
                 </h1>
                 <p className="text-sm text-neutral-600 max-w-lg mx-auto">
-                  A formal commercial confirmation and tax invoice have been transmitted to{" "}
-                  <strong className="text-neutral-900">{completedOrder.customer?.email}</strong>.
+                  {isCodTest ? (
+                    <>
+                      Test order recorded for <strong className="text-neutral-900">{completedOrder.customer?.email}</strong>. No online payment was collected; ready for Admin ShipGlobal Sandbox verification.
+                    </>
+                  ) : (
+                    <>
+                      A formal commercial confirmation and tax invoice have been transmitted to{" "}
+                      <strong className="text-neutral-900">{completedOrder.customer?.email}</strong>.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -1486,9 +1565,11 @@ export const CheckoutPage: React.FC = () => {
               <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50 flex items-center justify-between">
                 <div>
                   <div className="text-3xs font-extrabold uppercase tracking-wider text-neutral-400">Order Status</div>
-                  <div className="font-bold text-xs text-neutral-800 mt-0.5">Fulfillment Pipeline</div>
+                  <div className="font-bold text-xs text-neutral-800 mt-0.5">
+                    {isCodTest ? "Test Order (ShipGlobal Sandbox)" : "Fulfillment Pipeline"}
+                  </div>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border ${isCodTest ? "bg-amber-50 text-amber-800 border-amber-300" : "bg-emerald-50 text-emerald-800 border-emerald-200"}`}>
                   {orderStatus}
                 </span>
               </div>
@@ -1496,11 +1577,11 @@ export const CheckoutPage: React.FC = () => {
                 <div>
                   <div className="text-3xs font-extrabold uppercase tracking-wider text-neutral-400">Payment Status</div>
                   <div className="font-bold text-xs text-neutral-800 mt-0.5">
-                    {isRazorpay ? "Razorpay" : "PayPal"}
+                    {isCodTest ? "COD (Testing Only)" : isRazorpay ? "Razorpay" : "PayPal"}
                   </div>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  {paymentStatus}
+                <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border ${isCodTest ? "bg-amber-50 text-amber-800 border-amber-300" : "bg-emerald-50 text-emerald-800 border-emerald-200"}`}>
+                  {isCodTest ? "Test Payment Pending" : paymentStatus}
                 </span>
               </div>
             </div>
@@ -1510,7 +1591,13 @@ export const CheckoutPage: React.FC = () => {
                 <div className="text-2xs font-bold text-neutral-500 uppercase tracking-wider">Order Reference</div>
                 <div className="text-2xl font-mono font-black text-[#2D5A4A] mt-0.5">{completedOrder.orderNumber}</div>
                 <div className="text-xs text-neutral-500 mt-1">
-                  {isRazorpay ? (
+                  {isCodTest ? (
+                    <span>
+                      Carrier: <span className="font-semibold text-neutral-800">{completedOrder.shipglobal?.carrier || completedOrder.shippingMethod?.carrier || "ShipGlobal"}</span>
+                      {" "}• Service: <span className="font-semibold text-neutral-800">{completedOrder.shipglobal?.selectedService || completedOrder.shippingMethod?.shipglobalService || completedOrder.shippingMethod?.name || "Standard"}</span>
+                      {" "}• Shipping: <span className="font-semibold text-neutral-800">₹{Number(completedOrder.pricing?.shippingINR ?? 0).toFixed(2)} INR</span>
+                    </span>
+                  ) : isRazorpay ? (
                     <span>Payment ID: <span className="font-mono text-neutral-800">{completedOrder.payment?.razorpayPaymentId || "Verified"}</span></span>
                   ) : (
                     <span>Capture ID: <span className="font-mono text-neutral-800">{completedOrder.payment?.paypalCaptureId || completedOrder.payment?.transactionId || "Confirmed"}</span></span>
@@ -2303,6 +2390,41 @@ export const CheckoutPage: React.FC = () => {
                         <Loader2 size={18} className="animate-spin" />
                       ) : (
                         <ArrowRight size={18} className="text-[#0079C1] animate-payment-arrow" />
+                      )}
+                    </div>
+                  </button>
+                )}
+
+                {activePaymentSession.eligibility.eligibleProviders.includes("COD_TEST") && (
+                  <button
+                    type="button"
+                    disabled={isSessionExpired || isCodTestLoading || isRazorpayLoading || isPaypalLoading}
+                    onClick={handleSelectCodTest}
+                    className="w-full p-4 sm:p-5 rounded-xl border-2 border-dashed border-amber-400 hover:border-amber-500 hover:bg-amber-50/70 bg-amber-50/35 transition-colors flex items-center justify-between gap-4 text-left cursor-pointer group disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0 font-black text-xs">
+                        TEST
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-base font-extrabold text-amber-950">
+                            Cash on Delivery (Testing Only)
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-200/80 text-amber-900">
+                            Temporary Test Mode
+                          </span>
+                        </div>
+                        <div className="text-xs text-amber-900/80 mt-0.5">
+                          Places an unpaid test order (COD_TEST_PENDING) for Admin ShipGlobal Sandbox verification. Not a commercial payment method.
+                        </div>
+                      </div>
+                    </div>
+                    <div className="shrink-0 flex items-center text-amber-900 font-bold">
+                      {isCodTestLoading ? (
+                        <Loader2 size={18} className="animate-spin text-amber-700" />
+                      ) : (
+                        <ArrowRight size={18} className="text-amber-700 animate-payment-arrow" />
                       )}
                     </div>
                   </button>

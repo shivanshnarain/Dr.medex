@@ -925,13 +925,40 @@ router.post("/shipping/quote", async (req, res) => {
   }
 });
 
-router.get("/payment/eligibility", (req, res) => {
+async function isCodTestAuthorized(req) {
+  if (!paymentEligibilityService.isCodTestModeEnabled()) return false;
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+  const adminToken = String(req.headers["x-admin-token"] || bearerToken || "").trim();
+  if (adminToken && authService.validateSession(adminToken)) {
+    return true;
+  }
+  const firebaseToken = String(req.headers["x-firebase-token"] || bearerToken || "").trim();
+  if (firebaseToken) {
+    try {
+      const { auth } = await authMigrationService._getFirebaseAuth();
+      if (auth) {
+        const decoded = await auth.verifyIdToken(firebaseToken);
+        if (decoded?.email && paymentEligibilityService.isCodTestEmailAllowed(decoded.email)) {
+          return true;
+        }
+      }
+    } catch {
+      // Invalid or expired Firebase token
+    }
+  }
+  return false;
+}
+
+router.get("/payment/eligibility", async (req, res) => {
   try {
     const { shippingCountryCode, billingCountryCode, currency } = req.query;
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode,
       billingCountryCode,
-      requestedCurrency: currency || "INR"
+      requestedCurrency: currency || "INR",
+      codTestAuthorized: await isCodTestAuthorized(req)
     });
     res.json({ success: true, ...eligibility });
   } catch (err) {
@@ -959,7 +986,8 @@ router.post("/checkout/session", async (req, res) => {
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode: shipCountry,
       billingCountryCode: billCountry,
-      requestedCurrency: reqCurrency
+      requestedCurrency: reqCurrency,
+      codTestAuthorized: await isCodTestAuthorized(req)
     });
 
     const order = await orderService.createOrRetrieveCheckoutSession(body);
@@ -1003,7 +1031,8 @@ router.get("/checkout/session/:orderNumber", async (req, res) => {
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode: order.shippingAddress?.countryCode || order.customer?.countryCode,
       billingCountryCode: order.billingAddress?.countryCode || order.shippingAddress?.countryCode,
-      requestedCurrency: order.pricing?.displayCurrency || order.pricing?.currency || "INR"
+      requestedCurrency: order.pricing?.displayCurrency || order.pricing?.currency || "INR",
+      codTestAuthorized: await isCodTestAuthorized(req)
     });
 
     res.json({
@@ -1714,34 +1743,86 @@ router.get(["/orders/:id/invoice", "/payment/orders/:id/invoice"], async (req, r
   }
 });
 
-// CASH ON DELIVERY (COD) ORDER CREATION
+// TEMPORARY CASH ON DELIVERY (COD) TEST ORDER CREATION (RESTRICTED)
 router.post("/payment/cod/create-order", async (req, res) => {
   try {
+    if (!paymentEligibilityService.isCodTestModeEnabled()) {
+      return res.status(403).json({
+        success: false,
+        code: "COD_TEST_MODE_DISABLED",
+        message: "Cash on Delivery (Testing Only) is currently disabled."
+      });
+    }
+    if (!(await isCodTestAuthorized(req))) {
+      return res.status(403).json({
+        success: false,
+        code: "COD_TEST_UNAUTHORIZED",
+        message: "Cash on Delivery (Testing Only) is restricted to authorized Admin or test accounts."
+      });
+    }
+
     const payload = {
       ...req.body,
-      paymentMethod: "Cash on Delivery",
-      paymentProvider: "COD"
+      paymentMethod: "COD (Testing Only)",
+      paymentProvider: "COD_TEST"
     };
-    const order = await orderService.createPendingOrder(payload);
-    order.payment.provider = "COD";
-    order.payment.method = "Cash on Delivery";
-    order.payment.status = "PENDING";
-    order.orderStatus = "PLACED";
-    order.status = "PLACED";
+    const order = await orderService.createOrRetrieveCheckoutSession(payload);
+    const now = new Date().toISOString();
 
-    // Update in MongoDB
-    try {
-      const client = await mongoService.getClient();
-      const db = client.db(process.env.MONGODB_DB || "drmedex");
-      await db.collection("orders").updateOne(
-        { orderNumber: order.orderNumber },
-        { $set: order },
-        { upsert: true }
-      );
-    } catch (e) {}
+    order.isTestOrder = true;
+    order.testMode = "COD_TEST";
+    order.payment = {
+      ...(order.payment || {}),
+      provider: "COD_TEST",
+      method: "COD (Testing Only)",
+      status: "COD_TEST_PENDING",
+      isTestPayment: true,
+      paidAt: null
+    };
+    order.orderStatus = "TEST_ORDER";
+    order.status = "TEST_ORDER";
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      environment: "sandbox",
+      isTestShipment: true,
+      carrier: order.shipglobal?.carrier || order.shippingMethod?.carrier || null,
+      selectedService: order.shipglobal?.selectedService || order.shippingMethod?.shipglobalService || order.shippingMethod?.name || null,
+      shippingAmountINR: order.shipglobal?.shippingAmountINR ?? order.pricing?.shippingINR ?? 0,
+      shipmentStatus: order.shipglobal?.shipmentStatus || "NOT_DISPATCHED",
+      updatedAt: now
+    };
+    if (Array.isArray(order.trackingTimeline)) {
+      order.trackingTimeline = order.trackingTimeline.map((step) => {
+        if (step.stage === "ORDER_PLACED") {
+          return {
+            ...step,
+            title: "Test Order Placed (COD Testing Only)",
+            completed: true,
+            details: "Temporary COD test order placed without online payment (ShipGlobal Sandbox target)."
+          };
+        }
+        if (step.stage === "PAYMENT_CONFIRMED") {
+          return {
+            ...step,
+            title: "Test Payment Pending",
+            completed: false,
+            details: "COD Testing Only — unpaid test order (not marked as paid)."
+          };
+        }
+        return step;
+      });
+    }
+    order.updatedAt = now;
 
-    // Send COD invoice with "PAYMENT DUE (CASH ON DELIVERY)"
-    emailService.sendOrderInvoiceEmail(order).catch(() => {});
+    if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
+    order.auditLogs.unshift({
+      action: "COD_TEST_ORDER_CREATED",
+      adminUser: req.body?.customer?.email || "Authorized Tester",
+      note: "Temporary COD test order created without online payment (ShipGlobal Sandbox target).",
+      timestamp: now
+    });
+
+    await orderService.persistOrderUpdate(order);
 
     res.json({ success: true, order });
   } catch (err) {

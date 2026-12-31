@@ -294,6 +294,7 @@ export interface Order {
     subtotal: number;
     discount: number;
     shipping: number;
+    shippingINR?: number;
     tax: number;
     grandTotal: number;
     currency: string;
@@ -305,6 +306,7 @@ export interface Order {
     id: string;
     name: string;
     carrier: string;
+    shipglobalService?: string;
     estimatedDays: string;
     trackingNumber: string;
     trackingUrl: string;
@@ -323,6 +325,16 @@ export interface Order {
   };
   fulfillmentStatus?: string;
   orderStatus?: string;
+  isTestOrder?: boolean;
+  testMode?: string;
+  shipglobal?: {
+    environment?: string;
+    selectedService?: string;
+    carrier?: string;
+    shippingAmountINR?: number;
+    shipmentStatus?: string;
+    trackingNumber?: string | null;
+  };
   paymentMethod?: string;
   paymentProvider?: string;
   status: string;

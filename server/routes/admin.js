@@ -437,6 +437,13 @@ router.post("/orders/:id/refund", requireAdmin, async (req, res) => {
       return res.status(404).json({ success: false, message: `Order #${orderId} not found.` });
     }
 
+    if (order.isTestOrder || order.payment?.provider === "COD_TEST" || order.payment?.status === "COD_TEST_PENDING") {
+      return res.status(400).json({
+        success: false,
+        message: `Order #${orderId} is a COD test order with no real payment and cannot be refunded.`
+      });
+    }
+
     if (!order.payment || (order.payment.status !== "PAID" && order.payment.status !== "PARTIALLY_REFUNDED")) {
       return res.status(400).json({
         success: false,
