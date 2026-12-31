@@ -406,3 +406,9 @@
     min-height: 44px;
   }
 }
+
+/* Below-the-fold deferred rendering for continuous catalogue image gallery */
+.catalogue-group-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}

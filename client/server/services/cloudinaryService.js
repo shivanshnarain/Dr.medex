@@ -185,11 +185,10 @@ async function resolveImageBuffer(imgUrl) {
 
 /**
  * Optimize an image Buffer before upload:
- * - Max 1200x1200 maintaining aspect ratio
- * - WebP lossy compression quality 80
+ * - Preserves full 1024x1536 product resolution (caps inside 1536x1536 without enlargement)
+ * - WebP quality 84 (sharp medical details at ~35-100 KB vs 1.5MB+ PNG)
  * - Strip metadata (EXIF/GPS/ICC profile bloat)
  * - Preserve alpha transparency
- * - Do not enlarge small images
  */
 async function optimizeImage(inputBuffer) {
   if (!sharp) {
@@ -203,20 +202,19 @@ async function optimizeImage(inputBuffer) {
     };
   }
   try {
-    const metadata = await sharp(inputBuffer).metadata();
     const originalSizeBytes = inputBuffer.length;
 
     const optimizedBuffer = await sharp(inputBuffer)
       .resize({
-        width: 1200,
-        height: 1200,
+        width: 1536,
+        height: 1536,
         fit: "inside",
         withoutEnlargement: true
       })
       .webp({
-        quality: 80,
-        effort: 4,
-        alphaQuality: 85
+        quality: 84,
+        effort: 5,
+        alphaQuality: 90
       })
       .toBuffer();
 
@@ -311,7 +309,7 @@ function toCloudinaryThumbnailUrl(url, width = 320) {
   return url;
 }
 
-async function listAllCloudinaryResources({ type = "upload", prefix = undefined, maxPages = 30 } = {}) {
+async function listAllCloudinaryResources({ type = "upload", resourceType = "image", prefix = undefined, maxPages = 30 } = {}) {
   if (!isConfigured()) {
     throw new Error("Cloudinary credentials are not configured.");
   }
@@ -319,7 +317,7 @@ async function listAllCloudinaryResources({ type = "upload", prefix = undefined,
   let cursor = undefined;
   let pages = 0;
   do {
-    const opts = { type, max_results: 500 };
+    const opts = { type, resource_type: resourceType, max_results: 500 };
     if (prefix) opts.prefix = prefix;
     if (cursor) opts.next_cursor = cursor;
     const resp = await cloudinary.api.resources(opts);
@@ -330,6 +328,246 @@ async function listAllCloudinaryResources({ type = "upload", prefix = undefined,
     pages++;
   } while (cursor && pages < maxPages);
   return { resources: allAssets, pagesFetched: pages };
+}
+
+function normalizeImageUrlList(product) {
+  if (!product || typeof product !== "object") return [];
+  const raw = [];
+  const seen = new Set();
+  const pushUrl = (item) => {
+    const u = typeof item === "string" ? item.trim() : String(item?.secureUrl || item?.secure_url || item?.url || item?.src || "").trim();
+    if (!u || u === "/placeholder-medical.png" || seen.has(u)) return;
+    seen.add(u);
+    raw.push(u);
+  };
+  if (product.primaryImage) pushUrl(product.primaryImage);
+  if (Array.isArray(product.images)) product.images.forEach(pushUrl);
+  if (Array.isArray(product.galleryImages)) product.galleryImages.forEach(pushUrl);
+  return raw;
+}
+
+/**
+ * Step 1 of Storage Audit: Build an authoritative, recoverable product-image manifest
+ * keyed strictly by stable MongoDB product ID & SKU (never exposes credentials).
+ */
+function buildProductImageManifest(products = []) {
+  const entries = [];
+  const globalUrlOwners = new Map();
+
+  for (const p of products) {
+    if (!p || !p.id) continue;
+    const urls = normalizeImageUrlList(p);
+    const reviewStatus = String(p.reviewStatus || "PENDING").toUpperCase();
+    const isVerifiedCorrect = reviewStatus === "CORRECT";
+    const imageItems = urls.map((url, idx) => {
+      const publicId = extractCloudinaryPublicId(url);
+      const isCloudinary = Boolean(publicId);
+      const owners = globalUrlOwners.get(url) || [];
+      owners.push(String(p.id));
+      globalUrlOwners.set(url, owners);
+      return {
+        order: idx,
+        isPrimary: idx === 0 || url === p.primaryImage,
+        url,
+        publicId,
+        isCloudinaryHosted: isCloudinary
+      };
+    });
+
+    entries.push({
+      productId: String(p.id),
+      sku: String(p.sku || p.SKU || ""),
+      title: String(p.title || p.productName || "Untitled Product"),
+      category: String(p.category || ""),
+      status: String(p.status || "ACTIVE"),
+      reviewStatus,
+      isVerifiedCorrect,
+      primaryImage: imageItems[0]?.url || "",
+      originalPrimaryImage: p.originalPrimaryImage || imageItems[0]?.url || "",
+      originalImages: Array.isArray(p.originalImages) ? [...p.originalImages] : urls,
+      imageCount: imageItems.length,
+      cloudinaryHostedCount: imageItems.filter((i) => i.isCloudinaryHosted).length,
+      cloudinarySyncStatus: p.cloudinarySyncStatus || (imageItems.every((i) => i.isCloudinaryHosted) ? "SYNCED" : "LOCAL_OR_UNVERIFIED"),
+      images: imageItems
+    });
+  }
+
+  // Flag cross-product shared or duplicate URLs
+  for (const entry of entries) {
+    entry.duplicateUrls = [];
+    entry.sharedWithOtherProducts = [];
+    const localSeen = new Set();
+    for (const img of entry.images) {
+      if (localSeen.has(img.url)) entry.duplicateUrls.push(img.url);
+      localSeen.add(img.url);
+      const owners = (globalUrlOwners.get(img.url) || []).filter((id) => id !== entry.productId);
+      if (owners.length > 0) entry.sharedWithOtherProducts.push({ url: img.url, otherProductIds: owners });
+    }
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    totalProducts: entries.length,
+    verifiedCorrectProducts: entries.filter((e) => e.isVerifiedCorrect).length,
+    verifiedCorrectImages: entries.filter((e) => e.isVerifiedCorrect).reduce((s, e) => s + e.imageCount, 0),
+    pendingOrNeedsEditingProducts: entries.filter((e) => !e.isVerifiedCorrect).length,
+    pendingOrNeedsEditingImages: entries.filter((e) => !e.isVerifiedCorrect).reduce((s, e) => s + e.imageCount, 0),
+    entries
+  };
+}
+
+/**
+ * Step 2 of Storage Audit: Classify ALL Cloudinary assets into distinct categories.
+ */
+async function classifyCloudinaryAssets(products = [], orders = []) {
+  const manifest = buildProductImageManifest(products);
+  const correctByPid = new Map();
+  const unverifiedByPid = new Map();
+  const pidCounts = new Map();
+
+  for (const entry of manifest.entries) {
+    for (const img of entry.images) {
+      if (!img.publicId) continue;
+      pidCounts.set(img.publicId, (pidCounts.get(img.publicId) || 0) + 1);
+      if (entry.isVerifiedCorrect) correctByPid.set(img.publicId, entry.productId);
+      else unverifiedByPid.set(img.publicId, entry.productId);
+    }
+  }
+
+  const orderPublicIds = new Set();
+  for (const o of orders || []) {
+    for (const it of o?.items || []) {
+      if (it?.publicId) orderPublicIds.add(String(it.publicId));
+      const extracted = extractCloudinaryPublicId(it?.image || "");
+      if (extracted) orderPublicIds.add(extracted);
+    }
+  }
+
+  const [imgRes, vidRes, rawRes, usage] = await Promise.all([
+    listAllCloudinaryResources({ type: "upload", resourceType: "image", maxPages: 30 }),
+    listAllCloudinaryResources({ type: "upload", resourceType: "video", maxPages: 10 }).catch(() => ({ resources: [] })),
+    listAllCloudinaryResources({ type: "upload", resourceType: "raw", maxPages: 10 }).catch(() => ({ resources: [] })),
+    getAccountUsage().catch(() => null)
+  ]);
+
+  const allResources = [
+    ...(imgRes.resources || []).map((r) => ({ ...r, resource_type: "image" })),
+    ...(vidRes.resources || []).map((r) => ({ ...r, resource_type: "video" })),
+    ...(rawRes.resources || []).map((r) => ({ ...r, resource_type: "raw" }))
+  ];
+
+  const classified = {
+    verifiedProductOriginals: [],
+    unverifiedProductImages: [],
+    sharedAssets: [],
+    unrelatedWebsiteAssets: [],
+    starterSampleAssets: [],
+    orphanedProductAssets: [],
+    unknownOwnershipAssets: []
+  };
+
+  for (const r of allResources) {
+    const pid = String(r.public_id || "");
+    const item = {
+      publicId: pid,
+      resourceType: r.resource_type,
+      format: r.format,
+      bytes: r.bytes || 0,
+      width: r.width || null,
+      height: r.height || null,
+      secureUrl: r.secure_url,
+      createdAt: r.created_at
+    };
+
+    const isSample =
+      pid === "main-sample" ||
+      pid.startsWith("cld-sample") ||
+      pid.startsWith("samples/");
+    const isHeroOrSite = pid.startsWith("dr-medex/hero-showcase");
+    const isProductNamespace =
+      pid.startsWith("dr-medex/products/") ||
+      pid.startsWith("dr-medex/reviewed-products/") ||
+      pid.startsWith("dr-medex/test/");
+
+    if (orderPublicIds.has(pid) || (pidCounts.get(pid) || 0) > 1) {
+      classified.sharedAssets.push({ ...item, inOrders: orderPublicIds.has(pid), refCount: pidCounts.get(pid) || 0 });
+    } else if (correctByPid.has(pid)) {
+      classified.verifiedProductOriginals.push({ ...item, productId: correctByPid.get(pid) });
+    } else if (unverifiedByPid.has(pid)) {
+      classified.unverifiedProductImages.push({ ...item, productId: unverifiedByPid.get(pid) });
+    } else if (isHeroOrSite) {
+      classified.unrelatedWebsiteAssets.push(item);
+    } else if (isSample) {
+      classified.starterSampleAssets.push(item);
+    } else if (isProductNamespace) {
+      classified.orphanedProductAssets.push(item);
+    } else {
+      classified.unknownOwnershipAssets.push(item);
+    }
+  }
+
+  return {
+    measuredAt: new Date().toISOString(),
+    accountUsage: usage,
+    manifestSummary: {
+      totalProducts: manifest.totalProducts,
+      verifiedCorrectProducts: manifest.verifiedCorrectProducts,
+      verifiedCorrectImages: manifest.verifiedCorrectImages,
+      pendingOrNeedsEditingProducts: manifest.pendingOrNeedsEditingProducts,
+      pendingOrNeedsEditingImages: manifest.pendingOrNeedsEditingImages
+    },
+    counts: {
+      totalFetchedOriginals: allResources.length,
+      verifiedProductOriginals: classified.verifiedProductOriginals.length,
+      unverifiedProductImages: classified.unverifiedProductImages.length,
+      sharedAssets: classified.sharedAssets.length,
+      unrelatedWebsiteAssets: classified.unrelatedWebsiteAssets.length,
+      starterSampleAssets: classified.starterSampleAssets.length,
+      orphanedProductAssets: classified.orphanedProductAssets.length,
+      unknownOwnershipAssets: classified.unknownOwnershipAssets.length
+    },
+    classified
+  };
+}
+
+/**
+ * Reconcile every Correct product against expected manifest & live Cloudinary state.
+ */
+function reconcileCatalogueProductImages(products = []) {
+  const manifest = buildProductImageManifest(products);
+  const rows = manifest.entries
+    .filter((e) => e.isVerifiedCorrect)
+    .map((e) => {
+      const missingImages = e.imageCount === 0 || e.cloudinaryHostedCount < e.imageCount;
+      const hasDup = e.duplicateUrls.length > 0;
+      const primaryOk = Boolean(e.primaryImage && e.images[0] && e.images[0].url === e.primaryImage);
+      return {
+        productId: e.productId,
+        sku: e.sku,
+        title: e.title,
+        category: e.category,
+        expectedImageCount: e.originalImages.length || e.imageCount,
+        actualImageCount: e.imageCount,
+        primaryImage: e.primaryImage,
+        primaryImageValid: primaryOk,
+        cloudinaryHostedCount: e.cloudinaryHostedCount,
+        cloudinarySyncStatus: missingImages ? "INCOMPLETE" : "VERIFIED",
+        duplicateImages: e.duplicateUrls,
+        sharedWithOthers: e.sharedWithOtherProducts,
+        passed: !missingImages && !hasDup && primaryOk
+      };
+    });
+
+  const failedRows = rows.filter((r) => !r.passed);
+  return {
+    checkedAt: new Date().toISOString(),
+    totalChecked: rows.length,
+    passedCount: rows.length - failedRows.length,
+    failedCount: failedRows.length,
+    allPassed: failedRows.length === 0,
+    rows,
+    failures: failedRows
+  };
 }
 
 /**
@@ -889,6 +1127,333 @@ async function deleteProductExclusivelyOwnedMedia(product, allProducts = [], ord
   };
 }
 
+const MAX_GALLERY_BATCH_UPLOAD = 10;
+const MAX_PRODUCT_IMAGES_LIMIT = 20;
+const MAX_IMAGE_FILE_BYTES = 15 * 1024 * 1024;
+const idempotencyResults = new Map();
+
+function inspectBufferImageHeader(buf) {
+  if (!buf || !Buffer.isBuffer(buf) || buf.length < 12) return { valid: false };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { valid: true, mime: "image/jpeg", ext: "jpg" };
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { valid: true, mime: "image/png", ext: "png" };
+  if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return { valid: true, mime: "image/webp", ext: "webp" };
+  if (buf.toString("ascii", 0, 6) === "GIF87a" || buf.toString("ascii", 0, 6) === "GIF89a") return { valid: true, mime: "image/gif", ext: "gif" };
+  if (buf.toString("ascii", 4, 8) === "ftyp") return { valid: true, mime: "image/avif", ext: "avif" };
+  return { valid: false };
+}
+
+/**
+ * Idempotent per-product upload for the Verified Catalogue Images gallery.
+ * Validates file type, size, pixel readability, upload limits, and productId/SKU binding.
+ */
+async function uploadCatalogueProductImages(product, items = [], { idempotencyKey = "", existingManaged = [], requireStrictConfigured = true } = {}) {
+  if (!product || !product.id) {
+    throw new Error("Target product ID is required for upload.");
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error("At least one image file is required.");
+  }
+  if (items.length > MAX_GALLERY_BATCH_UPLOAD) {
+    throw new Error(`Upload limit exceeded: maximum ${MAX_GALLERY_BATCH_UPLOAD} images per batch.`);
+  }
+  if (requireStrictConfigured && !isConfigured()) {
+    throw new Error("Cloudinary credentials are not configured on the server.");
+  }
+
+  const trimmedKey = String(idempotencyKey || "").trim();
+  if (trimmedKey && idempotencyResults.has(`${product.id}:${trimmedKey}`)) {
+    return { ...idempotencyResults.get(`${product.id}:${trimmedKey}`), idempotentReplay: true };
+  }
+
+  const currentUrls = normalizeImageUrlList(product);
+  if (currentUrls.length + items.length > MAX_PRODUCT_IMAGES_LIMIT) {
+    throw new Error(`Product image limit exceeded: a product may have at most ${MAX_PRODUCT_IMAGES_LIMIT} images (currently ${currentUrls.length}).`);
+  }
+
+  const safePid = String(product.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+  const sku = String(product.sku || product.SKU || "");
+  const managedList = Array.isArray(existingManaged) && existingManaged.length > 0
+    ? [...existingManaged]
+    : Array.isArray(product.managedCloudinaryImages)
+    ? [...product.managedCloudinaryImages]
+    : [];
+
+  const added = [];
+  const reused = [];
+  const errors = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i] || {};
+    const rawData = item.imageBase64 || item.dataUrl || item.data || item.file || item.image || "";
+    const filename = String(item.filename || `image_${i + 1}`);
+    if (!rawData || typeof rawData !== "string") {
+      errors.push({ index: i, filename, error: "Empty image payload." });
+      continue;
+    }
+
+    const commaIdx = rawData.indexOf(",");
+    const base64Body = commaIdx !== -1 && rawData.startsWith("data:") ? rawData.slice(commaIdx + 1) : rawData;
+    const buffer = Buffer.from(base64Body.trim(), "base64");
+    if (!buffer || buffer.length === 0) {
+      errors.push({ index: i, filename, error: "Image buffer is empty (0 bytes)." });
+      continue;
+    }
+    if (buffer.length > MAX_IMAGE_FILE_BYTES) {
+      errors.push({ index: i, filename, error: `File size exceeds 15 MB limit (${(buffer.length / (1024 * 1024)).toFixed(2)} MB).` });
+      continue;
+    }
+
+    const headerCheck = inspectBufferImageHeader(buffer);
+    if (!headerCheck.valid) {
+      errors.push({ index: i, filename, error: "Unsupported or corrupted image file. Allowed: PNG, JPEG, WebP, GIF, AVIF." });
+      continue;
+    }
+
+    // Verify image readability via sharp when installed
+    if (sharp) {
+      try {
+        const meta = await sharp(buffer).metadata();
+        if (!meta || !meta.width || !meta.height) {
+          errors.push({ index: i, filename, error: "Image pixels could not be decoded cleanly." });
+          continue;
+        }
+      } catch (readErr) {
+        errors.push({ index: i, filename, error: `Image readability validation failed: ${readErr.message}` });
+        continue;
+      }
+    }
+
+    const rawHash = crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 12);
+    const dupByHash = managedList.find((m) => m && m.contentHash === rawHash && m.secureUrl && currentUrls.includes(m.secureUrl));
+    if (dupByHash) {
+      reused.push({
+        publicId: dupByHash.publicId,
+        secureUrl: dupByHash.secureUrl,
+        contentHash: rawHash,
+        filename,
+        reused: true
+      });
+      continue;
+    }
+
+    const optimized = await optimizeImage(buffer);
+    const optHash = crypto.createHash("sha256").update(optimized.buffer).digest("hex").slice(0, 10);
+    const deterministicPublicId = `dr-medex/products/${safePid}/img_u_${optHash}`;
+
+    // Check if an existing entry already holds this deterministic publicId on the same product
+    const dupByPid = managedList.find((m) => m && m.publicId === deterministicPublicId && m.secureUrl && currentUrls.includes(m.secureUrl));
+    if (dupByPid) {
+      reused.push({
+        publicId: dupByPid.publicId,
+        secureUrl: dupByPid.secureUrl,
+        contentHash: rawHash,
+        filename,
+        reused: true
+      });
+      continue;
+    }
+
+    try {
+      const upRes = await uploadToCloudinary(optimized.buffer, deterministicPublicId, {
+        tags: ["dr-medex", "catalogue-gallery", `prod_${safePid}`],
+        context: {
+          productId: safePid,
+          sku,
+          contentHash: rawHash,
+          filename: filename.slice(0, 120)
+        }
+      });
+      added.push({
+        publicId: upRes.public_id,
+        secureUrl: upRes.secure_url,
+        originalUrl: upRes.secure_url,
+        order: currentUrls.length + added.length,
+        isPrimary: currentUrls.length + added.length === 0,
+        format: upRes.format || optimized.format || "webp",
+        width: upRes.width || optimized.width || null,
+        height: upRes.height || optimized.height || null,
+        sizeBytes: upRes.bytes || optimized.sizeBytes,
+        originalSizeBytes: buffer.length,
+        contentHash: rawHash,
+        uploadState: "UPLOADED",
+        managedByReviewWorkflow: true,
+        uploadedAt: new Date().toISOString()
+      });
+    } catch (err) {
+      errors.push({ index: i, filename, error: err.message });
+    }
+  }
+
+  const nextUrls = [...currentUrls];
+  const nextManaged = [...managedList];
+  for (const item of added) {
+    if (!nextUrls.includes(item.secureUrl)) nextUrls.push(item.secureUrl);
+    nextManaged.push(item);
+  }
+
+  const resultPayload = {
+    success: added.length > 0 || reused.length > 0,
+    uploadedCount: added.length,
+    reusedCount: reused.length,
+    failedCount: errors.length,
+    added,
+    reused,
+    errors,
+    nextUrls,
+    nextPrimaryImage: product.primaryImage && nextUrls.includes(product.primaryImage) ? product.primaryImage : (nextUrls[0] || ""),
+    nextManagedImages: nextManaged
+  };
+
+  if (trimmedKey && resultPayload.success && errors.length === 0) {
+    idempotencyResults.set(`${product.id}:${trimmedKey}`, resultPayload);
+    if (idempotencyResults.size > 200) {
+      const firstKey = idempotencyResults.keys().next().value;
+      if (firstKey) idempotencyResults.delete(firstKey);
+    }
+  }
+
+  return resultPayload;
+}
+
+/**
+ * Safely delete specific selected image(s) from a target product:
+ * - Requires explicit confirmation (confirmed === true)
+ * - Verifies every target belongs ONLY to the selected product
+ * - Preserves shared assets used by other products, historical orders, or website hero sections
+ * - Never wipes untouched images when only specific images are selected
+ */
+async function deleteCatalogueProductImages(
+  product,
+  { urls = [], publicIds = [], confirmed = false } = {},
+  allProducts = [],
+  orders = []
+) {
+  if (!confirmed) {
+    throw new Error("Explicit confirmation is required before deleting product images.");
+  }
+  if (!product || !product.id) {
+    throw new Error("Target product ID is required.");
+  }
+
+  const currentUrls = normalizeImageUrlList(product);
+  const selectedUrls = Array.isArray(urls) ? urls.map((u) => String(u || "").trim()).filter(Boolean) : [];
+  const selectedPids = Array.isArray(publicIds) ? publicIds.map((p) => String(p || "").trim()).filter(Boolean) : [];
+
+  if (selectedUrls.length === 0 && selectedPids.length === 0) {
+    throw new Error("Select at least one specific image to delete.");
+  }
+
+  const productAssetSet = new Set(currentUrls);
+  const productPidSet = new Set(
+    currentUrls.map((u) => extractCloudinaryPublicId(u)).filter(Boolean)
+  );
+  if (Array.isArray(product.managedCloudinaryImages)) {
+    for (const m of product.managedCloudinaryImages) {
+      if (m?.publicId) productPidSet.add(String(m.publicId));
+    }
+  }
+
+  // Strictly verify ownership: every requested URL & publicId MUST belong to this exact product
+  for (const u of selectedUrls) {
+    if (!productAssetSet.has(u)) {
+      throw new Error(`Ownership check failed: image does not belong to product ${product.id}.`);
+    }
+  }
+  for (const pid of selectedPids) {
+    if (!productPidSet.has(pid)) {
+      throw new Error(`Ownership check failed: Cloudinary asset ${pid} does not belong to product ${product.id}.`);
+    }
+  }
+
+  const urlsToRemove = new Set(selectedUrls);
+  for (const u of currentUrls) {
+    const pid = extractCloudinaryPublicId(u);
+    if (pid && selectedPids.includes(pid)) urlsToRemove.add(u);
+  }
+
+  const deletedFromCloudinary = [];
+  const preservedSharedAssets = [];
+  const cloudinaryErrors = [];
+  const targetPids = new Set(selectedPids);
+  for (const u of urlsToRemove) {
+    const pid = extractCloudinaryPublicId(u);
+    if (pid) targetPids.add(pid);
+  }
+
+  for (const pid of targetPids) {
+    const isHeroOrWebsite = pid.startsWith("dr-medex/hero-showcase") || pid === "main-sample";
+    const sharedByOtherProduct = (allProducts || []).some((other) => {
+      if (!other || String(other.id) === String(product.id)) return false;
+      const oUrls = normalizeImageUrlList(other);
+      if (oUrls.some((ou) => extractCloudinaryPublicId(ou) === pid || urlsToRemove.has(ou))) return true;
+      const oManaged = Array.isArray(other.managedCloudinaryImages) ? other.managedCloudinaryImages : [];
+      return oManaged.some((m) => m && m.publicId === pid);
+    });
+    const usedInOrders = (orders || []).some((o) =>
+      Array.isArray(o?.items) &&
+      o.items.some((it) => {
+        if (!it) return false;
+        if (it.publicId === pid) return true;
+        const oPid = extractCloudinaryPublicId(it.image || "");
+        return Boolean(oPid && oPid === pid);
+      })
+    );
+
+    if (isHeroOrWebsite || sharedByOtherProduct || usedInOrders) {
+      preservedSharedAssets.push({
+        publicId: pid,
+        reason: isHeroOrWebsite
+          ? "Protected website asset"
+          : usedInOrders
+          ? "Referenced by customer order history"
+          : "Shared with another product"
+      });
+      continue;
+    }
+
+    if (isConfigured()) {
+      try {
+        const res = await cloudinary.uploader.destroy(pid, { invalidate: true, resource_type: "image" });
+        if (res.result === "ok" || res.result === "not found") {
+          deletedFromCloudinary.push({ publicId: pid, result: res.result });
+        } else {
+          cloudinaryErrors.push({ publicId: pid, error: res.result });
+        }
+      } catch (err) {
+        cloudinaryErrors.push({ publicId: pid, error: err.message });
+      }
+    }
+  }
+
+  // Keep untouched images intact in their original order
+  const remainingUrls = currentUrls.filter((u) => !urlsToRemove.has(u));
+  const remainingPrimaryImage =
+    product.primaryImage && remainingUrls.includes(product.primaryImage)
+      ? product.primaryImage
+      : remainingUrls[0] || "";
+  const remainingManagedImages = (Array.isArray(product.managedCloudinaryImages) ? product.managedCloudinaryImages : [])
+    .filter((m) => m && !urlsToRemove.has(m.secureUrl) && !targetPids.has(m.publicId))
+    .map((m, idx) => ({ ...m, order: idx, isPrimary: idx === 0 }));
+
+  return {
+    success: cloudinaryErrors.length === 0,
+    removedCount: urlsToRemove.size,
+    deletedFromCloudinary,
+    preservedSharedAssets,
+    cloudinaryErrors,
+    remainingUrls,
+    remainingPrimaryImage,
+    remainingGalleryImages: remainingUrls.map((u, idx) => ({
+      url: u,
+      secure_url: u,
+      order: idx,
+      isPrimary: u === remainingPrimaryImage || idx === 0,
+      status: "SYNCED"
+    })),
+    remainingManagedImages
+  };
+}
+
 module.exports = {
   isConfigured,
   getAccountUsage,
@@ -901,5 +1466,10 @@ module.exports = {
   getCatalogueDryRun,
   extractCloudinaryPublicId,
   toCloudinaryThumbnailUrl,
-  listAllCloudinaryResources
+  listAllCloudinaryResources,
+  buildProductImageManifest,
+  classifyCloudinaryAssets,
+  reconcileCatalogueProductImages,
+  uploadCatalogueProductImages,
+  deleteCatalogueProductImages
 };

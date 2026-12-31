@@ -207,13 +207,15 @@ async function runTests() {
       assert.ok(adminProdSrc.includes("lastAuthoritativeSourceRef"), "Must guard against overwriting authoritative DB catalogue with incomplete fallback");
 
       const adminDashSrc = fs.readFileSync(path.join(rootDir, "client/src/pages/AdminDashboardPage.tsx"), "utf8");
+      const adminGallerySrc = fs.readFileSync(path.join(rootDir, "client/src/pages/AdminCatalogueImagesPage.tsx"), "utf8");
       assert.ok(!adminDashSrc.includes("All 193 Products"), "Hardcoded 193 strings must be replaced with dynamic totals");
       assert.ok(adminDashSrc.includes('openInspectModal("storefrontActive")'), "Storefront Active metric must be clickable");
       assert.ok(adminDashSrc.includes('openInspectModal("inactiveStored")'), "Inactive / Stored metric must be clickable");
-      assert.ok(adminDashSrc.includes("openCatalogueGallery"), "Catalogue Images card must be clickable");
-      assert.ok(adminDashSrc.includes("/api/admin/catalogue-images"), "Visual gallery must load paginated endpoint");
-      assert.ok(adminDashSrc.includes('loading="lazy"'), "Gallery thumbnails must lazy load");
-      assert.ok(adminDashSrc.includes("Account-Wide Storage"), "Storage metrics must label account-wide values clearly");
+      assert.ok(adminDashSrc.includes('to="/admin/catalogue-images"'), "Catalogue Images card must link to dedicated full-page route");
+      assert.ok(!adminDashSrc.includes("galleryOpen"), "Catalogue Images must NOT open in an inline Dashboard modal");
+      assert.ok(adminGallerySrc.includes("/api/admin/catalogue-images"), "Full-page gallery must load /api/admin/catalogue-images");
+      assert.ok(adminGallerySrc.includes('loading={isAboveFold ? "eager" : "lazy"}') || adminGallerySrc.includes('loading="lazy"'), "Gallery thumbnails must lazy load");
+      assert.ok(adminDashSrc.includes("Account Storage Used (All Assets)"), "Storage metrics must label account-wide values clearly");
       passed++;
     }
 

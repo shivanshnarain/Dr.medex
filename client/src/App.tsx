@@ -51,6 +51,7 @@ const ResetPasswordPage = safeLazy(() => import("./pages/account/ResetPasswordPa
 
 // Admin Pages (loaded strictly on-demand when visiting /admin)
 const AdminDashboardPage = safeLazy(() => import("./pages/AdminDashboardPage").then((m) => ({ default: m.AdminDashboardPage })));
+const AdminCatalogueImagesPage = safeLazy(() => import("./pages/AdminCatalogueImagesPage").then((m) => ({ default: m.AdminCatalogueImagesPage })));
 const AdminProductsPage = safeLazy(() => import("./pages/AdminProductsPage").then((m) => ({ default: m.AdminProductsPage })));
 const AdminProductEditorPage = safeLazy(() => import("./pages/AdminProductEditorPage").then((m) => ({ default: m.AdminProductEditorPage })));
 const AdminCategoriesPage = safeLazy(() => import("./pages/AdminCategoriesPage").then((m) => ({ default: m.AdminCategoriesPage })));
@@ -155,6 +156,7 @@ function AppContent() {
             {/* DR.MEDEX Central Operations Administration */}
             <Route path="/admin/login" element={<Navigate to="/account/signin?redirect=/admin" replace />} />
             <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="/admin/catalogue-images" element={<AdminCatalogueImagesPage />} />
             <Route path="/admin/products" element={<AdminProductsPage />} />
             <Route path="/admin/products/new" element={<AdminProductEditorPage />} />
             <Route path="/admin/products/:productId/edit" element={<AdminProductEditorPage />} />

@@ -432,15 +432,32 @@ module.exports = {
     let uploadResult;
     if (cloudinaryService && cloudinaryService.isConfigured()) {
       try {
+        const contentHash = crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 10);
         const safePid = (productId || "general").replace(/[^a-zA-Z0-9_-]/g, "_");
-        const publicId = `dr-medex/products/${safePid}/img_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-        const cRes = await cloudinaryService.uploadToCloudinary(buffer, publicId, {
-          tags: ["dr-medex", "admin-upload", safePid]
+        // Compress crisp 1024x1536 PNG/JPEG to optimized WebP while keeping full pixel detail
+        const optimized =
+          finalMime === "image/svg+xml"
+            ? { buffer, format: "svg", sizeBytes: buffer.length, originalSizeBytes: buffer.length, compressionRatio: 0 }
+            : await cloudinaryService.optimizeImage(buffer);
+        const publicId = `dr-medex/products/${safePid}/img_${contentHash}`;
+        const cRes = await cloudinaryService.uploadToCloudinary(optimized.buffer, publicId, {
+          tags: ["dr-medex", "admin-upload", safePid],
+          context: {
+            productId: safePid,
+            contentHash,
+            originalSizeBytes: String(optimized.originalSizeBytes || buffer.length),
+            optimizedSizeBytes: String(optimized.sizeBytes || optimized.buffer.length)
+          }
         });
         uploadResult = {
           url: cRes.secure_url || cRes.url,
           sourceUrl: "admin-upload",
-          sizeBytes: buffer.length,
+          sizeBytes: cRes.bytes || optimized.sizeBytes || buffer.length,
+          originalSizeBytes: optimized.originalSizeBytes || buffer.length,
+          compressionRatio: optimized.compressionRatio || 0,
+          format: cRes.format || optimized.format || "webp",
+          width: cRes.width || optimized.width || REQUIRED_IMAGE_WIDTH,
+          height: cRes.height || optimized.height || REQUIRED_IMAGE_HEIGHT,
           storageProvider: "cloudinary",
           publicId: cRes.public_id
         };
@@ -461,11 +478,17 @@ module.exports = {
     return {
       id: `img-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
       url: uploadResult.url,
+      secureUrl: uploadResult.url,
       altText: altText || cleanName,
       sourceUrl: uploadResult.sourceUrl,
       isPrimary: false,
       importedAt: new Date().toISOString(),
       sizeBytes: uploadResult.sizeBytes,
+      originalSizeBytes: uploadResult.originalSizeBytes || uploadResult.sizeBytes,
+      compressionRatio: uploadResult.compressionRatio || 0,
+      format: uploadResult.format || null,
+      width: uploadResult.width || null,
+      height: uploadResult.height || null,
       storageProvider: uploadResult.storageProvider,
       publicId: uploadResult.publicId || null,
       status: "READY"

@@ -2157,14 +2157,26 @@ router.get("/cloudinary/usage", requireAdmin, async (req, res) => {
 });
 
 /**
- * Paginated Verified Catalogue Images Visual Gallery Endpoint
- * Returns all images belonging to CORRECT products with responsive thumbnail URLs,
- * Cloudinary sync status, search, category filter, and failed/missing filter.
+ * Catalogue Images Visual Gallery Endpoint
+ * Supports continuous infinite scroll (offset/limit) as well as page/limit,
+ * search (title/SKU), category filter, review status filter, image status filter,
+ * Cloudinary sync status filter, and clearly separated Catalogue vs Account metrics.
  */
 router.get("/catalogue-images", requireAdmin, async (req, res) => {
   try {
     res.set("Cache-Control", "no-store, max-age=0");
-    const { search = "", category = "ALL", filter = "all", page = "1", limit = "12" } = req.query;
+    const {
+      search = "",
+      category = "ALL",
+      reviewStatus = "CORRECT",
+      imageStatus = "all",
+      filter = "all",
+      page = "1",
+      offset,
+      limit = "20",
+      includeUsage = "1"
+    } = req.query;
+
     let deletedIds = new Set();
     let products = [];
 
@@ -2181,20 +2193,18 @@ router.get("/catalogue-images", requireAdmin, async (req, res) => {
       } catch {}
     }
     if (products.length === 0) {
-      products = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true })).filter((p) => !deletedIds.has(String(p.id)));
+      products = mongoService
+        .deduplicateProductsById(store.getProducts({ includeInactive: true }))
+        .filter((p) => !deletedIds.has(String(p.id)));
     }
 
-    const correctProducts = products.filter(
-      (p) =>
-        p &&
-        p.status !== "ARCHIVED" &&
-        p.isRetired !== true &&
-        p.inCatalogue !== false &&
-        String(p.reviewStatus || "").toUpperCase() === "CORRECT"
+    const activeCatalogue = products.filter(
+      (p) => p && p.status !== "ARCHIVED" && p.isRetired !== true && p.inCatalogue !== false
     );
 
-    const galleryEntries = correctProducts.map((p) => {
+    const normalizeEntry = (p) => {
       const imgAudit = mongoService.countValidProductImages(p);
+      const isCorrect = String(p.reviewStatus || "").toUpperCase() === "CORRECT";
       const hasCloudinaryIssue =
         p.cloudinarySyncStatus === "UPLOAD_FAILED" ||
         p.cloudinarySyncStatus === "UPLOAD_INCOMPLETE" ||
@@ -2218,21 +2228,43 @@ router.get("/catalogue-images", requireAdmin, async (req, res) => {
         category: p.category,
         categoryName: p.categoryName || p.category,
         status: p.status || "ACTIVE",
-        reviewStatus: p.reviewStatus || "CORRECT",
-        cloudinarySyncStatus: hasCloudinaryIssue ? (p.cloudinarySyncStatus || "LOCAL_OR_UNVERIFIED") : "SYNCED",
+        reviewStatus: p.reviewStatus || "PENDING",
+        isVerifiedCorrect: isCorrect,
+        cloudinarySyncStatus: hasCloudinaryIssue
+          ? (p.cloudinarySyncStatus || (imgAudit.urls.some((u) => String(u).includes("res.cloudinary.com/")) ? "LOCAL_OR_UNVERIFIED" : "LOCAL_ONLY"))
+          : "SYNCED",
         hasMissingOrFailed: hasCloudinaryIssue || imgAudit.count === 0,
         imageCount: imgAudit.count,
+        cloudinaryHostedCount: imageAssets.filter((a) => a.isCloudinaryHosted).length,
         primaryThumbnail: imageAssets[0]?.thumbnailUrl || "",
         images: imageAssets,
+        cloudinaryLastSyncedAt: p.cloudinaryLastSyncedAt || null,
         updatedAt: p.updatedAt || p.createdAt || null
       };
-    });
+    };
 
-    const totalCorrectProducts = galleryEntries.length;
-    const totalVerifiedImages = galleryEntries.reduce((acc, g) => acc + g.imageCount, 0);
-    const totalIssueProducts = galleryEntries.filter((g) => g.hasMissingOrFailed).length;
+    const allEntries = activeCatalogue.map(normalizeEntry);
+    const verifiedEntries = allEntries.filter((e) => e.isVerifiedCorrect);
+    const pendingEntries = allEntries.filter((e) => !e.isVerifiedCorrect);
 
-    let filtered = galleryEntries;
+    const totalCorrectProducts = verifiedEntries.length;
+    const totalVerifiedImages = verifiedEntries.reduce((acc, g) => acc + g.imageCount, 0);
+    const verifiedCloudinaryAssets = verifiedEntries.reduce((acc, g) => acc + g.cloudinaryHostedCount, 0);
+    const totalIssueProducts = verifiedEntries.filter((g) => g.hasMissingOrFailed).length;
+    const pendingVerificationImages = pendingEntries.reduce((acc, g) => acc + g.imageCount, 0);
+    const totalProductImageReferences = allEntries.reduce((acc, g) => acc + g.imageCount, 0);
+    const latestSyncTs =
+      allEntries
+        .map((e) => e.cloudinaryLastSyncedAt || e.updatedAt)
+        .filter(Boolean)
+        .sort()
+        .pop() || null;
+
+    let filtered = allEntries;
+    const revUpper = String(reviewStatus || "CORRECT").toUpperCase();
+    if (revUpper !== "ALL") {
+      filtered = filtered.filter((g) => String(g.reviewStatus || "").toUpperCase() === revUpper);
+    }
     if (category && category !== "ALL") {
       filtered = filtered.filter((g) => g.category === category);
     }
@@ -2241,43 +2273,72 @@ router.get("/catalogue-images", requireAdmin, async (req, res) => {
     } else if (filter === "verified") {
       filtered = filtered.filter((g) => !g.hasMissingOrFailed);
     }
+    if (imageStatus === "has_images") {
+      filtered = filtered.filter((g) => g.imageCount > 0);
+    } else if (imageStatus === "no_images") {
+      filtered = filtered.filter((g) => g.imageCount === 0);
+    } else if (imageStatus === "cloudinary_only") {
+      filtered = filtered.filter((g) => g.imageCount > 0 && g.cloudinaryHostedCount === g.imageCount);
+    } else if (imageStatus === "local_only") {
+      filtered = filtered.filter((g) => g.cloudinaryHostedCount < g.imageCount);
+    }
     if (String(search || "").trim()) {
       const q = String(search).toLowerCase().trim();
       filtered = filtered.filter(
         (g) =>
           g.title.toLowerCase().includes(q) ||
           g.sku.toLowerCase().includes(q) ||
+          String(g.id).toLowerCase().includes(q) ||
           String(g.categoryName || g.category).toLowerCase().includes(q)
       );
     }
 
-    const pNum = Math.max(1, parseInt(String(page), 10) || 1);
-    const pLimit = Math.min(36, Math.max(1, parseInt(String(limit), 10) || 12));
+    const pLimit = Math.min(60, Math.max(1, parseInt(String(limit), 10) || 20));
+    const parsedOffset = offset !== undefined ? Math.max(0, parseInt(String(offset), 10) || 0) : null;
+    const pNum = parsedOffset !== null ? Math.floor(parsedOffset / pLimit) + 1 : Math.max(1, parseInt(String(page), 10) || 1);
+    const startIdx = parsedOffset !== null ? parsedOffset : (pNum - 1) * pLimit;
     const totalFiltered = filtered.length;
-    const items = filtered.slice((pNum - 1) * pLimit, pNum * pLimit);
+    const items = filtered.slice(startIdx, startIdx + pLimit);
+    const nextOffset = startIdx + items.length;
+    const hasMore = nextOffset < totalFiltered;
 
     let cloudinaryUsage = null;
-    if (cloudinaryService.isConfigured()) {
+    if (includeUsage !== "0" && cloudinaryService.isConfigured()) {
       cloudinaryUsage = await cloudinaryService.getAccountUsage().catch(() => null);
     }
 
     res.json({
       success: true,
+      catalogueMetrics: {
+        verifiedProducts: totalCorrectProducts,
+        verifiedOriginalImages: totalVerifiedImages,
+        verifiedCloudinaryAssets,
+        pendingVerificationProducts: pendingEntries.length,
+        pendingVerificationImages,
+        failedSyncCount: totalIssueProducts,
+        totalProductImageReferences,
+        lastSyncedAt: latestSyncTs
+      },
       totals: {
         totalCorrectProducts,
         totalVerifiedImages,
         totalIssueProducts,
         totalFiltered,
+        offset: startIdx,
+        nextOffset,
+        hasMore,
         page: pNum,
         limit: pLimit,
         totalPages: Math.max(1, Math.ceil(totalFiltered / pLimit))
       },
       cloudinaryAccount: cloudinaryUsage && !cloudinaryUsage.error
         ? {
+            measuredAt: new Date().toISOString(),
             plan: cloudinaryUsage.plan,
             totalAccountObjects: cloudinaryUsage.objects?.usage ?? null,
             totalOriginalAssets: cloudinaryUsage.resources ?? null,
             derivedTransformAssets: cloudinaryUsage.derivedResources ?? null,
+            transformationsUsage: cloudinaryUsage.transformations?.usage ?? null,
             verifiedProductImages: totalVerifiedImages,
             storageBytes: cloudinaryUsage.storage?.bytes ?? null,
             bandwidthBytes: cloudinaryUsage.bandwidth?.bytes ?? null,
@@ -2287,6 +2348,232 @@ router.get("/catalogue-images", requireAdmin, async (req, res) => {
         : null,
       items
     });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * Direct Per-Product Gallery Upload (Idempotent, Validated, Preserves Product ID & SKU)
+ */
+router.post("/catalogue-images/products/:productId/upload", requireAdmin, async (req, res) => {
+  try {
+    const productId = String(req.params.productId || "").trim();
+    const { items = [], images = [], idempotencyKey = "" } = req.body || {};
+    const uploadItems = Array.isArray(items) && items.length > 0 ? items : Array.isArray(images) ? images : [];
+
+    let existing = null;
+    if (mongoService.isConfigured()) {
+      try {
+        const list = await mongoService.getProductsFromMongo({ forceRefresh: false });
+        existing = (list || []).find((p) => String(p.id) === productId) || null;
+      } catch {}
+    }
+    if (!existing) {
+      existing = store.getProductById(productId, true);
+    }
+    if (!existing) {
+      return res.status(404).json({ success: false, message: `Product ${productId} not found.` });
+    }
+
+    const uploadResult = await cloudinaryService.uploadCatalogueProductImages(existing, uploadItems, {
+      idempotencyKey
+    });
+    if (!uploadResult.success && uploadResult.errors.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: uploadResult.errors[0]?.error || "Image upload validation failed.",
+        errors: uploadResult.errors
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updates = {
+      images: uploadResult.nextUrls,
+      primaryImage: uploadResult.nextPrimaryImage,
+      galleryImages: uploadResult.nextUrls.map((u, idx) => ({
+        url: u,
+        secure_url: u,
+        order: idx,
+        isPrimary: u === uploadResult.nextPrimaryImage || idx === 0,
+        status: "SYNCED"
+      })),
+      managedCloudinaryImages: uploadResult.nextManagedImages,
+      cloudinarySyncStatus: "SYNCED",
+      cloudinaryLastSyncedAt: nowIso,
+      updatedBy: req.admin.email,
+      updatedAt: nowIso
+    };
+
+    if (mongoService.isConfigured()) {
+      const client = await mongoService.getClient();
+      const db = client.db(process.env.MONGODB_DB || "drmedex");
+      await db.collection("approved_products").updateOne({ id: existing.id }, { $set: updates });
+      mongoService.invalidateMongoCache();
+    }
+    store.updateProduct(existing.id, updates);
+
+    auditService.logAction(req.admin.email, "GALLERY_IMAGES_UPLOADED", existing.id, {
+      sku: existing.sku || existing.SKU,
+      uploadedCount: uploadResult.uploadedCount,
+      reusedCount: uploadResult.reusedCount,
+      totalImagesAfter: uploadResult.nextUrls.length
+    });
+
+    const imageAssets = uploadResult.nextUrls.map((fullUrl, idx) => ({
+      order: idx,
+      isPrimary: idx === 0 || fullUrl === updates.primaryImage,
+      fullUrl,
+      thumbnailUrl: cloudinaryService.toCloudinaryThumbnailUrl(fullUrl, 320),
+      publicId: cloudinaryService.extractCloudinaryPublicId(fullUrl),
+      isCloudinaryHosted: String(fullUrl).includes("res.cloudinary.com/")
+    }));
+
+    res.json({
+      success: true,
+      uploadedCount: uploadResult.uploadedCount,
+      reusedCount: uploadResult.reusedCount,
+      failedCount: uploadResult.failedCount,
+      errors: uploadResult.errors,
+      idempotentReplay: Boolean(uploadResult.idempotentReplay),
+      product: {
+        id: existing.id,
+        sku: existing.sku || existing.SKU || "—",
+        title: existing.title || existing.productName,
+        imageCount: imageAssets.length,
+        primaryThumbnail: imageAssets[0]?.thumbnailUrl || "",
+        images: imageAssets,
+        cloudinarySyncStatus: "SYNCED",
+        updatedAt: nowIso
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * Selective Per-Product Image Delete (Requires Confirmation, Ownership Check & Shared Asset Guard)
+ */
+const handleGalleryImageDelete = async (req, res) => {
+  try {
+    const productId = String(req.params.productId || "").trim();
+    const { urls = [], publicIds = [], confirmed = false } = req.body || {};
+
+    let allProducts = [];
+    let allOrders = [];
+    if (mongoService.isConfigured()) {
+      try {
+        const client = await mongoService.getClient();
+        const db = client.db(process.env.MONGODB_DB || "drmedex");
+        const [mongoList, ordersList] = await Promise.all([
+          mongoService.getProductsFromMongo({ forceRefresh: false }),
+          db.collection("orders").find({}, { projection: { orderId: 1, items: 1 } }).toArray()
+        ]);
+        allProducts = mongoService.deduplicateProductsById(mongoList || []);
+        allOrders = ordersList || [];
+      } catch {}
+    }
+    if (allProducts.length === 0) {
+      allProducts = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true }));
+    }
+
+    const existing = allProducts.find((p) => String(p.id) === productId);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: `Product ${productId} not found.` });
+    }
+
+    const delResult = await cloudinaryService.deleteCatalogueProductImages(
+      existing,
+      { urls, publicIds, confirmed },
+      allProducts,
+      allOrders
+    );
+
+    if (!delResult.success && delResult.cloudinaryErrors.length > 0 && delResult.removedCount === 0) {
+      return res.status(502).json({
+        success: false,
+        message: "Cloudinary deletion failed before database update.",
+        errors: delResult.cloudinaryErrors
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updates = {
+      images: delResult.remainingUrls,
+      primaryImage: delResult.remainingPrimaryImage,
+      galleryImages: delResult.remainingGalleryImages,
+      managedCloudinaryImages: delResult.remainingManagedImages,
+      updatedBy: req.admin.email,
+      updatedAt: nowIso
+    };
+
+    if (mongoService.isConfigured()) {
+      const client = await mongoService.getClient();
+      const db = client.db(process.env.MONGODB_DB || "drmedex");
+      await db.collection("approved_products").updateOne({ id: existing.id }, { $set: updates });
+      mongoService.invalidateMongoCache();
+    }
+    store.updateProduct(existing.id, updates);
+
+    auditService.logAction(req.admin.email, "GALLERY_IMAGES_DELETED", existing.id, {
+      sku: existing.sku || existing.SKU,
+      removedCount: delResult.removedCount,
+      deletedCloudinary: delResult.deletedFromCloudinary.map((d) => d.publicId),
+      preservedShared: delResult.preservedSharedAssets.map((s) => s.publicId),
+      remainingCount: delResult.remainingUrls.length
+    });
+
+    const imageAssets = delResult.remainingUrls.map((fullUrl, idx) => ({
+      order: idx,
+      isPrimary: idx === 0 || fullUrl === updates.primaryImage,
+      fullUrl,
+      thumbnailUrl: cloudinaryService.toCloudinaryThumbnailUrl(fullUrl, 320),
+      publicId: cloudinaryService.extractCloudinaryPublicId(fullUrl),
+      isCloudinaryHosted: String(fullUrl).includes("res.cloudinary.com/")
+    }));
+
+    res.json({
+      success: true,
+      removedCount: delResult.removedCount,
+      deletedFromCloudinary: delResult.deletedFromCloudinary,
+      preservedSharedAssets: delResult.preservedSharedAssets,
+      cloudinaryErrors: delResult.cloudinaryErrors,
+      product: {
+        id: existing.id,
+        sku: existing.sku || existing.SKU || "—",
+        title: existing.title || existing.productName,
+        imageCount: imageAssets.length,
+        primaryThumbnail: imageAssets[0]?.thumbnailUrl || "",
+        images: imageAssets,
+        updatedAt: nowIso
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+};
+
+router.delete("/catalogue-images/products/:productId/images", requireAdmin, handleGalleryImageDelete);
+router.post("/catalogue-images/products/:productId/delete-images", requireAdmin, handleGalleryImageDelete);
+
+/**
+ * Product-by-Product Reconciliation & Live Cloudinary Classification Report
+ */
+router.get("/catalogue-images/reconcile", requireAdmin, async (req, res) => {
+  try {
+    let products = [];
+    if (mongoService.isConfigured()) {
+      const [delRes, mongoList] = await Promise.all([
+        mongoService.getDeletedProductIds(),
+        mongoService.getProductsFromMongo({ forceRefresh: req.query.refresh === "1" })
+      ]);
+      products = mongoService.deduplicateProductsById(mongoList || []).filter((p) => !delRes.has(String(p.id)));
+    } else {
+      products = mongoService.deduplicateProductsById(store.getProducts({ includeInactive: true }));
+    }
+    const reconciliation = cloudinaryService.reconcileCatalogueProductImages(products);
+    res.json({ success: true, ...reconciliation });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
