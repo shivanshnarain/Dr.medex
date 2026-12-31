@@ -728,26 +728,39 @@ export const CheckoutPage: React.FC = () => {
       return;
     }
 
+    const countryChanged = Boolean(newCountryCode && newCountryCode !== countryCode);
     const hasExistingAddress = Boolean(
-      (addressLine1 && addressLine1.trim().length > 3) ||
-      (city && city.trim().length > 2) ||
-      (postalCode && postalCode.trim().length > 2)
+      !countryChanged && (
+        (addressLine1 && addressLine1.trim().length > 3) ||
+        (city && city.trim().length > 2) ||
+        (postalCode && postalCode.trim().length > 2)
+      )
     );
-    const shouldApply = explicitRefresh || !hasExistingAddress;
+    const shouldApply = explicitRefresh || countryChanged || !hasExistingAddress;
 
     if (newCountryCode) {
+      if (countryChanged) {
+        setState("");
+        setStateCode("");
+        setCity("");
+        setPostalCode("");
+        setAddressLine1("");
+        setSgRates([]);
+        setSelectedSgService("");
+        setSgRatesError("");
+      }
       setCountryCode(newCountryCode);
-      setCountry(newCountryCode);
+      setCountry(newCountryCode, { locationDetected: true });
     }
     if (shouldApply) {
       if (newState) setState(newState);
       if (newStateCode) setStateCode(newStateCode);
-      else if (explicitRefresh && newState) setStateCode("");
+      else if ((explicitRefresh || countryChanged) && newState) setStateCode("");
       if (newCity) setCity(newCity);
       if (newPostalCode) setPostalCode(newPostalCode);
-      else if (explicitRefresh) setPostalCode("");
+      else if (explicitRefresh || countryChanged) setPostalCode("");
       if (newStreet) setAddressLine1(newStreet);
-      else if (explicitRefresh && newCity && newCity !== city) setAddressLine1("");
+      else if ((explicitRefresh || countryChanged) && newCity && newCity !== city) setAddressLine1("");
     }
 
     const locSummary = [newCity, newState, loc.country].filter(Boolean).join(", ");
@@ -848,6 +861,13 @@ export const CheckoutPage: React.FC = () => {
         if (currentReqId !== locationRequestIdRef.current) return;
 
         if (data && (data.success || data.fallback)) {
+          const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "" : "";
+          const isIndiaTz = tz === "Asia/Kolkata" || tz === "Asia/Calcutta";
+          const resolvedCode = String(data.countryCode || "").toUpperCase();
+          if (isIndiaTz && resolvedCode && resolvedCode !== "IN" && accuracy > 50000) {
+            setLocationNotice("Approximate network location did not match your region. Please enter your delivery address manually below.");
+            return;
+          }
           handleLocationDetected(data, true);
         } else {
           throw new Error("Unable to automatically detect full street address. Please enter your delivery address manually below.");
@@ -1913,7 +1933,14 @@ export const CheckoutPage: React.FC = () => {
                 taxId
               }}
               onChange={(updated) => {
-                if (updated.countryCode !== undefined) {
+                if (updated.countryCode !== undefined && updated.countryCode !== countryCode) {
+                  setState("");
+                  setStateCode("");
+                  setCity("");
+                  setPostalCode("");
+                  setSgRates([]);
+                  setSelectedSgService("");
+                  setSgRatesError("");
                   setCountryCode(updated.countryCode);
                   setCountry(updated.countryCode);
                   setLocationNotice(null);
@@ -1930,6 +1957,15 @@ export const CheckoutPage: React.FC = () => {
                 if (updated.taxId !== undefined) setTaxId(updated.taxId);
               }}
               onCountryChange={(selected) => {
+                if (selected.code !== countryCode) {
+                  setState("");
+                  setStateCode("");
+                  setCity("");
+                  setPostalCode("");
+                  setSgRates([]);
+                  setSelectedSgService("");
+                  setSgRatesError("");
+                }
                 setCountryCode(selected.code);
                 setCountry(selected.code);
                 setLocationNotice(null);

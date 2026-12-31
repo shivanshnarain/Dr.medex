@@ -15,6 +15,8 @@ export interface ResolvedLocationData {
   longitude: number;
   accuracy?: number | null;
   accuracyTier?: "high" | "medium" | "approximate";
+  isApproximate?: boolean;
+  sourceType?: "gps" | "network" | "ip_approximate";
   countryData?: {
     name: string;
     code: string;
@@ -81,6 +83,14 @@ export const SmartLocationPrompt: React.FC<SmartLocationPromptProps> = ({
 
         if (!data || (!data.success && !data.fallback)) {
           throw new Error("Unable to resolve address from coordinates automatically. You can enter your delivery address manually below.");
+        }
+
+        // Guard against coarse network/proxy/VPN IP-level location mismatches (e.g., Asia/Kolkata timezone returning UK/Westminster on >50km network geolocation)
+        const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "" : "";
+        const isIndiaTz = tz === "Asia/Kolkata" || tz === "Asia/Calcutta";
+        const resolvedCode = String(data.countryCode || "").toUpperCase();
+        if (isIndiaTz && resolvedCode && resolvedCode !== "IN" && accuracy > 50000) {
+          throw new Error("Coarse network location did not match your device region. Please enter your delivery address manually.");
         }
 
         const resolvedCity = data.city || data.district || "";

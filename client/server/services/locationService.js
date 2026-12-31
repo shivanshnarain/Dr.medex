@@ -342,11 +342,39 @@ const INDIA_STATE_ALIASES = {
  * Tier 3: BigDataCloud High-Speed Client Reverse Geocoding (sub-second fallback)
  * Followed by authoritative local dataset normalization for countries, states, and cities.
  */
+function isCoordinatesInIndia(lat, lng) {
+  return lat >= 6.5 && lat <= 37.6 && lng >= 68.0 && lng <= 97.5;
+}
+
+function isCoordinatesInUK(lat, lng) {
+  return lat >= 49.8 && lat <= 60.9 && lng >= -8.7 && lng <= 1.8;
+}
+
+function validateCoordinatesAgainstCountry(lat, lng, countryCode) {
+  const code = String(countryCode || "").trim().toUpperCase();
+  if (!code) return false;
+  if (isCoordinatesInIndia(lat, lng) && code !== "IN") {
+    return false;
+  }
+  if (isCoordinatesInUK(lat, lng) && !["GB", "IE", "IM", "JE", "GG"].includes(code)) {
+    return false;
+  }
+  return true;
+}
+
 async function reverseGeocode(lat, lng, reportedAccuracy = null) {
   const latitude = parseFloat(lat);
   const longitude = parseFloat(lng);
 
-  if (isNaN(latitude) || isNaN(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+  if (
+    isNaN(latitude) ||
+    isNaN(longitude) ||
+    (latitude === 0 && longitude === 0) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
     throw new Error("Invalid latitude or longitude coordinates provided.");
   }
 
@@ -385,18 +413,21 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
           const street = [streetNumber, route].filter(Boolean).join(" ");
           const sublocality = getComp("sublocality_level_1") || getComp("sublocality");
 
-          rawResult = {
-            streetAddress: street || sublocality || "",
-            district: getComp("administrative_area_level_2") || sublocality || "",
-            city: getComp("locality") || getComp("postal_town") || getComp("administrative_area_level_3") || "",
-            state: getComp("administrative_area_level_1") || "",
-            stateCode: (getCompShort("administrative_area_level_1") || "").toUpperCase(),
-            postalCode: getComp("postal_code") || "",
-            country: getComp("country") || "",
-            countryCode: (getCompShort("country") || "").toUpperCase(),
-            formattedAddress: first.formatted_address || ""
-          };
-          provider = "google_maps";
+          const candidateCode = (getCompShort("country") || "").toUpperCase();
+          if (validateCoordinatesAgainstCountry(latitude, longitude, candidateCode)) {
+            rawResult = {
+              streetAddress: street || sublocality || "",
+              district: getComp("administrative_area_level_2") || sublocality || "",
+              city: getComp("locality") || getComp("postal_town") || getComp("administrative_area_level_3") || "",
+              state: getComp("administrative_area_level_1") || "",
+              stateCode: (getCompShort("administrative_area_level_1") || "").toUpperCase(),
+              postalCode: getComp("postal_code") || "",
+              country: getComp("country") || "",
+              countryCode: candidateCode,
+              formattedAddress: first.formatted_address || ""
+            };
+            provider = "google_maps";
+          }
         }
       }
     } catch (gErr) {
@@ -437,20 +468,21 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
             const postalCode = addr.postcode || "";
             const country = addr.country || "";
             const countryCode = (addr.country_code || "").toUpperCase();
-
-            rawResult = {
-              streetAddress,
-              locality,
-              district,
-              city,
-              state,
-              stateCode: isoState.toUpperCase(),
-              postalCode,
-              country,
-              countryCode,
-              formattedAddress: data.display_name || ""
-            };
-            provider = "nominatim_osm";
+            if (validateCoordinatesAgainstCountry(latitude, longitude, countryCode)) {
+              rawResult = {
+                streetAddress,
+                locality,
+                district,
+                city,
+                state,
+                stateCode: isoState.toUpperCase(),
+                postalCode,
+                country,
+                countryCode,
+                formattedAddress: data.display_name || ""
+              };
+              provider = "nominatim_osm";
+            }
           }
         } else if (res.status < 500 && res.status !== 429) {
           break;
@@ -476,7 +508,14 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
 
       if (res.ok) {
         const bdc = await res.json();
-        if (bdc && (bdc.countryCode || bdc.countryName)) {
+        const bdcCode = (bdc?.countryCode || "").toUpperCase();
+        const bdcLat = Number(bdc?.latitude);
+        const bdcLng = Number(bdc?.longitude);
+        const coordDriftOk =
+          !Number.isFinite(bdcLat) ||
+          !Number.isFinite(bdcLng) ||
+          (Math.abs(bdcLat - latitude) <= 2.0 && Math.abs(bdcLng - longitude) <= 2.0);
+        if (bdc && (bdcCode || bdc.countryName) && coordDriftOk && validateCoordinatesAgainstCountry(latitude, longitude, bdcCode)) {
           const isoSub = (bdc.principalSubdivisionCode || "").split("-").pop() || "";
 
           rawResult = {
@@ -488,7 +527,7 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
             stateCode: isoSub.toUpperCase(),
             postalCode: bdc.postcode || "",
             country: bdc.countryName || "",
-            countryCode: (bdc.countryCode || "").toUpperCase(),
+            countryCode: bdcCode,
             formattedAddress: [bdc.locality, bdc.city, bdc.principalSubdivision, bdc.countryName].filter(Boolean).join(", ")
           };
           provider = "bigdatacloud";
@@ -519,7 +558,8 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
         const feature = pData?.features?.[0];
         const props = feature?.properties || {};
 
-        if (props.countrycode || props.country) {
+        const photonCode = (props.countrycode || "").toUpperCase();
+        if ((photonCode || props.country) && validateCoordinatesAgainstCountry(latitude, longitude, photonCode)) {
           const street = [props.housenumber, props.street].filter(Boolean).join(" ");
           rawResult = {
             streetAddress: street || "",
@@ -530,7 +570,7 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
             stateCode: (props.statecode || "").toUpperCase(),
             postalCode: props.postcode || "",
             country: props.country || "",
-            countryCode: (props.countrycode || "").toUpperCase(),
+            countryCode: photonCode,
             formattedAddress: [street, props.city, props.state, props.country].filter(Boolean).join(", ")
           };
           provider = "photon_osm";
@@ -652,6 +692,8 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
     success: !isFallbackOnly,
     ...(isFallbackOnly ? { fallback: true } : {}),
     provider,
+    sourceType: accuracyMeters !== null && accuracyMeters > 5000 ? "network" : "gps",
+    isApproximate: accuracyMeters !== null && accuracyMeters > 5000,
     latitude,
     longitude,
     accuracy: accuracyMeters,
@@ -668,6 +710,46 @@ async function reverseGeocode(lat, lng, reportedAccuracy = null) {
     streetAddress: rawResult.streetAddress,
     formattedAddress: rawResult.formattedAddress
   };
+}
+
+/**
+ * Approximate edge/IP country fallback (never overwrites verified GPS coordinates; never fabricates street/postcode)
+ */
+function detectApproximateIpLocation(headers = {}) {
+  const rawCountry = String(
+    headers["x-vercel-ip-country"] || headers["cf-ipcountry"] || ""
+  ).trim().toUpperCase();
+  const matched = rawCountry && /^[A-Z]{2}$/.test(rawCountry) ? getCountry(rawCountry) : null;
+  const city = String(headers["x-vercel-ip-city"] || "").trim();
+  const region = String(headers["x-vercel-ip-country-region"] || "").trim();
+
+  return {
+    success: Boolean(matched),
+    fallback: true,
+    isApproximate: true,
+    sourceType: "ip_approximate",
+    accuracy: null,
+    accuracyTier: "approximate",
+    country: matched ? matched.name : "",
+    countryCode: matched ? matched.code : "",
+    countryData: matched || null,
+    state: region,
+    stateCode: "",
+    district: "",
+    city: decodeURIComponentSafe(city),
+    postalCode: "",
+    streetAddress: "",
+    formattedAddress: matched ? [decodeURIComponentSafe(city), matched.name].filter(Boolean).join(", ") : ""
+  };
+}
+
+function decodeURIComponentSafe(str) {
+  if (!str) return "";
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return str;
+  }
 }
 
 /**
@@ -692,5 +774,7 @@ module.exports = {
   validatePhoneNumber,
   autocompleteAddress,
   reverseGeocode,
+  validateCoordinatesAgainstCountry,
+  detectApproximateIpLocation,
   getProviderStatus
 };

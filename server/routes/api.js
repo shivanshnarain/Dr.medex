@@ -572,6 +572,12 @@ router.get("/location/reverse-geocode", async (req, res) => {
   }
 });
 
+router.get("/location/ip-fallback", (req, res) => {
+  res.set("Cache-Control", "no-store, max-age=0");
+  const result = locationService.detectApproximateIpLocation(req.headers || {});
+  res.json(result);
+});
+
 // CURRENCY & EXCHANGE RATES
 router.get("/currency/rates", async (req, res) => {
   try {
