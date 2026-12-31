@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 interface NotificationHistoryItem {
   notificationId: string;
@@ -133,6 +133,15 @@ export const AdminNotificationsPage: React.FC = () => {
 
   useEffect(() => {
     fetchStatsAndHistory(false);
+    return subscribeAdminCacheKey("notifications_overview", () => {
+      const fresh = readAdminCache<any>("notifications_overview");
+      if (fresh) {
+        if (fresh.stats) setStats(fresh.stats);
+        setHistory(fresh.history || []);
+        setSubscribers(fresh.subscribers || []);
+        setIsLoading(false);
+      }
+    });
   }, [fetchStatsAndHistory]);
 
   const handleSendNotification = async (e: React.FormEvent) => {

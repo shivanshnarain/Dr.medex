@@ -231,12 +231,14 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   };
 
-  // Pre-warm essential Admin datasets in the background once session is authenticated
+  // Run centralized startup data synchronization ONCE per authenticated Admin session
   useEffect(() => {
     if (adminUser && !isLoading) {
-      prewarmAdminSessionData(adminFetch);
+      const sessionTokenSlice = (token || localStorage.getItem(TOKEN_KEY) || "session").slice(-16);
+      const sessionKey = `${adminUser.email.toLowerCase()}:${sessionTokenSlice}`;
+      prewarmAdminSessionData(adminFetch, sessionKey);
     }
-  }, [adminUser, isLoading, adminFetch]);
+  }, [adminUser, isLoading, token, adminFetch]);
 
   const logout = async () => {
     try {

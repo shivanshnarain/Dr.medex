@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 interface CountryResult {
   countryName: string;
@@ -118,6 +118,15 @@ export const AdminPayPalHealthPage: React.FC = () => {
 
   useEffect(() => {
     loadAll(false);
+    return subscribeAdminCacheKey("paypal_health_overview", () => {
+      const fresh = readAdminCache<any>("paypal_health_overview");
+      if (fresh) {
+        if (fresh.report) setReport(fresh.report);
+        setLiveProbe(fresh.provider || null);
+        setPaypalIncidents(fresh.incidents || []);
+        setIsLoading(false);
+      }
+    });
   }, [loadAll]);
 
   const handleTestConnection = async () => {

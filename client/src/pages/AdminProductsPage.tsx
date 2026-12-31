@@ -41,6 +41,7 @@ import {
   invalidateAdminCache,
   fetchWithAdminCache,
   getAdminCacheTimestamp,
+  subscribeAdminCacheKey,
   DEFAULT_ADMIN_CACHE_TTL_MS
 } from "../lib/adminDataCache";
 import { detectImageExtension } from "../lib/zipBuilder";
@@ -551,6 +552,25 @@ export const AdminProductsPage: React.FC = () => {
 
   useEffect(() => {
     fetchProducts();
+    const unsubProd = subscribeAdminCacheKey("products_all", () => {
+      const fresh = readAdminCache<any>("products_all");
+      if (fresh?.success && Array.isArray(fresh.products)) {
+        const deduped = dedupeProductsById(fresh.products);
+        setProducts(deduped);
+        lastAuthoritativeSourceRef.current = fresh.authoritative ? "mongodb" : "fallback";
+        setLastSyncedAt(fresh.syncedAt || new Date().toISOString());
+        setIsLoading(false);
+        setBannerMessage(null);
+      }
+    });
+    const unsubCat = subscribeAdminCacheKey("categories_all", () => {
+      const freshCats = readAdminCache<Category[]>("categories_all");
+      if (Array.isArray(freshCats) && freshCats.length > 0) setCategories(freshCats);
+    });
+    return () => {
+      unsubProd();
+      unsubCat();
+    };
   }, []);
 
   // Listen for navigation state from product editor after successful save

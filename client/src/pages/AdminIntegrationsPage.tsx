@@ -24,7 +24,7 @@ import {
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { ProviderBrandLogo } from "../components/admin/ProviderBrandLogo";
 import { useAdminAuth } from "../context/AdminAuthContext";
-import { readAdminCache, fetchWithAdminCache, writeAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, writeAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 type StatusCode = "GREEN" | "YELLOW" | "RED" | "GREY" | "BLUE";
 type MainTabKey = "overview" | "incidents" | "maintenance" | "support";
@@ -325,6 +325,13 @@ export const AdminIntegrationsPage: React.FC = () => {
 
   useEffect(() => {
     fetchOverview(false);
+    return subscribeAdminCacheKey("integrations_overview", () => {
+      const fresh = readAdminCache<OverviewPayload>("integrations_overview");
+      if (fresh) {
+        setData(fresh);
+        setLoading(false);
+      }
+    });
   }, [fetchOverview]);
 
   useEffect(() => {

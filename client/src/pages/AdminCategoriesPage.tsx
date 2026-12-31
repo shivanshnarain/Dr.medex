@@ -19,7 +19,7 @@ import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Category } from "../types";
 import { clearCategoriesCache, clearProductsCache } from "../services/productService";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 interface CategoryWithCounts extends Category {
   totalProducts?: number;
@@ -151,6 +151,21 @@ export const AdminCategoriesPage: React.FC = () => {
 
   useEffect(() => {
     fetchData(false);
+    const unsubCat = subscribeAdminCacheKey("categories_admin_stats", () => {
+      const fresh = readAdminCache<CategoryWithCounts[]>("categories_admin_stats");
+      if (Array.isArray(fresh)) {
+        setCategories(fresh);
+        setIsLoading(false);
+      }
+    });
+    const unsubHier = subscribeAdminCacheKey("catalogue_hierarchy", () => {
+      const freshH = readAdminCache<Record<string, any>>("catalogue_hierarchy");
+      if (freshH) setHierarchy(freshH);
+    });
+    return () => {
+      unsubCat();
+      unsubHier();
+    };
   }, [fetchData]);
 
   const invalidateAllTaxonomyCaches = () => {

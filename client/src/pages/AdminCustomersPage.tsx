@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 interface CustomerRecord {
   id: string;
@@ -74,7 +74,7 @@ export const AdminCustomersPage: React.FC = () => {
   const [loadingProfile, setLoadingProfile] = useState(false);
 
   // Login Activity State
-  const initialActCache = readAdminCache<any>("customer_activity_p1_date_desc_");
+  const initialActCache = readAdminCache<any>("customer_activity_p1_");
   const [activities, setActivities] = useState<LoginActivityRecord[]>(() => initialActCache?.activities || []);
   const [actPage, setActPage] = useState(1);
   const [actTotalPages, setActTotalPages] = useState(() => initialActCache?.totalPages || 1);
@@ -180,11 +180,29 @@ export const AdminCustomersPage: React.FC = () => {
 
   useEffect(() => {
     loadCustomers(false);
-  }, [loadCustomers]);
+    return subscribeAdminCacheKey("customers_p1_all_recent_", () => {
+      const c = readAdminCache<any>("customers_p1_all_recent_");
+      if (c?.success && custPage === 1 && custStatus === "all" && custSortBy === "recent" && !custSearch.trim()) {
+        setCustomers(c.customers || []);
+        setCustTotalPages(c.totalPages || 1);
+        setTotalCustomers(c.total ?? c.totalCount ?? 0);
+        setIsLoadingCustomers(false);
+      }
+    });
+  }, [loadCustomers, custPage, custStatus, custSortBy, custSearch]);
 
   useEffect(() => {
     loadActivities(false);
-  }, [loadActivities]);
+    return subscribeAdminCacheKey("customer_activity_p1_", () => {
+      const a = readAdminCache<any>("customer_activity_p1_");
+      if (a?.success && actPage === 1 && !actSearch.trim()) {
+        setActivities(a.activities || []);
+        setActTotalPages(a.totalPages || 1);
+        setTotalActivities(a.total || 0);
+        setIsLoadingActivities(false);
+      }
+    });
+  }, [loadActivities, actPage, actSearch]);
 
   const handleInspectCustomer = async (cust: CustomerRecord) => {
     setSelectedCustomer(cust);

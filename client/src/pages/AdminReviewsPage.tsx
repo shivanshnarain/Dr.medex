@@ -17,7 +17,7 @@ import {
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Review } from "../types";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 export const AdminReviewsPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
@@ -73,7 +73,17 @@ export const AdminReviewsPage: React.FC = () => {
 
   useEffect(() => {
     loadReviews(false);
-  }, [loadReviews]);
+    return subscribeAdminCacheKey("reviews_ALL", () => {
+      if (filterStatus === "ALL") {
+        const fresh = readAdminCache<any>("reviews_ALL");
+        if (fresh?.success) {
+          setReviews(fresh.reviews || []);
+          if (fresh.counts) setCounts(fresh.counts);
+          setIsLoading(false);
+        }
+      }
+    });
+  }, [loadReviews, filterStatus]);
 
   const filteredReviews = React.useMemo(() => {
     const q = searchTerm.trim().toLowerCase();

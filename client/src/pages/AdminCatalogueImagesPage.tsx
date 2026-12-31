@@ -20,7 +20,7 @@ import {
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Category } from "../types";
-import { readAdminCache, writeAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, writeAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 import { readOriginalImageDimensions } from "../lib/imageUtils";
 
 interface GalleryImageAsset {
@@ -211,6 +211,29 @@ export const AdminCatalogueImagesPage: React.FC = () => {
       const qImg = opts?.imageStatus !== undefined ? opts.imageStatus : imageStatus;
       const qSync = opts?.syncStatus !== undefined ? opts.syncStatus : syncStatus;
 
+      const isDefaultInitialQuery =
+        offset === 0 &&
+        !append &&
+        !opts?.forceRefresh &&
+        !qSearch &&
+        qCat === "ALL" &&
+        qRev === "CORRECT" &&
+        qImg === "all" &&
+        qSync === "all";
+
+      if (isDefaultInitialQuery) {
+        const memInitial = readAdminCache<any>("catalogue_images_initial");
+        if (memInitial && Array.isArray(memInitial.items)) {
+          setItems(memInitial.items);
+          if (memInitial.catalogueMetrics) setCatalogueMetrics(memInitial.catalogueMetrics);
+          if (memInitial.cloudinaryAccount) setCloudinaryAccount(memInitial.cloudinaryAccount);
+          setTotalFiltered(Number(memInitial.totals?.totalFiltered ?? memInitial.items.length));
+          setHasMore(Boolean(memInitial.totals?.hasMore));
+          setLoadingInitial(false);
+          return;
+        }
+      }
+
       try {
         setErrorBanner(null);
         if (append) setLoadingMore(true);
@@ -275,13 +298,42 @@ export const AdminCatalogueImagesPage: React.FC = () => {
     [adminFetch, search, category, reviewStatus, imageStatus, syncStatus]
   );
 
-  // Reload from offset 0 when filters change
+  // Subscribe to session startup sync updates for default view (Zero redundant network calls)
   useEffect(() => {
+    const applyCachedInitial = () => {
+      if (search || category !== "ALL" || reviewStatus !== "CORRECT" || imageStatus !== "all" || syncStatus !== "all") {
+        return;
+      }
+      const memInitial = readAdminCache<any>("catalogue_images_initial");
+      if (memInitial && Array.isArray(memInitial.items)) {
+        setItems(memInitial.items);
+        if (memInitial.catalogueMetrics) setCatalogueMetrics(memInitial.catalogueMetrics);
+        if (memInitial.cloudinaryAccount) setCloudinaryAccount(memInitial.cloudinaryAccount);
+        setTotalFiltered(Number(memInitial.totals?.totalFiltered ?? memInitial.items.length));
+        setHasMore(Boolean(memInitial.totals?.hasMore));
+        setLoadingInitial(false);
+      }
+    };
+    const u1 = subscribeAdminCacheKey("catalogue_images_initial", applyCachedInitial);
+    const u2 = subscribeAdminCacheKey("storage_summary", applyCachedInitial);
+    return () => {
+      u1();
+      u2();
+    };
+  }, [search, category, reviewStatus, imageStatus, syncStatus]);
+
+  // Reload from offset 0 when filters change or initial load without cache
+  useEffect(() => {
+    const isDefault =
+      !search && category === "ALL" && reviewStatus === "CORRECT" && imageStatus === "all" && syncStatus === "all";
+    if (isDefault && readAdminCache<any>("catalogue_images_initial")) {
+      return;
+    }
     const timer = setTimeout(() => {
       fetchBatch(0, false);
     }, 120);
     return () => clearTimeout(timer);
-  }, [fetchBatch]);
+  }, [fetchBatch, search, category, reviewStatus, imageStatus, syncStatus]);
 
   // Continuous infinite scrolling via IntersectionObserver (No Previous/Next pagination)
   useEffect(() => {

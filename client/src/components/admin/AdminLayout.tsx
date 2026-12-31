@@ -21,9 +21,20 @@ import {
   Bell,
   PanelLeftClose,
   PanelLeftOpen,
-  EyeOff
+  EyeOff,
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2
 } from "lucide-react";
 import { useAdminAuth } from "../../context/AdminAuthContext";
+import {
+  useAdminStartupSync,
+  retryAdminServiceSync,
+  retryFailedAdminServices,
+  runAdminStartupSync,
+  formatUnavailableWithTimestamp
+} from "../../lib/adminDataCache";
 
 type DesktopSidebarMode = "expanded" | "collapsed" | "hidden";
 const SIDEBAR_STORAGE_KEY = "drmedex_admin_sidebar_mode";
@@ -67,7 +78,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   mainClassName,
   headerClassName
 }) => {
-  const { adminUser, isAuthenticated, isLoading, logout } = useAdminAuth();
+  const { adminUser, isAuthenticated, isLoading, logout, adminFetch, token } = useAdminAuth();
+  const startupSync = useAdminStartupSync();
+  const [retryingServiceId, setRetryingServiceId] = useState<string | null>(null);
+  const [isReinitializingAll, setIsReinitializingAll] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -815,7 +829,120 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               )}
             </nav>
           </div>
+
+          {/* Centralized Startup Sync Status Pill & Manual Sync Trigger */}
+          <div className="flex items-center gap-2 shrink-0">
+            {startupSync.overallStatus === "initializing" && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F3F8EE] text-[#2D5A4A] border border-[#7AA05A]/50">
+                <Loader2 size={12} className="animate-spin shrink-0" />
+                <span>
+                  Initializing ({startupSync.completedServices}/{startupSync.totalServices})
+                </span>
+              </span>
+            )}
+            {startupSync.overallStatus === "ready" && (
+              <span
+                title={
+                  startupSync.completedAt
+                    ? `All Admin sections synchronized at ${new Date(startupSync.completedAt).toLocaleTimeString()}`
+                    : "All Admin sections ready"
+                }
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F3F8EE] text-[#2D5A4A] border border-[#7AA05A]"
+              >
+                <CheckCircle2 size={12} className="shrink-0" />
+                <span>Ready</span>
+              </span>
+            )}
+            {startupSync.overallStatus === "partial" && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300">
+                <AlertTriangle size={12} className="shrink-0" />
+                <span>Partially Available ({startupSync.failedServices.length})</span>
+              </span>
+            )}
+            {startupSync.overallStatus === "failed" && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-50 text-red-800 border border-red-300">
+                <AlertTriangle size={12} className="shrink-0" />
+                <span>Initialization Failed</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                if (isReinitializingAll) return;
+                setIsReinitializingAll(true);
+                try {
+                  const sk = `${adminUser?.email?.toLowerCase() || "admin"}:${(token || "session").slice(-16)}`;
+                  await runAdminStartupSync(adminFetch, { sessionKey: sk, forceRefresh: true });
+                } finally {
+                  setIsReinitializingAll(false);
+                }
+              }}
+              disabled={isReinitializingAll || startupSync.overallStatus === "initializing"}
+              title="Run fresh global synchronization for all Admin sections"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-300 hover:border-[#2D5A4A] bg-white text-[11px] font-bold text-neutral-800 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw size={11} className={isReinitializingAll ? "animate-spin" : ""} />
+              <span className="hidden md:inline">Sync All</span>
+            </button>
+          </div>
         </header>
+
+        {/* Honest Partial / Failed Service Recovery Bar */}
+        {(startupSync.overallStatus === "partial" || startupSync.overallStatus === "failed") &&
+          startupSync.failedServices.length > 0 && (
+            <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 lg:px-8 py-2.5 text-xs text-amber-950">
+              <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="text-amber-700 shrink-0" />
+                    <span>
+                      {startupSync.overallStatus === "failed"
+                        ? "Startup synchronization failed for required services:"
+                        : `${startupSync.failedServices.length} Admin data service(s) temporarily unavailable:`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-amber-900">
+                    {startupSync.failedServices.map((srv) => (
+                      <span key={srv.id} className="inline-flex items-center gap-1.5">
+                        <strong>{srv.label}:</strong>
+                        <span>{formatUnavailableWithTimestamp(srv.lastSuccessAt)}</span>
+                        <button
+                          type="button"
+                          disabled={retryingServiceId === srv.id}
+                          onClick={async () => {
+                            setRetryingServiceId(srv.id);
+                            try {
+                              await retryAdminServiceSync(srv.id, adminFetch);
+                            } finally {
+                              setRetryingServiceId(null);
+                            }
+                          }}
+                          className="underline font-bold text-[#2D5A4A] cursor-pointer disabled:opacity-50"
+                        >
+                          {retryingServiceId === srv.id ? "Retrying..." : "Retry"}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => retryFailedAdminServices(adminFetch)}
+                    className="px-3 py-1 rounded-lg bg-white border border-amber-400 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
+                  >
+                    Retry Failed Services
+                  </button>
+                  <Link
+                    to="/admin/integrations?tab=incidents"
+                    className="text-[11px] font-bold underline text-[#2D5A4A]"
+                  >
+                    View Diagnostics
+                  </Link>
+                </div>
+              </div>
+            </div>
+          )}
 
         {/* Page Heading & Actions Strip — Minimal White with Black Text */}
         <div className={`border-b border-neutral-200 px-6 lg:px-8 py-5 ${headerClassName || "bg-white text-neutral-900"}`}>

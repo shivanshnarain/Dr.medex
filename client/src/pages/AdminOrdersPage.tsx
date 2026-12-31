@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 interface OrderCustomer {
   fullName?: string;
@@ -150,7 +150,7 @@ export const AdminOrdersPage: React.FC = () => {
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "highestTotal" | "lowestTotal">("newest");
   const [currentPage, setCurrentPage] = useState(1);
 
-  const initialCached = readAdminCache<any>("orders_p1_ALL_ALL__newest");
+  const initialCached = readAdminCache<any>("orders_p1_ALL_ALL____newest");
   const [orders, setOrders] = useState<OrderRecord[]>(() => initialCached?.orders || []);
   const [isLoading, setIsLoading] = useState(!initialCached);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -249,8 +249,16 @@ export const AdminOrdersPage: React.FC = () => {
 
   useEffect(() => {
     loadOrders(false);
-    loadShiprocketStatus();
-  }, [loadOrders, loadShiprocketStatus]);
+    return subscribeAdminCacheKey("orders_p1_ALL_ALL____newest", () => {
+      const fresh = readAdminCache<any>("orders_p1_ALL_ALL____newest");
+      if (fresh?.success && currentPage === 1 && statusFilter === "ALL" && paymentFilter === "ALL" && !searchQuery && !dateFrom && !dateTo && sortBy === "newest") {
+        setOrders(fresh.orders || []);
+        setTotalOrders(fresh.total || 0);
+        setTotalPages(fresh.totalPages || 1);
+        setIsLoading(false);
+      }
+    });
+  }, [loadOrders, currentPage, statusFilter, paymentFilter, searchQuery, dateFrom, dateTo, sortBy]);
 
   const openOrderDetails = (order: OrderRecord) => {
     setSelectedOrder(order);

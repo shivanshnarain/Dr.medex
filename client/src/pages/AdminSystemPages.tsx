@@ -22,7 +22,7 @@ import { useAdminAuth } from "../context/AdminAuthContext";
 import { Category, Country } from "../types";
 import { DEFAULT_COMPANY_SETTINGS, CompanySettings } from "../context/CompanySettingsContext";
 import { REQUIRED_PRODUCT_IMAGE_WIDTH, REQUIRED_PRODUCT_IMAGE_HEIGHT } from "../lib/imageUtils";
-import { readAdminCache, fetchWithAdminCache, invalidateAdminCache } from "../lib/adminDataCache";
+import { readAdminCache, fetchWithAdminCache, invalidateAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
 interface ProductConfigSettings {
   defaultSortOrder: "newest" | "price_asc" | "price_desc" | "featured";
@@ -501,55 +501,88 @@ interface PolicyPageRecord {
 
 export const AdminWebsiteContentPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
-  const [companySettings, setCompanySettings] = useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
-  const [policies, setPolicies] = useState({
+  const cachedWeb = readAdminCache<any>("website_content_overview");
+
+  const [companySettings, setCompanySettings] = useState<CompanySettings>(() => ({
+    ...DEFAULT_COMPANY_SETTINGS,
+    ...(cachedWeb?.companySettings || {})
+  }));
+  const [policies, setPolicies] = useState<{
+    announcementBar: string;
+    supportEmail: string;
+    salesEmail: string;
+    hotline: string;
+    whatsapp: string;
+    headquarters: string;
+  }>(() => ({
     announcementBar: "",
     supportEmail: "",
     salesEmail: "",
     hotline: "",
     whatsapp: "",
-    headquarters: ""
-  });
-  const [policyPages, setPolicyPages] = useState<PolicyPageRecord[]>([]);
-  const [editingSlug, setEditingSlug] = useState<string>("");
+    headquarters: "",
+    ...(cachedWeb?.policies || {})
+  }));
+  const [policyPages, setPolicyPages] = useState<PolicyPageRecord[]>(() => cachedWeb?.policyPages || []);
+  const [editingSlug, setEditingSlug] = useState<string>(() => cachedWeb?.policyPages?.[0]?.slug || "");
   const [previewOpen, setPreviewOpen] = useState(false);
 
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!cachedWeb);
   const [isSavingCompany, setIsSavingCompany] = useState(false);
   const [isSavingPolicies, setIsSavingPolicies] = useState(false);
   const [isSavingPage, setIsSavingPage] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const loadContent = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const [companyRes, polRes, pagesRes] = await Promise.all([
-        adminFetch("/api/admin/company-settings").catch(() => null),
-        fetch("/api/policies").catch(() => null),
-        adminFetch("/api/admin/policy-pages").catch(() => null)
-      ]);
-      if (companyRes && companyRes.ok) {
-        const cData = await companyRes.json().catch(() => null);
-        if (cData?.success && cData.settings) setCompanySettings((prev) => ({ ...prev, ...cData.settings }));
-      }
-      if (polRes && polRes.ok) {
-        const pData = await polRes.json().catch(() => null);
-        if (pData?.success && pData.policies) setPolicies((prev) => ({ ...prev, ...pData.policies }));
-      }
-      if (pagesRes && pagesRes.ok) {
-        const pgData = await pagesRes.json().catch(() => null);
-        if (pgData?.success && Array.isArray(pgData.pages)) {
-          setPolicyPages(pgData.pages);
-          setEditingSlug((prev) => prev || pgData.pages[0]?.slug || "");
+  const loadContent = useCallback(
+    async (forceRefresh = false) => {
+      if (!readAdminCache("website_content_overview")) setIsLoading(true);
+      try {
+        const data = await fetchWithAdminCache(
+          "website_content_overview",
+          async () => {
+            const [companyRes, polRes, pagesRes] = await Promise.all([
+              adminFetch("/api/admin/company-settings").catch(() => null),
+              fetch("/api/policies").catch(() => null),
+              adminFetch("/api/admin/policy-pages").catch(() => null)
+            ]);
+            const cData = companyRes && companyRes.ok ? await companyRes.json().catch(() => null) : null;
+            const pData = polRes && polRes.ok ? await polRes.json().catch(() => null) : null;
+            const pgData = pagesRes && pagesRes.ok ? await pagesRes.json().catch(() => null) : null;
+            return {
+              companySettings: cData?.success && cData.settings ? cData.settings : null,
+              policies: pData?.success && pData.policies ? pData.policies : null,
+              policyPages: pgData?.success && Array.isArray(pgData.pages) ? pgData.pages : []
+            };
+          },
+          { forceRefresh }
+        );
+        if (data?.companySettings) setCompanySettings((prev) => ({ ...prev, ...data.companySettings }));
+        if (data?.policies) setPolicies((prev) => ({ ...prev, ...data.policies }));
+        if (Array.isArray(data?.policyPages)) {
+          setPolicyPages(data.policyPages);
+          setEditingSlug((prev) => prev || data.policyPages[0]?.slug || "");
         }
+      } finally {
+        setIsLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [adminFetch]);
+    },
+    [adminFetch]
+  );
 
   useEffect(() => {
-    loadContent();
+    loadContent(false);
+    return subscribeAdminCacheKey("website_content_overview", () => {
+      const fresh = readAdminCache<any>("website_content_overview");
+      if (fresh) {
+        if (fresh.companySettings) setCompanySettings((prev) => ({ ...prev, ...fresh.companySettings }));
+        if (fresh.policies) setPolicies((prev) => ({ ...prev, ...fresh.policies }));
+        if (Array.isArray(fresh.policyPages)) {
+          setPolicyPages(fresh.policyPages);
+          setEditingSlug((prev) => prev || fresh.policyPages[0]?.slug || "");
+        }
+        setIsLoading(false);
+      }
+    });
   }, [loadContent]);
 
   const activePolicyPage = useMemo(
@@ -658,7 +691,7 @@ export const AdminWebsiteContentPage: React.FC = () => {
       actions={
         <button
           type="button"
-          onClick={loadContent}
+          onClick={() => loadContent(true)}
           disabled={isLoading}
           className="flex items-center gap-2 px-3.5 py-2 border border-neutral-300 hover:border-[#2D5A4A] rounded-lg text-xs font-bold text-black bg-white cursor-pointer"
         >

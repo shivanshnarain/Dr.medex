@@ -22,7 +22,15 @@ import { AdminLayout } from "../components/admin/AdminLayout";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { Product, Category } from "../types";
 import { getFallbackProducts, fallbackCategories, invalidateProductCaches } from "../services/productService";
-import { readAdminCache, fetchWithAdminCache, writeAdminCache } from "../lib/adminDataCache";
+import {
+  readAdminCache,
+  fetchWithAdminCache,
+  writeAdminCache,
+  subscribeAdminCacheKey,
+  useAdminStartupSync,
+  formatUnavailableWithTimestamp,
+  retryAdminServiceSync
+} from "../lib/adminDataCache";
 
 interface InspectedProductRow {
   id: string;
@@ -91,6 +99,7 @@ interface StorageSummaryData {
 
 export const AdminDashboardPage: React.FC = () => {
   const { adminFetch } = useAdminAuth();
+  const startupSync = useAdminStartupSync();
 
   const initialDash = useMemo(() => readAdminCache<any>("dashboard_overview"), []);
   const [stats, setStats] = useState<any>(() => initialDash?.stats || null);
@@ -193,42 +202,20 @@ export const AdminDashboardPage: React.FC = () => {
           setRecentAuditLogs(data.auditLogs.slice(0, 6));
         }
       } else if (!stats) {
-        setDashError(`Dashboard synchronization (${data?.error || "pending"}). Displaying fallback snapshot.`);
-        const fbProducts = await getFallbackProducts();
-        const correctFb = fbProducts.filter((p) => String(p.reviewStatus || "").toUpperCase() === "CORRECT");
-        const correctAct = correctFb.filter((p) => (p.status || "ACTIVE") === "ACTIVE");
-        const correctInact = correctFb.filter((p) => (p.status || "ACTIVE") !== "ACTIVE");
-        setStats({
-          totalProducts: fbProducts.length,
-          storefrontActiveCount: correctAct.length,
-          inactiveStoredCount: correctInact.length,
-          activeProducts: correctAct.length,
-          inactiveProducts: correctInact.length,
-          totalCategories: fallbackCategories.length,
-          activeCategories: fallbackCategories.filter((c) => c.status === "ACTIVE").length,
-          mediaStatus: {
-            totalImages: 0,
-            correctCatalogueImages: 0,
-            verificationComplete: false,
-            verificationStatus: "Offline fallback — image count unverified"
-          }
-        });
-        setRecentProducts(fbProducts.slice(0, 8));
+        const prevTs = startupSync.services.dashboard.lastSuccessAt;
+        setDashError(
+          `Dashboard synchronization issue (${data?.error || formatUnavailableWithTimestamp(prevTs)}).`
+        );
       }
 
       if (Array.isArray(catData) && catData.length > 0) {
         setCategories(catData);
-      } else if (categories.length === 0) {
+      } else if (categories.length === 0 && !data?.categories) {
         setCategories(fallbackCategories);
       }
     } catch (e: any) {
       console.error("Dashboard data load error:", e);
-      setDashError(e?.message || "Synchronizing dashboard telemetry...");
-      if (!stats) {
-        const fbProducts = await getFallbackProducts();
-        setRecentProducts(fbProducts.slice(0, 8));
-        setCategories(fallbackCategories);
-      }
+      setDashError(e?.message || formatUnavailableWithTimestamp(startupSync.services.dashboard.lastSuccessAt));
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -237,6 +224,32 @@ export const AdminDashboardPage: React.FC = () => {
 
   useEffect(() => {
     fetchDashboardData(false);
+    const uDash = subscribeAdminCacheKey("dashboard_overview", () => {
+      const fresh = readAdminCache<any>("dashboard_overview");
+      if (fresh?.success) {
+        setStats(fresh.stats || null);
+        setDashMetadata(fresh.metadata || null);
+        setStorefrontActiveProducts(Array.isArray(fresh.storefrontActiveProducts) ? fresh.storefrontActiveProducts : []);
+        setInactiveStoredProducts(Array.isArray(fresh.inactiveStoredProducts) ? fresh.inactiveStoredProducts : []);
+        setRecentProducts(fresh.recentProducts || []);
+        if (Array.isArray(fresh.categories) && fresh.categories.length > 0) setCategories(fresh.categories);
+        if (fresh.auditLogs) setRecentAuditLogs(fresh.auditLogs.slice(0, 6));
+        setDashError(null);
+        setIsLoading(false);
+      }
+    });
+    const uStore = subscribeAdminCacheKey("storage_summary", () => {
+      const freshS = readAdminCache<StorageSummaryData>("storage_summary");
+      if (freshS) {
+        setStorageSummary(freshS);
+        setStorageError(null);
+        setIsStorageLoading(false);
+      }
+    });
+    return () => {
+      uDash();
+      uStore();
+    };
   }, []);
 
   const handleToggleInspectedProductStatus = async (row: InspectedProductRow) => {
@@ -462,10 +475,21 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {storageError && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
-              <AlertCircle size={15} className="shrink-0" />
-              <span>{storageError}</span>
+          {(storageError || startupSync.services.storage.status === "failed") && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <AlertCircle size={15} className="shrink-0" />
+                <span>
+                  {storageError || formatUnavailableWithTimestamp(startupSync.services.storage.lastSuccessAt)}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => retryAdminServiceSync("storage", adminFetch)}
+                className="px-2.5 py-1 rounded bg-white border border-red-300 font-bold text-red-800 hover:bg-red-100 cursor-pointer"
+              >
+                Retry Storage
+              </button>
             </div>
           )}
 
