@@ -65,8 +65,16 @@ function maskEmail(email) {
   return `${visible}***@${domain}`;
 }
 
+function buildBasicAuthHeader(username, password) {
+  return `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
+}
+
 function redactSecrets(text, cfg = {}) {
   let out = String(text || "");
+  if (cfg.username && cfg.password) {
+    const b64 = Buffer.from(`${cfg.username}:${cfg.password}`, "utf8").toString("base64");
+    if (b64.length >= 4) out = out.split(b64).join("[REDACTED]");
+  }
   if (cfg.password && cfg.password.length >= 4) {
     out = out.split(cfg.password).join("[REDACTED]");
   }
@@ -313,8 +321,7 @@ async function performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload,
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        Username: cfg.username,
-        Password: cfg.password
+        Authorization: buildBasicAuthHeader(cfg.username, cfg.password)
       },
       body: JSON.stringify(payload || {}),
       signal: controller.signal

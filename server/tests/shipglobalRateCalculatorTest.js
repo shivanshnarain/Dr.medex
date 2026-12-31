@@ -120,12 +120,14 @@ async function runTests() {
     );
   });
 
-  // 4. HTTP 401 does NOT retry and redacts secrets
+  // 4. HTTP 401 does NOT retry and redacts secrets + Basic Auth token
   await test("HTTP 401 EA_401 does not retry and redacts secrets from error messages", async () => {
     const secretPass = "SuperSecretPwd999";
+    const expectedAuth = `Basic ${Buffer.from(`test@example.com:${secretPass}`, "utf8").toString("base64")}`;
     const mockFetch = makeMockFetch(async (_url, init) => {
-      assert.strictEqual(init.headers.Username, "test@example.com");
-      assert.strictEqual(init.headers.Password, secretPass);
+      assert.strictEqual(init.headers.Authorization, expectedAuth);
+      assert.strictEqual(init.headers.Username, undefined);
+      assert.strictEqual(init.headers.Password, undefined);
       return mockResponse(
         401,
         JSON.stringify({
