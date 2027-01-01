@@ -963,6 +963,7 @@ function normalizeCountryRow(raw = {}, adminEmail = "Admin") {
       raw.referenceNoteINR !== undefined && raw.referenceNoteINR !== null && raw.referenceNoteINR !== ""
         ? Number(raw.referenceNoteINR)
         : REFERENCE_HANDWRITTEN_NOTES.countries[code]?.referenceINR ?? null,
+    manualOverrideLocked: Boolean(raw.manualOverrideLocked),
     adminNotes: String(raw.adminNotes || "").trim().slice(0, 500),
     updatedAt: new Date().toISOString(),
     updatedBy: adminEmail
@@ -2591,6 +2592,8 @@ module.exports = {
   PRICING_GROUPS,
   getControlConfig,
   getControlConfigSync,
+  persistControlConfig,
+  writeAuditEvent,
   getActiveEnvironmentSync,
   setActiveEnvironment,
   setMasterEnabled,

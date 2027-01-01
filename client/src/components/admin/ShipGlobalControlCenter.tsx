@@ -27,8 +27,10 @@ import {
   X,
   XCircle
 } from "lucide-react";
+import { ShipGlobalGlobalRatesTab } from "./ShipGlobalGlobalRatesTab";
+import { ShipGlobalProfitabilityTab } from "./ShipGlobalProfitabilityTab";
 
-type SectionKey = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11";
+type SectionKey = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13";
 
 interface Props {
   adminFetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -47,7 +49,9 @@ const SECTIONS: { key: SectionKey; code: string; label: string; icon: React.Reac
   { key: "8", code: "8", label: "API Management", icon: <Power size={13} /> },
   { key: "9", code: "9", label: "Pricing Simulator", icon: <Calculator size={13} /> },
   { key: "10", code: "10", label: "Rate History & Audit", icon: <Terminal size={13} /> },
-  { key: "11", code: "11", label: "Shipment Operations", icon: <Truck size={13} /> }
+  { key: "11", code: "11", label: "Shipment Operations", icon: <Truck size={13} /> },
+  { key: "12", code: "12", label: "Global Shipping Rates", icon: <Globe size={13} /> },
+  { key: "13", code: "13", label: "Order Profitability", icon: <Activity size={13} /> }
 ];
 
 const RATE_GROUP_META: Record<string, { label: string; legacy: string; defaultRate: number; badgeClass: string }> = {
@@ -3256,6 +3260,27 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {activeSection === "12" && (
+        <ShipGlobalGlobalRatesTab
+          adminFetch={adminFetch}
+          activeEnvironment={activeEnv}
+          apiSwitches={overview?.config?.apiSwitches || {}}
+          notify={notify}
+          onRefreshParent={() => {
+            loadOverview();
+            onRefreshParent?.();
+          }}
+        />
+      )}
+
+      {activeSection === "13" && (
+        <ShipGlobalProfitabilityTab
+          adminFetch={adminFetch}
+          activeEnvironment={activeEnv}
+          notify={notify}
+        />
       )}
     </div>
   );

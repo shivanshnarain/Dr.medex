@@ -29,6 +29,7 @@ const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
 const shipglobalService = require("../services/shipglobalService");
 const shipglobalControlService = require("../services/shipglobalControlService");
+const shipglobalGlobalRateEngine = require("../services/shipglobalGlobalRateEngine");
 
 /**
  * Authentication Middleware
@@ -5648,6 +5649,134 @@ router.post("/shipglobal/tracking/sync", requireAdmin, async (req, res) => {
       force: Boolean(req.body?.force)
     });
     res.json(summary);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/global-rates", requireAdmin, async (req, res) => {
+  try {
+    const activeCfg = await shipglobalControlService.getControlConfig();
+    const env = String(req.query?.environment || activeCfg?.activeEnvironment || "production").toLowerCase() === "sandbox" ? "sandbox" : "production";
+    const table = await shipglobalGlobalRateEngine.getGlobalRatesTable({
+      environment: env,
+      search: req.query?.search || "",
+      rateGroup: req.query?.rateGroup || "ALL",
+      verification: req.query?.verification || "ALL",
+      ddpFilter: req.query?.ddpFilter || "ALL",
+      staleOnly: String(req.query?.staleOnly || "").toLowerCase() === "true"
+    });
+    const fullTable = req.query?.search || (req.query?.rateGroup && req.query?.rateGroup !== "ALL") || (req.query?.verification && req.query?.verification !== "ALL")
+      ? await shipglobalGlobalRateEngine.getGlobalRatesTable({ environment: env })
+      : table;
+    const handwrittenComparison = shipglobalGlobalRateEngine.buildHandwrittenComparison(fullTable.rows);
+    res.json({ ...table, handwrittenComparison });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/global-rates/formula", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const formulaConfig = await shipglobalGlobalRateEngine.updateFormulaConfig(req.body || {}, adminActor);
+    res.json({ success: true, formulaConfig });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/global-rates/research", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const activeCfg = await shipglobalControlService.getControlConfig();
+    const env = String(req.body?.environment || activeCfg?.activeEnvironment || "production").toLowerCase() === "sandbox" ? "sandbox" : "production";
+    await shipglobalControlService.assertApiAllowed("rateCalculator", env);
+
+    const countryCode = req.body?.countryCode ? String(req.body.countryCode).trim().toUpperCase() : null;
+    if (countryCode) {
+      const record = await shipglobalGlobalRateEngine.researchSingleDestination({
+        countryCode,
+        environment: env,
+        postcodeOverride: req.body?.postcode || "",
+        weightKg: Number(req.body?.weightKg || 1),
+        includeSensitivity: req.body?.includeSensitivity !== false,
+        forceRefresh: true
+      });
+      shipglobalGlobalRateEngine.saveSnapshotToDisk();
+      return res.json({ success: true, environment: env, record });
+    }
+
+    const countryCodes = Array.isArray(req.body?.countryCodes) ? req.body.countryCodes : null;
+    const batch = await shipglobalGlobalRateEngine.researchGlobalRatesBatch({
+      countryCodes,
+      environment: env,
+      includeSensitivity: req.body?.includeSensitivity !== false,
+      concurrency: Math.min(5, Math.max(1, Number(req.body?.concurrency) || 4)),
+      delayMs: 60,
+      forceRefresh: Boolean(req.body?.forceRefresh ?? true),
+      adminEmail: adminActor
+    });
+    res.json({ success: true, environment: env, counts: batch.counts });
+  } catch (err) {
+    res.status(err.httpStatus || 502).json({ success: false, errorCode: err.errorCode || "RESEARCH_FAILED", message: err.message });
+  }
+});
+
+router.post("/shipglobal/global-rates/apply-recommended", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const activeCfg = await shipglobalControlService.getControlConfig();
+    const env = String(req.body?.environment || activeCfg?.activeEnvironment || "production").toLowerCase() === "sandbox" ? "sandbox" : "production";
+    const result = await shipglobalGlobalRateEngine.applyRecommendedRates({
+      countryCodes: Array.isArray(req.body?.countryCodes) ? req.body.countryCodes : [],
+      environment: env,
+      overwriteManualLocked: Boolean(req.body?.overwriteManualLocked),
+      adminEmail: adminActor
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/global-rates/export", requireAdmin, async (req, res) => {
+  try {
+    const activeCfg = await shipglobalControlService.getControlConfig();
+    const env = String(req.query?.environment || activeCfg?.activeEnvironment || "production").toLowerCase() === "sandbox" ? "sandbox" : "production";
+    const csv = await shipglobalGlobalRateEngine.exportGlobalRatesCsv(env);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="shipglobal-global-rates-${env}-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/global-rates/import", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const result = await shipglobalGlobalRateEngine.importGlobalRatesCsv(
+      req.body?.csvText || "",
+      adminActor,
+      { overwriteManualLocked: Boolean(req.body?.overwriteManualLocked) }
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/profitability", requireAdmin, async (req, res) => {
+  try {
+    const activeCfg = await shipglobalControlService.getControlConfig();
+    const env = String(req.query?.environment || activeCfg?.activeEnvironment || "production").toLowerCase() === "sandbox" ? "sandbox" : "production";
+    const report = await shipglobalGlobalRateEngine.buildOrderProfitabilityReport({
+      environment: env,
+      countryCode: req.query?.countryCode || "ALL",
+      limit: Number(req.query?.limit || 60)
+    });
+    res.json(report);
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

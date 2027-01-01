@@ -202,19 +202,50 @@ function getStatus() {
   };
 }
 
-function makeRateQuoteKey({ environment = "sandbox", countryIsoCode2, postcode, packageWeightKg }) {
+function makeRateQuoteKey({
+  environment = "sandbox",
+  countryIsoCode2,
+  postcode,
+  packageWeightKg,
+  packageLengthCm = null,
+  packageBreadthCm = null,
+  packageHeightCm = null
+}) {
   const env = String(environment || "sandbox").trim().toLowerCase();
   const iso = String(countryIsoCode2 || "").trim().toUpperCase();
   const post = String(postcode || "").trim().toUpperCase();
   const wt = Number(packageWeightKg);
   const wtKey = Number.isFinite(wt) && wt > 0 ? Number(wt.toFixed(3)).toString() : "0";
-  return `${env}:${iso}:${post}:${wtKey}`;
+  const l = Number(packageLengthCm);
+  const b = Number(packageBreadthCm);
+  const h = Number(packageHeightCm);
+  const dimSuffix = Number.isFinite(l) && l > 0 && Number.isFinite(b) && b > 0 && Number.isFinite(h) && h > 0
+    ? `:${Math.round(l)}x${Math.round(b)}x${Math.round(h)}`
+    : "";
+  return `${env}:${iso}:${post}:${wtKey}${dimSuffix}`;
 }
 
-function recordRatesQuote({ environment, countryIsoCode2, postcode, packageWeightKg, services }) {
+function recordRatesQuote({
+  environment,
+  countryIsoCode2,
+  postcode,
+  packageWeightKg,
+  packageLengthCm = null,
+  packageBreadthCm = null,
+  packageHeightCm = null,
+  services
+}) {
   if (!Array.isArray(services) || services.length === 0) return;
   const activeEnv = environment || getConfig().environment || "sandbox";
-  const key = makeRateQuoteKey({ environment: activeEnv, countryIsoCode2, postcode, packageWeightKg });
+  const key = makeRateQuoteKey({
+    environment: activeEnv,
+    countryIsoCode2,
+    postcode,
+    packageWeightKg,
+    packageLengthCm,
+    packageBreadthCm,
+    packageHeightCm
+  });
   const serviceMap = new Map();
   for (const s of services) {
     if (s && s.service && Number.isFinite(Number(s.amountINR)) && Number(s.amountINR) >= 0) {
@@ -229,18 +260,51 @@ function recordRatesQuote({ environment, countryIsoCode2, postcode, packageWeigh
   });
 }
 
-function getCachedQuote({ environment, countryIsoCode2, postcode, packageWeightKg }) {
+function getCachedQuote({
+  environment,
+  countryIsoCode2,
+  postcode,
+  packageWeightKg,
+  packageLengthCm = null,
+  packageBreadthCm = null,
+  packageHeightCm = null
+}) {
   const activeEnv = environment || getConfig().environment || "sandbox";
-  const key = makeRateQuoteKey({ environment: activeEnv, countryIsoCode2, postcode, packageWeightKg });
+  const key = makeRateQuoteKey({
+    environment: activeEnv,
+    countryIsoCode2,
+    postcode,
+    packageWeightKg,
+    packageLengthCm,
+    packageBreadthCm,
+    packageHeightCm
+  });
   const entry = ratesQuoteCache.get(key);
   if (entry && entry.expiresAt > Date.now()) return entry;
   if (entry) ratesQuoteCache.delete(key);
   return null;
 }
 
-function getCachedServiceRateINR({ environment, countryIsoCode2, postcode, packageWeightKg, service }) {
+function getCachedServiceRateINR({
+  environment,
+  countryIsoCode2,
+  postcode,
+  packageWeightKg,
+  packageLengthCm = null,
+  packageBreadthCm = null,
+  packageHeightCm = null,
+  service
+}) {
   if (!service) return null;
-  const entry = getCachedQuote({ environment, countryIsoCode2, postcode, packageWeightKg });
+  const entry = getCachedQuote({
+    environment,
+    countryIsoCode2,
+    postcode,
+    packageWeightKg,
+    packageLengthCm,
+    packageBreadthCm,
+    packageHeightCm
+  });
   if (!entry) return null;
   const cleanService = String(service).trim();
   return entry.serviceMap.has(cleanService) ? entry.serviceMap.get(cleanService) : null;
@@ -379,6 +443,7 @@ async function performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload,
     const rawMessage =
       parsed?.error ||
       parsed?.message ||
+      parsed?.msg ||
       defaultByStatus[status] ||
       `ShipGlobal API returned HTTP ${status}`;
     const safeMessage = redactSecrets(String(rawMessage), cfg);
@@ -599,27 +664,36 @@ function normalizeRatesResponse(parsed) {
       ).trim();
       const priceObj = item.price && typeof item.price === "object" ? item.price : null;
       const logisticFee = pickFiniteNonNegativeNumber(priceObj?.logistic_fee, item.logistic_fee);
-      const rawRate = pickFiniteNonNegativeNumber(
+      const subtotalFee = pickFiniteNonNegativeNumber(
         item.subtotal_fee,
-        item.total_charge,
-        item.total_charges,
         priceObj?.subtotal_fee,
         priceObj?.total_fee,
-        priceObj?.logistic_fee,
+        item.total_charge,
+        item.total_charges
+      );
+      const rawRate = pickFiniteNonNegativeNumber(
+        subtotalFee,
+        logisticFee,
         typeof item.price === "number" || typeof item.price === "string" ? item.price : null,
-        item.logistic_fee,
         item.rate,
         item.charge,
         item.shipping_charge,
         item.amount
       );
       if (!serviceName || rawRate === null) return null;
+      const baseFreight = logisticFee !== null ? logisticFee : rawRate;
+      const additionalCharges =
+        subtotalFee !== null && logisticFee !== null && subtotalFee >= logisticFee
+          ? Number((subtotalFee - logisticFee).toFixed(2))
+          : 0;
       const currency = String(item.currency || item.currency_code || topCurrency || "INR").trim().toUpperCase();
       return {
         service: serviceName,
         courierName: String(item.courier_name || item.carrier || item.title || serviceName).trim(),
         amount: rawRate,
-        logisticFee,
+        logisticFee: baseFreight,
+        subtotalFee: subtotalFee !== null ? subtotalFee : rawRate,
+        additionalCharges,
         currency,
         estimatedDays: String(item.transit_time || item.estimated_delivery || item.tat || item.eta || "").trim() || null,
         notes: String(item.notes || item.note || "").trim() || null,
@@ -632,7 +706,17 @@ function normalizeRatesResponse(parsed) {
 /**
  * 1. Rate Calculator -> POST /apiv1/rates/calculate
  */
-async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, options = {}) {
+async function calculateRates(
+  {
+    packageWeightKg,
+    packageLengthCm = null,
+    packageBreadthCm = null,
+    packageHeightCm = null,
+    countryIsoCode2,
+    postcode
+  },
+  options = {}
+) {
   const weightNum = Number(packageWeightKg);
   if (!Number.isFinite(weightNum) || weightNum <= 0 || weightNum > 5000) {
     throw new ShipGlobalError("package_weight must be a positive number (kg).", { httpStatus: 400, errorCode: "INVALID_WEIGHT" });
@@ -642,7 +726,12 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
     throw new ShipGlobalError("country_iso_code_2 must be a valid 2-letter ISO country code.", { httpStatus: 400, errorCode: "INVALID_COUNTRY_CODE" });
   }
   const cleanPostcode = String(postcode || "").trim();
-  if (!cleanPostcode || cleanPostcode.length > 20 || !/^[A-Za-z0-9\s-]+$/.test(cleanPostcode)) {
+  const allowEmptyPostcode = Boolean(options.allowEmptyPostcode);
+  if (
+    (!allowEmptyPostcode && !cleanPostcode) ||
+    cleanPostcode.length > 20 ||
+    (cleanPostcode && !/^[A-Za-z0-9\s-]+$/.test(cleanPostcode))
+  ) {
     throw new ShipGlobalError("A valid destination postcode is required for ShipGlobal rate calculation.", { httpStatus: 400, errorCode: "INVALID_POSTCODE" });
   }
 
@@ -651,9 +740,18 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
     country_iso_code_2: iso2,
     postcode: cleanPostcode
   };
+  const l = Number(packageLengthCm);
+  const b = Number(packageBreadthCm);
+  const h = Number(packageHeightCm);
+  if (Number.isFinite(l) && l > 0 && Number.isFinite(b) && b > 0 && Number.isFinite(h) && h > 0) {
+    requestBody.package_length = String(Number(l.toFixed(2)));
+    requestBody.package_breadth = String(Number(b.toFixed(2)));
+    requestBody.package_height = String(Number(h.toFixed(2)));
+  }
 
   const cfg = getConfig(options.configOverrides || {});
-  const dedupKey = `${cfg.environment}:${iso2}:${cleanPostcode.toUpperCase()}:${requestBody.package_weight}`;
+  const dimSuffix = requestBody.package_length ? `:${requestBody.package_length}x${requestBody.package_breadth}x${requestBody.package_height}` : "";
+  const dedupKey = `${cfg.environment}:${iso2}:${cleanPostcode.toUpperCase()}:${requestBody.package_weight}${dimSuffix}`;
 
   if (!options.fetchImpl && inFlightRequests.has(dedupKey)) {
     return inFlightRequests.get(dedupKey);
