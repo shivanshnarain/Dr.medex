@@ -182,6 +182,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             body: JSON.stringify({ recordLogin: false })
           }).catch(() => null);
           const syncData = syncRes && syncRes.ok ? await syncRes.json().catch(() => null) : null;
+          if (syncData?.customerToken) {
+            try { localStorage.setItem("drmedex_customer_token", syncData.customerToken); } catch {}
+          }
           const p = syncData?.profile;
           const email = fbUser.email || p?.email || "";
           const profile: UserProfile = {
@@ -393,6 +396,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           })
         });
         const syncData = await syncRes.json().catch(() => ({}));
+        if (syncData?.customerToken) {
+          try { localStorage.setItem("drmedex_customer_token", syncData.customerToken); } catch {}
+        }
         const canonicalId = syncData?.customerId || `fb_${cred.user.uid}`;
 
         const newProfile: UserProfile = {
@@ -536,6 +542,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           body: JSON.stringify({ recordLogin: true })
         });
         const syncData = await syncRes.json().catch(() => ({}));
+        if (syncData?.customerToken) {
+          try { localStorage.setItem("drmedex_customer_token", syncData.customerToken); } catch {}
+        }
         const p = syncData?.profile;
         const customerProfile: UserProfile = {
           id: syncData?.customerId || p?.customerId || `fb_${cred.user.uid}`,
@@ -552,6 +561,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         setUser(customerProfile);
         try {
+          if (syncData?.customerToken) {
+            localStorage.setItem("drmedex_customer_token", syncData.customerToken);
+          }
           localStorage.setItem("drmedex_customer_profile", JSON.stringify(customerProfile));
           localStorage.setItem("drmedex_customer_user", JSON.stringify(customerProfile));
           window.dispatchEvent(new CustomEvent("drmedex_customer_auth_sync", { detail: { user: customerProfile } }));
@@ -685,6 +697,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         setUser(customerProfile);
         try {
+          if (loginData.customerToken) {
+            localStorage.setItem("drmedex_customer_token", loginData.customerToken);
+          }
           localStorage.setItem("drmedex_customer_profile", JSON.stringify(customerProfile));
           localStorage.setItem("drmedex_customer_user", JSON.stringify(customerProfile));
           window.dispatchEvent(
@@ -808,6 +823,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem("drmedex_customer_profile");
       localStorage.removeItem("drmedex_supabase_session");
       localStorage.removeItem("drmedex_customer_user");
+      localStorage.removeItem("drmedex_customer_token");
       localStorage.removeItem("drmedex_admin_session_token");
       window.dispatchEvent(
         new CustomEvent("drmedex_customer_auth_sync", { detail: { user: null } })

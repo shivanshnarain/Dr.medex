@@ -23,6 +23,8 @@ const productConfigService = require("../services/productConfigService");
 const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
 const shipglobalService = require("../services/shipglobalService");
+const shipglobalControlService = require("../services/shipglobalControlService");
+const shipglobalLifecycleService = require("../services/shipglobalLifecycleService");
 
 const processedRzpWebhookEvents = new Set();
 
@@ -661,11 +663,22 @@ router.get("/track/:orderId", async (req, res) => {
       return res.status(404).json({ success: false, message: "Tracking record not found for this Order ID" });
     }
 
+    const authCtx = await resolveAuthorizedCustomerContext(req);
+    const isAuthorizedViewer = Boolean(
+      authCtx.isAdmin ||
+        (authCtx.authorized &&
+          ((authCtx.email && order.customer?.email && authCtx.email === String(order.customer.email).toLowerCase()) ||
+            (authCtx.customerId && order.customerId && authCtx.customerId === order.customerId)))
+    );
+
     let sgState = order.shipglobal || null;
     if (sgState?.trackingNumber && sgState.cancellationStatus !== "CANCELLED") {
       try {
+        const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
         const refreshed = await orderService.refreshShipGlobalTracking(order.orderNumber, {
-          forceRefresh: req.query.refresh === "1" || req.query.refresh === "true"
+          forceRefresh,
+          minIntervalMs: forceRefresh ? 60 * 1000 : 15 * 60 * 1000,
+          actor: isAuthorizedViewer ? "CUSTOMER_TRACKING" : "PUBLIC_TRACKING"
         });
         if (refreshed?.order) {
           order = refreshed.order;
@@ -676,27 +689,47 @@ router.get("/track/:orderId", async (req, res) => {
       }
     }
 
+    const sanitizedCustomerOrder = shipglobalLifecycleService.sanitizeOrderForCustomer(order);
+    const rawAddr = order.shippingAddress || {};
+    const safeAddress = isAuthorizedViewer
+      ? sanitizedCustomerOrder.shippingAddress
+      : {
+          fullName: rawAddr.fullName ? `${String(rawAddr.fullName).split(" ")[0]} ***` : "Recipient",
+          addressLine1: "Address protected — sign in to view full street details",
+          city: rawAddr.city || "",
+          state: rawAddr.state || "",
+          postalCode: rawAddr.postalCode ? `***${String(rawAddr.postalCode).slice(-2)}` : "",
+          country: rawAddr.country || sanitizedCustomerOrder.destinationCountry,
+          countryCode: sanitizedCustomerOrder.destinationCountryCode
+        };
+
     return res.json({
       success: true,
       orderId: order.id || order.orderNumber,
       orderNumber: order.orderNumber,
-      carrier: sgState?.selectedService ? `ShipGlobal (${sgState.selectedService})` : (order.shippingMethod?.carrier || "Express Freight"),
-      trackingNumber: sgState?.trackingNumber || order.shippingMethod?.trackingNumber || "",
-      estimatedDays: order.shippingMethod?.estimatedDays || "3–6 Business Days",
+      shippingType: sanitizedCustomerOrder.shippingType,
+      carrier: sanitizedCustomerOrder.shipglobal.shippingPartner,
+      trackingNumber: sanitizedCustomerOrder.shipglobal.trackingNumber || "",
+      estimatedDays: null,
+      estimatedDelivery: sanitizedCustomerOrder.shipglobal.estimatedDelivery || null,
       trackingUrl: order.shippingMethod?.trackingUrl || "",
       status: order.orderStatus || order.status,
       fulfillmentStatus: order.fulfillmentStatus,
-      shipglobal: sgState
-        ? {
-            selectedService: sgState.selectedService,
-            trackingNumber: sgState.trackingNumber,
-            shipmentStatus: sgState.shipmentStatus,
-            cancellationStatus: sgState.cancellationStatus,
-            trackingHistory: Array.isArray(sgState.trackingHistory) ? sgState.trackingHistory : [],
-            lastTrackingUpdate: sgState.lastTrackingUpdate || null
-          }
-        : null,
-      shippingAddress: order.shippingAddress,
+      shipglobal: {
+        shippingType: sanitizedCustomerOrder.shipglobal.shippingType,
+        shippingPartner: sanitizedCustomerOrder.shipglobal.shippingPartner,
+        selectedService: sanitizedCustomerOrder.shipglobal.selectedService,
+        trackingNumber: sanitizedCustomerOrder.shipglobal.trackingNumber,
+        shipmentStatus: sanitizedCustomerOrder.shipglobal.shipmentStatus,
+        shipmentStatusLabel: sanitizedCustomerOrder.shipglobal.shipmentStatusLabel,
+        customerStatusDescription: sanitizedCustomerOrder.shipglobal.customerStatusDescription,
+        estimatedDelivery: sanitizedCustomerOrder.shipglobal.estimatedDelivery,
+        cancellationStatus: sanitizedCustomerOrder.shipglobal.cancellationStatus,
+        latestTrackingEvent: sanitizedCustomerOrder.shipglobal.latestTrackingEvent,
+        trackingHistory: sanitizedCustomerOrder.shipglobal.trackingHistory,
+        lastTrackingUpdate: sanitizedCustomerOrder.shipglobal.lastTrackingUpdate
+      },
+      shippingAddress: safeAddress,
       timeline: order.trackingTimeline || [],
       items: (order.items || []).map(it => {
         const prod = store.getProductById(it.productId, true);
@@ -901,37 +934,182 @@ router.post("/shipping/quote", async (req, res) => {
   try {
     const body = req.body || {};
     const config = await orderService.getDeliveryChargeConfig();
+    const shipCountry = String(body.shippingCountryCode || body.countryCode || "IN").trim().toUpperCase();
+    const currency = String(body.currency || "INR").trim().toUpperCase();
+    const postcode = String(body.postcode || body.postalCode || "").trim();
+
     if (!Array.isArray(body.items) || body.items.length === 0) {
       return res.json({
         success: true,
+        blocked: false,
+        quotePending: false,
+        shippingType: shipCountry === "IN" ? "DOMESTIC" : "INTERNATIONAL",
         shippingINR: config.enabled && config.chargeType === "FIXED" ? config.fixedAmountINR : 0,
         chargeType: config.enabled ? config.chargeType : "FREE",
+        deliveryLabel: "FREE",
+        deliverySubLabel: shipCountry === "IN" ? "Domestic Standard" : "Shipping Included",
+        shippingIncludedInSubtotal: false,
         explanation: config.explanation || ""
       });
     }
+
+    await currencyService.syncLiveRates().catch(() => {});
+    const biz = await shipglobalControlService.calculateBusinessShipping({
+      items: body.items,
+      countryCode: shipCountry,
+      postcode,
+      currency,
+      requirePostcode: Boolean(body.requirePostcode)
+    });
+
+    if (biz.blocked) {
+      return res.json({
+        success: true,
+        blocked: true,
+        quotePending: Boolean(biz.quotePending),
+        errorCode: biz.errorCode,
+        message: biz.message,
+        incompleteProducts: biz.incompleteProducts || [],
+        shippingType: biz.shippingType || (shipCountry === "IN" ? "DOMESTIC" : "INTERNATIONAL"),
+        shippingINR: 0,
+        deliveryLabel: "Quote Pending",
+        shippingIncludedInSubtotal: false
+      });
+    }
+
+    if (biz.useExistingDomesticWorkflow) {
+      const { pricing } = orderService.validateAndCalculateOrder(
+        { items: body.items, currency, couponCode: body.couponCode, shippingAddress: { countryCode: shipCountry } },
+        config
+      );
+      return res.json({
+        success: true,
+        blocked: false,
+        quotePending: false,
+        shippingType: "DOMESTIC",
+        shippingINR: pricing.shippingINR,
+        shippingChargeType: pricing.shippingChargeType,
+        deliveryLabel: pricing.shippingINR > 0 ? null : "FREE",
+        deliverySubLabel: pricing.shippingINR > 0 ? null : "Domestic Standard",
+        shippingIncludedInSubtotal: false,
+        explanation: pricing.shippingExplanation || config.explanation || "",
+        pricing
+      });
+    }
+
     const { pricing } = orderService.validateAndCalculateOrder(
-      { items: body.items, currency: body.currency || "INR", couponCode: body.couponCode },
-      config
+      { items: body.items, currency, couponCode: body.couponCode, shippingAddress: { countryCode: shipCountry } },
+      config,
+      biz.shippingINR,
+      biz
     );
-    res.json({
+
+    return res.json({
       success: true,
+      blocked: false,
+      quotePending: false,
+      shippingType: biz.shippingType,
       shippingINR: pricing.shippingINR,
       shippingChargeType: pricing.shippingChargeType,
-      explanation: pricing.shippingExplanation || config.explanation || "",
-      pricing
+      includedSubtotalINR: pricing.includedSubtotalINR,
+      includedSubtotalDisplay: pricing.includedSubtotalDisplay,
+      deliveryLabel: pricing.deliveryDisplayLabel || "FREE",
+      deliverySubLabel: pricing.deliveryDisplaySubLabel || "Shipping Included",
+      shippingIncludedInSubtotal: Boolean(pricing.shippingIncludedInSubtotal),
+      explanation: "",
+      pricing: {
+        ...pricing,
+        // Keep internal per-kg rate sheet private on public customer quote
+        shippingPricingSnapshot: {
+          countryCode: biz.countryCode,
+          countryName: biz.countryName,
+          shippingType: biz.shippingType,
+          billableWeightKg: biz.metrics?.billableWeightKg,
+          shippingIncluded: true
+        }
+      }
     });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }
 });
 
-router.get("/payment/eligibility", (req, res) => {
+async function resolveAuthorizedCustomerContext(req) {
+  const authHeader = req.headers.authorization || "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+  const adminToken = String(req.headers["x-admin-token"] || bearerToken || "").trim();
+  if (adminToken && authService.validateSession(adminToken)) {
+    return { authorized: true, isAdmin: true, customerId: null, email: null };
+  }
+
+  const custToken = String(req.headers["x-customer-token"] || bearerToken || "").trim();
+  if (custToken) {
+    const verifiedCust = shipglobalLifecycleService.verifyCustomerSessionToken(custToken);
+    if (verifiedCust) {
+      return {
+        authorized: true,
+        isAdmin: false,
+        customerId: verifiedCust.customerId || null,
+        email: verifiedCust.email ? String(verifiedCust.email).trim().toLowerCase() : null
+      };
+    }
+
+    try {
+      const { auth } = await authMigrationService._getFirebaseAuth();
+      if (auth) {
+        const decoded = await auth.verifyIdToken(custToken);
+        if (decoded?.uid || decoded?.email) {
+          return {
+            authorized: true,
+            isAdmin: false,
+            customerId: decoded.uid ? `fb_${decoded.uid}` : null,
+            firebaseUid: decoded.uid || null,
+            email: decoded.email ? String(decoded.email).trim().toLowerCase() : null
+          };
+        }
+      }
+    } catch {
+      // Invalid or expired Firebase token
+    }
+  }
+
+  return { authorized: false, isAdmin: false, customerId: null, email: null };
+}
+
+async function isCodTestAuthorized(req) {
+  if (!paymentEligibilityService.isCodTestModeEnabled()) return false;
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+  const adminToken = String(req.headers["x-admin-token"] || bearerToken || "").trim();
+  if (adminToken && authService.validateSession(adminToken)) {
+    return true;
+  }
+  const firebaseToken = String(req.headers["x-firebase-token"] || bearerToken || "").trim();
+  if (firebaseToken) {
+    try {
+      const { auth } = await authMigrationService._getFirebaseAuth();
+      if (auth) {
+        const decoded = await auth.verifyIdToken(firebaseToken);
+        if (decoded?.email && paymentEligibilityService.isCodTestEmailAllowed(decoded.email)) {
+          return true;
+        }
+      }
+    } catch {
+      // Invalid or expired Firebase token
+    }
+  }
+  return false;
+}
+
+router.get("/payment/eligibility", async (req, res) => {
   try {
     const { shippingCountryCode, billingCountryCode, currency } = req.query;
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode,
       billingCountryCode,
-      requestedCurrency: currency || "INR"
+      requestedCurrency: currency || "INR",
+      codTestAuthorized: await isCodTestAuthorized(req)
     });
     res.json({ success: true, ...eligibility });
   } catch (err) {
@@ -959,10 +1137,14 @@ router.post("/checkout/session", async (req, res) => {
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode: shipCountry,
       billingCountryCode: billCountry,
-      requestedCurrency: reqCurrency
+      requestedCurrency: reqCurrency,
+      codTestAuthorized: await isCodTestAuthorized(req)
     });
 
-    const order = await orderService.createOrRetrieveCheckoutSession(body);
+    const order = await orderService.createOrRetrieveCheckoutSession({
+      ...body,
+      enforceBusinessShipping: true
+    });
 
     res.json({
       success: true,
@@ -976,10 +1158,11 @@ router.post("/checkout/session", async (req, res) => {
       order
     });
   } catch (err) {
-    const statusCode = err.code === "PAYMENT_SESSION_EXPIRED" ? 410 : 400;
+    const statusCode = err.code === "PAYMENT_SESSION_EXPIRED" ? 410 : (err.httpStatus || 400);
     res.status(statusCode).json({
       success: false,
       expired: err.code === "PAYMENT_SESSION_EXPIRED",
+      quotePending: Boolean(err.quotePending),
       code: err.code || "CHECKOUT_SESSION_ERROR",
       orderNumber: err.orderNumber || null,
       message: err.message
@@ -1003,7 +1186,8 @@ router.get("/checkout/session/:orderNumber", async (req, res) => {
     const eligibility = paymentEligibilityService.evaluateEligibility({
       shippingCountryCode: order.shippingAddress?.countryCode || order.customer?.countryCode,
       billingCountryCode: order.billingAddress?.countryCode || order.shippingAddress?.countryCode,
-      requestedCurrency: order.pricing?.displayCurrency || order.pricing?.currency || "INR"
+      requestedCurrency: order.pricing?.displayCurrency || order.pricing?.currency || "INR",
+      codTestAuthorized: await isCodTestAuthorized(req)
     });
 
     res.json({
@@ -1111,11 +1295,15 @@ router.post("/payment/paypal/create-order", async (req, res) => {
     if (req.body?.orderNumber || req.body?.checkoutSessionId) {
       pendingOrder = await orderService.createOrRetrieveCheckoutSession({
         ...req.body,
+        enforceBusinessShipping: true,
         paymentProvider: "PAYPAL",
         paymentMethod: "PayPal Express Checkout"
       });
     } else {
-      pendingOrder = await orderService.createPendingOrder(req.body);
+      pendingOrder = await orderService.createPendingOrder({
+        ...req.body,
+        enforceBusinessShipping: true
+      });
     }
 
     const returnUrl = `${origin}/checkout?paypal_return=1&orderNumber=${encodeURIComponent(pendingOrder.orderNumber)}`;
@@ -1714,34 +1902,94 @@ router.get(["/orders/:id/invoice", "/payment/orders/:id/invoice"], async (req, r
   }
 });
 
-// CASH ON DELIVERY (COD) ORDER CREATION
+// TEMPORARY CASH ON DELIVERY (COD) TEST ORDER CREATION (RESTRICTED)
 router.post("/payment/cod/create-order", async (req, res) => {
   try {
+    if (!paymentEligibilityService.isCodTestModeEnabled()) {
+      return res.status(403).json({
+        success: false,
+        code: "COD_TEST_MODE_DISABLED",
+        message: "Cash on Delivery (Testing Only) is currently disabled."
+      });
+    }
+    if (!(await isCodTestAuthorized(req))) {
+      return res.status(403).json({
+        success: false,
+        code: "COD_TEST_UNAUTHORIZED",
+        message: "Cash on Delivery (Testing Only) is restricted to authorized Admin or test accounts."
+      });
+    }
+
     const payload = {
       ...req.body,
-      paymentMethod: "Cash on Delivery",
-      paymentProvider: "COD"
+      enforceBusinessShipping: true,
+      paymentMethod: "COD (Testing Only)",
+      paymentProvider: "COD_TEST"
     };
-    const order = await orderService.createPendingOrder(payload);
-    order.payment.provider = "COD";
-    order.payment.method = "Cash on Delivery";
-    order.payment.status = "PENDING";
-    order.orderStatus = "PLACED";
-    order.status = "PLACED";
+    const order = await orderService.createOrRetrieveCheckoutSession(payload);
+    const now = new Date().toISOString();
 
-    // Update in MongoDB
-    try {
-      const client = await mongoService.getClient();
-      const db = client.db(process.env.MONGODB_DB || "drmedex");
-      await db.collection("orders").updateOne(
-        { orderNumber: order.orderNumber },
-        { $set: order },
-        { upsert: true }
-      );
-    } catch (e) {}
+    order.isTestOrder = true;
+    order.testMode = "COD_TEST";
+    order.payment = {
+      ...(order.payment || {}),
+      provider: "COD_TEST",
+      method: "COD (Testing Only)",
+      status: "COD_TEST_PENDING",
+      isTestPayment: true,
+      paidAt: null
+    };
+    order.orderStatus = "TEST_ORDER";
+    order.status = "TEST_ORDER";
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      environment: "sandbox",
+      isTestShipment: true,
+      carrier: order.shipglobal?.carrier || order.shippingMethod?.carrier || null,
+      selectedService: order.shipglobal?.selectedService || order.shippingMethod?.shipglobalService || order.shippingMethod?.name || null,
+      shippingAmountINR: order.shipglobal?.shippingAmountINR ?? order.pricing?.shippingINR ?? 0,
+      labelStatus: "PENDING",
+      cancellationStatus: null,
+      updatedAt: now
+    };
+    shipglobalLifecycleService.applyShipmentStatusTransition(order, "AWAITING_SHIPMENT_CREATION", {
+      rawProviderStatus: "COD_TEST_PENDING",
+      note: "Temporary COD test order placed; awaiting Admin Sandbox ShipGlobal booking.",
+      actor: req.body?.customer?.email || "Authorized Tester",
+      timestamp: now
+    });
+    if (Array.isArray(order.trackingTimeline)) {
+      order.trackingTimeline = order.trackingTimeline.map((step) => {
+        if (step.stage === "ORDER_PLACED") {
+          return {
+            ...step,
+            title: "Test Order Placed (COD Testing Only)",
+            completed: true,
+            details: "Temporary COD test order placed without online payment (ShipGlobal Sandbox target)."
+          };
+        }
+        if (step.stage === "PAYMENT_CONFIRMED") {
+          return {
+            ...step,
+            title: "Test Payment Pending",
+            completed: false,
+            details: "COD Testing Only — unpaid test order (not marked as paid)."
+          };
+        }
+        return step;
+      });
+    }
+    order.updatedAt = now;
 
-    // Send COD invoice with "PAYMENT DUE (CASH ON DELIVERY)"
-    emailService.sendOrderInvoiceEmail(order).catch(() => {});
+    if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
+    order.auditLogs.unshift({
+      action: "COD_TEST_ORDER_CREATED",
+      adminUser: req.body?.customer?.email || "Authorized Tester",
+      note: "Temporary COD test order created without online payment (ShipGlobal Sandbox target).",
+      timestamp: now
+    });
+
+    await orderService.persistOrderUpdate(order);
 
     res.json({ success: true, order });
   } catch (err) {
@@ -1835,6 +2083,7 @@ router.post("/payment/razorpay/create-order", async (req, res) => {
 
     const payload = {
       ...req.body,
+      enforceBusinessShipping: true,
       paymentMethod: "Razorpay Secure (Cards, UPI, NetBanking)",
       paymentProvider: "RAZORPAY"
     };
@@ -2322,16 +2571,59 @@ async function handleUpsertCustomerProfile(req, res) {
 router.put("/customer/profile", handleUpsertCustomerProfile);
 router.post("/customer/profile", handleUpsertCustomerProfile);
 
-// CUSTOMER ORDER HISTORY
+// CUSTOMER ORDER HISTORY (Authenticated & Strictly Scoped to Owning Customer or Admin)
 router.get("/customer/orders", async (req, res) => {
   try {
-    const userId = req.query.userId;
-    const email = req.query.email;
-    if (!userId && !email) {
-      return res.status(400).json({ success: false, message: "userId or email required." });
+    const authCtx = await resolveAuthorizedCustomerContext(req);
+    if (!authCtx.authorized) {
+      return res.status(401).json({
+        success: false,
+        code: "CUSTOMER_AUTH_REQUIRED",
+        message: "Please sign in to access your order history."
+      });
     }
-    const orders = await orderService.getCustomerOrders(userId, email);
-    res.json({ success: true, orders });
+
+    const reqUserId = String(req.query.userId || "").trim();
+    const reqEmail = String(req.query.email || "").trim().toLowerCase();
+
+    if (!authCtx.isAdmin) {
+      if (reqEmail && authCtx.email && reqEmail !== authCtx.email) {
+        return res.status(403).json({
+          success: false,
+          code: "FORBIDDEN_ORDER_ACCESS",
+          message: "Access denied: you can only view orders associated with your own account."
+        });
+      }
+      if (reqUserId && authCtx.customerId && reqUserId !== authCtx.customerId && reqUserId !== authCtx.firebaseUid && !authCtx.email) {
+        return res.status(403).json({
+          success: false,
+          code: "FORBIDDEN_ORDER_ACCESS",
+          message: "Access denied: you can only view orders associated with your own account."
+        });
+      }
+    }
+
+    const queryUserId = authCtx.isAdmin ? reqUserId : (authCtx.customerId || authCtx.firebaseUid || reqUserId);
+    const queryEmail = authCtx.isAdmin ? reqEmail : (authCtx.email || reqEmail);
+    if (!queryUserId && !queryEmail) {
+      return res.status(400).json({ success: false, message: "Customer identity is required." });
+    }
+
+    let rawOrders = await orderService.getCustomerOrders(queryUserId, queryEmail);
+    if (!authCtx.isAdmin) {
+      rawOrders = rawOrders.filter((ord) => {
+        const ordEmail = String(ord.customer?.email || "").trim().toLowerCase();
+        const ordUid = String(ord.customerId || "").trim();
+        return Boolean(
+          (authCtx.email && ordEmail && ordEmail === authCtx.email) ||
+            (authCtx.customerId && ordUid && ordUid === authCtx.customerId) ||
+            (authCtx.firebaseUid && ordUid && ordUid === authCtx.firebaseUid)
+        );
+      });
+    }
+
+    const sanitizedOrders = rawOrders.map((ord) => shipglobalLifecycleService.sanitizeOrderForCustomer(ord));
+    res.json({ success: true, orders: sanitizedOrders });
   } catch (err) {
     return recordAndSendSanitizedError(res, err, {
       providerId: "mongodb",
@@ -2339,6 +2631,52 @@ router.get("/customer/orders", async (req, res) => {
       errorTitle: "Customer Orders Load Error",
       customerMessage: "Unable to load your orders right now. Please try again shortly.",
       req
+    });
+  }
+});
+
+// CUSTOMER SELF-SERVICE MANUAL TRACKING REFRESH (Strictly Scoped to Owning Customer)
+router.post("/customer/orders/:orderNumber/refresh-tracking", async (req, res) => {
+  try {
+    const authCtx = await resolveAuthorizedCustomerContext(req);
+    if (!authCtx.authorized) {
+      return res.status(401).json({ success: false, code: "CUSTOMER_AUTH_REQUIRED", message: "Please sign in to refresh shipment tracking." });
+    }
+    const order = await orderService.getOrder(req.params.orderNumber);
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found." });
+    }
+    if (!authCtx.isAdmin) {
+      const ordEmail = String(order.customer?.email || "").trim().toLowerCase();
+      const ordUid = String(order.customerId || "").trim();
+      const ownsOrder = Boolean(
+        (authCtx.email && ordEmail && ordEmail === authCtx.email) ||
+          (authCtx.customerId && ordUid && ordUid === authCtx.customerId) ||
+          (authCtx.firebaseUid && ordUid && ordUid === authCtx.firebaseUid)
+      );
+      if (!ownsOrder) {
+        return res.status(403).json({ success: false, code: "FORBIDDEN_ORDER_ACCESS", message: "Access denied: you do not own this order." });
+      }
+    }
+
+    if (!order.shipglobal?.trackingNumber && !order.shippingMethod?.trackingNumber) {
+      return res.json({ success: true, refreshed: false, order: shipglobalLifecycleService.sanitizeOrderForCustomer(order) });
+    }
+
+    const result = await orderService.refreshShipGlobalTracking(order.orderNumber, {
+      forceRefresh: true,
+      minIntervalMs: 60 * 1000,
+      actor: authCtx.email || "CUSTOMER"
+    });
+    return res.json({
+      success: true,
+      refreshed: true,
+      order: shipglobalLifecycleService.sanitizeOrderForCustomer(result.order)
+    });
+  } catch (err) {
+    return res.status(502).json({
+      success: false,
+      message: "Live carrier tracking is temporarily unavailable. Please try again shortly."
     });
   }
 });
@@ -2690,6 +3028,7 @@ router.get("/cron/cleanup-activity", async (req, res) => {
 
   const result = supabaseService.cleanupExpiredActivity(30);
   let monitorSummary = null;
+  let trackingSyncSummary = null;
   try {
     const sweep = await integrationMonitorService.runDailyScheduledCheckIfDue({
       trigger: "scheduled_daily_cron",
@@ -2700,13 +3039,41 @@ router.get("/cron/cleanup-activity", async (req, res) => {
       counts: sweep.counts || null
     };
   } catch {}
+  try {
+    trackingSyncSummary = await orderService.runScheduledTrackingSync({
+      maxOrders: 25,
+      minIntervalMs: 15 * 60 * 1000
+    });
+  } catch {}
 
   res.json({
     success: true,
-    message: "30-day login activity retention cleanup, FX sync, and daily integration health sweep completed.",
+    message: "30-day login activity retention cleanup, FX sync, daily integration health sweep, and ShipGlobal tracking sync completed.",
     ...result,
-    integrationMonitor: monitorSummary
+    integrationMonitor: monitorSummary,
+    shipglobalTrackingSync: trackingSyncSummary
   });
+});
+
+// Scheduled ShipGlobal Tracking Sync (protected by CRON_SECRET when configured, or Admin token)
+router.get("/cron/shipglobal-tracking", async (req, res) => {
+  const authHeader = req.headers.authorization || "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.substring(7).trim() : "";
+  const cronSecretValid = Boolean(process.env.CRON_SECRET && bearerToken === process.env.CRON_SECRET);
+  const adminValid = Boolean(bearerToken && authService.validateSession(bearerToken));
+  if (process.env.CRON_SECRET && !cronSecretValid && !adminValid) {
+    return res.status(401).json({ success: false, message: "Unauthorized: invalid cron authorization header." });
+  }
+  try {
+    const summary = await orderService.runScheduledTrackingSync({
+      maxOrders: Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 25)),
+      minIntervalMs: 15 * 60 * 1000,
+      force: req.query.force === "1"
+    });
+    return res.json(summary);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
 });
 
 // Customer Email Update (Synchronizes auth email and updates customer records)
@@ -3006,9 +3373,16 @@ router.post("/auth/login", async (req, res) => {
         userAgent
       }).catch(() => {});
 
+      const customerToken = shipglobalLifecycleService.signCustomerSessionToken({
+        customerId: customerUser.id,
+        email: cleanEmail,
+        provider: "email_password"
+      });
+
       return res.json({
         success: true,
         isAdmin: false,
+        customerToken,
         user: customerUser,
         redirectTo: "/account"
       });
@@ -3047,9 +3421,16 @@ router.post("/auth/login", async (req, res) => {
         userAgent
       }).catch(() => {});
 
+      const customerToken = shipglobalLifecycleService.signCustomerSessionToken({
+        customerId: customerUser.id,
+        email: cleanEmail,
+        provider: "email_password"
+      });
+
       return res.json({
         success: true,
         isAdmin: false,
+        customerToken,
         user: customerUser,
         redirectTo: "/account"
       });
@@ -3160,8 +3541,15 @@ router.post("/auth/firebase-sync", async (req, res) => {
         .catch(() => {});
     }
 
+    const customerToken = shipglobalLifecycleService.signCustomerSessionToken({
+      customerId: synced.customerId,
+      email: synced.email,
+      provider: "firebase"
+    });
+
     res.json({
       success: true,
+      customerToken,
       customerId: synced.customerId,
       firebaseUid: synced.firebaseUid,
       email: synced.email,

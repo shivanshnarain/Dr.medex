@@ -21,6 +21,18 @@
 
 const { getShipGlobalConfig, maskIdentifier } = require("../config/env");
 
+let _controlService = null;
+function getControlService() {
+  if (!_controlService) {
+    try {
+      _controlService = require("./shipglobalControlService");
+    } catch {
+      _controlService = null;
+    }
+  }
+  return _controlService;
+}
+
 const DEFAULT_TIMEOUT_MS = 15000;
 const SHIPGLOBAL_SANDBOX_DEFAULT_URL = "https://v1.sandbox.shipglobal.in";
 const SHIPGLOBAL_PRODUCTION_DEFAULT_URL = "https://app.shipglobal.in";
@@ -89,6 +101,12 @@ function redactSecrets(text, cfg = {}) {
 }
 
 function getConfig(overrides = {}) {
+  const ctrl = getControlService();
+  const resolvedEnvOverride =
+    overrides?.environment !== undefined
+      ? overrides.environment
+      : ctrl?.getActiveEnvironmentSync?.();
+
   const hasExplicitOverrides =
     overrides &&
     (overrides.baseUrl !== undefined ||
@@ -96,7 +114,7 @@ function getConfig(overrides = {}) {
       overrides.password !== undefined);
 
   if (!hasExplicitOverrides) {
-    const central = getShipGlobalConfig(overrides?.environment);
+    const central = getShipGlobalConfig(resolvedEnvOverride);
     return {
       baseUrl: central.baseUrl,
       username: central.username,
@@ -108,7 +126,7 @@ function getConfig(overrides = {}) {
     };
   }
 
-  const centralBase = getShipGlobalConfig(overrides.environment);
+  const centralBase = getShipGlobalConfig(resolvedEnvOverride);
   const environment = centralBase.environment;
   if (centralBase.errorCode === "INVALID_SHIPGLOBAL_ENV") {
     return {
@@ -400,21 +418,81 @@ async function performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload,
 }
 
 async function requestShipGlobal(endpoint, payload, options = {}) {
+  const ctrl = getControlService();
+  if (ctrl && !options.skipControlLoad) {
+    await ctrl.getControlConfig().catch(() => {});
+  }
   const cfg = getConfig(options.configOverrides || {});
+  const apiKey = options.apiKey || "unknown";
+  const orderNumber = options.orderNumber || payload?.order_reference || null;
+
+  if (ctrl && apiKey !== "unknown" && !options.bypassApiSwitches) {
+    const ctrlCfg = ctrl.getControlConfigSync?.();
+    if (ctrlCfg && ctrlCfg.masterEnabled === false) {
+      const msg = "ShipGlobal Master Switch is disabled by Admin.";
+      ctrl.recordApiOperationLog({
+        environment: cfg.environment,
+        operation: apiKey,
+        orderNumber,
+        status: "BLOCKED",
+        httpStatus: 403,
+        requestSummary: options.requestSummary || null,
+        errorCode: "SHIPGLOBAL_MASTER_DISABLED",
+        errorMessage: msg
+      }).catch(() => {});
+      throw new ShipGlobalError(msg, { httpStatus: 403, errorCode: "SHIPGLOBAL_MASTER_DISABLED" });
+    }
+    if (ctrlCfg && ctrlCfg.apiSwitches?.[apiKey]?.enabled === false) {
+      const label = ctrl.API_LABELS?.[apiKey] || apiKey;
+      const msg = `ShipGlobal ${label} is currently disabled by Admin.`;
+      ctrl.recordApiOperationLog({
+        environment: cfg.environment,
+        operation: apiKey,
+        orderNumber,
+        status: "BLOCKED",
+        httpStatus: 403,
+        requestSummary: options.requestSummary || null,
+        errorCode: "SHIPGLOBAL_API_DISABLED",
+        errorMessage: msg
+      }).catch(() => {});
+      throw new ShipGlobalError(msg, { httpStatus: 403, errorCode: "SHIPGLOBAL_API_DISABLED" });
+    }
+  }
+
   if (cfg.configError) {
+    if (ctrl) {
+      ctrl.recordApiOperationLog({
+        environment: cfg.environment,
+        operation: apiKey,
+        orderNumber,
+        status: "BLOCKED",
+        httpStatus: 500,
+        errorCode: cfg.configErrorCode || "INVALID_SHIPGLOBAL_CONFIG",
+        errorMessage: cfg.configError
+      }).catch(() => {});
+    }
     throw new ShipGlobalError(cfg.configError, {
       httpStatus: 500,
       errorCode: cfg.configErrorCode || "INVALID_SHIPGLOBAL_CONFIG"
     });
   }
   if (!cfg.configured) {
-    throw new ShipGlobalError(
-      `ShipGlobal ${cfg.environment} API credentials are not configured on the server.`,
-      {
+    const msg = `ShipGlobal ${cfg.environment} API credentials are not configured on the server.`;
+    if (ctrl) {
+      ctrl.recordApiOperationLog({
+        environment: cfg.environment,
+        operation: apiKey,
+        orderNumber,
+        status: "BLOCKED",
         httpStatus: 503,
-        errorCode: "SHIPGLOBAL_NOT_CONFIGURED"
-      }
-    );
+        errorCode: "SHIPGLOBAL_NOT_CONFIGURED",
+        errorMessage: msg
+      }).catch(() => {});
+    }
+    throw new ShipGlobalError(msg, {
+      httpStatus: 503,
+      errorCode: "SHIPGLOBAL_NOT_CONFIGURED"
+    });
   }
 
   const fetchImpl = options.fetchImpl || global.fetch;
@@ -427,14 +505,41 @@ async function requestShipGlobal(endpoint, payload, options = {}) {
 
   const timeoutMs = Math.max(1000, Math.min(30000, Number(options.timeoutMs || DEFAULT_TIMEOUT_MS)));
   const maxRetries = options.retrySafe !== false ? Math.max(0, Math.min(2, Number(options.maxRetries ?? 1))) : 0;
+  const startedAt = Date.now();
 
   let lastErr = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload, timeoutMs);
+      const parsed = await performSingleShipGlobalRequest(cfg, fetchImpl, endpoint, payload, timeoutMs);
+      if (ctrl) {
+        ctrl.recordApiOperationLog({
+          environment: cfg.environment,
+          operation: apiKey,
+          orderNumber,
+          status: "SUCCESS",
+          httpStatus: 200,
+          latencyMs: Date.now() - startedAt,
+          requestSummary: options.requestSummary || { endpoint },
+          responseSummary: options.summarizeResponse ? options.summarizeResponse(parsed) : { success: true }
+        }).catch(() => {});
+      }
+      return parsed;
     } catch (err) {
       lastErr = err;
       if (attempt >= maxRetries || !isTransientRetryableError(err)) {
+        if (ctrl) {
+          ctrl.recordApiOperationLog({
+            environment: cfg.environment,
+            operation: apiKey,
+            orderNumber,
+            status: "FAILED",
+            httpStatus: err.httpStatus || 502,
+            latencyMs: Date.now() - startedAt,
+            requestSummary: options.requestSummary || { endpoint },
+            errorCode: err.errorCode || "SHIPGLOBAL_ERROR",
+            errorMessage: err.message
+          }).catch(() => {});
+        }
         throw err;
       }
       await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
@@ -558,7 +663,21 @@ async function calculateRates({ packageWeightKg, countryIsoCode2, postcode }, op
     const raw = await requestShipGlobal("/apiv1/rates/calculate", requestBody, {
       retrySafe: true,
       maxRetries: options.maxRetries ?? 1,
-      ...options
+      ...options,
+      apiKey: "rateCalculator",
+      requestSummary: requestBody,
+      summarizeResponse: (parsed) => ({
+        billedWeight: extractRateSummary(parsed).billedWeight,
+        billedWeightUnit: extractRateSummary(parsed).billedWeightUnit,
+        currency: extractRateSummary(parsed).currency,
+        servicesCount: normalizeRatesResponse(parsed).length,
+        topServices: normalizeRatesResponse(parsed).slice(0, 5).map((s) => ({
+          service: s.service,
+          amount: s.amount,
+          currency: s.currency,
+          estimatedDays: s.estimatedDays
+        }))
+      })
     });
     const summary = extractRateSummary(raw);
     const services = normalizeRatesResponse(raw);
@@ -674,6 +793,14 @@ function buildAddOrderPayload(order, overrides = {}) {
   };
 }
 
+function hasCreatedOrderRef(orderReference, environment) {
+  const ref = String(orderReference || "").trim();
+  if (!ref) return null;
+  const cfg = getConfig(environment ? { environment } : {});
+  const idemKey = `${cfg.environment}:${ref}`;
+  return createdOrderRefs.get(idemKey) || null;
+}
+
 /**
  * 2. Add/Create Order -> POST /apiv1/order/add (idempotent, never blind-retries)
  */
@@ -688,10 +815,24 @@ async function addOrder(order, overrides = {}, options = {}) {
 
   const raw = await requestShipGlobal("/apiv1/order/add", payload, {
     ...options,
+    apiKey: "addOrder",
+    orderNumber: payload.order_reference,
+    requestSummary: {
+      order_reference: payload.order_reference,
+      service: payload.service,
+      package_weight: payload.package_weight,
+      country: payload.customer_shipping_country_code,
+      postcode: payload.customer_shipping_postcode
+    },
+    summarizeResponse: (p) => {
+      const d = p?.data && typeof p.data === "object" ? p.data : p;
+      return { tracking: d?.tracking || d?.tracking_number || d?.awb || null, shipmentId: d?.order_id || d?.shipment_id || null };
+    },
     retrySafe: false,
     maxRetries: 0
   });
   const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+  const est = String(dataObj?.estimated_delivery || dataObj?.edd || dataObj?.expected_delivery_date || "").trim() || null;
   const result = {
     success: true,
     environment: cfg.environment,
@@ -699,6 +840,7 @@ async function addOrder(order, overrides = {}, options = {}) {
     trackingNumber: String(dataObj?.tracking || dataObj?.tracking_number || dataObj?.awb || "").trim() || null,
     shipmentId: String(dataObj?.order_id || dataObj?.shipment_id || dataObj?.id || "").trim() || null,
     service: payload.service,
+    estimatedDelivery: est,
     duplicatePrevented: false,
     createdAt: new Date().toISOString()
   };
@@ -716,7 +858,13 @@ async function getLabel(trackingNumber, options = {}) {
   const raw = await requestShipGlobal("/apiv1/order/getLabel", { tracking, label: true }, {
     retrySafe: true,
     maxRetries: options.maxRetries ?? 1,
-    ...options
+    ...options,
+    apiKey: "getLabel",
+    requestSummary: { tracking },
+    summarizeResponse: (p) => {
+      const d = p?.data && typeof p.data === "object" ? p.data : p;
+      return { hasLabelUrl: Boolean(d?.label_url || d?.labelUrl || d?.url) };
+    }
   });
   const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
   const labelUrl = String(dataObj?.label_url || dataObj?.labelUrl || dataObj?.url || (typeof dataObj?.label === "string" && dataObj.label.startsWith("http") ? dataObj.label : "")).trim();
@@ -762,16 +910,21 @@ async function trackShipment(trackingNumber, options = {}) {
   const raw = await requestShipGlobal("/apiv1/tools/tracking", { tracking }, {
     retrySafe: true,
     maxRetries: options.maxRetries ?? 1,
-    ...options
+    ...options,
+    apiKey: "tracking",
+    requestSummary: { tracking },
+    summarizeResponse: (p) => ({ events: normalizeTrackingEvents(p).length })
   });
   const dataObj = raw?.data && typeof raw.data === "object" ? raw.data : raw;
   const events = normalizeTrackingEvents(raw);
   const shipmentStatus = String(dataObj?.current_status || dataObj?.shipment_status || dataObj?.status || (events[0]?.status || "") || "PENDING_PICKUP").trim();
+  const estimatedDelivery = String(dataObj?.estimated_delivery || dataObj?.edd || dataObj?.expected_delivery_date || dataObj?.eta || "").trim() || null;
 
   const normalized = {
     success: true,
     tracking,
     shipmentStatus,
+    estimatedDelivery,
     events,
     lastTrackingUpdate: new Date(now).toISOString(),
     fromCache: false
@@ -801,6 +954,9 @@ async function cancelOrder(trackingNumber, options = {}) {
 
   const raw = await requestShipGlobal("/apiv1/order/cancelRefundOrder", { tracking }, {
     ...options,
+    apiKey: "cancelOrder",
+    requestSummary: { tracking },
+    summarizeResponse: () => ({ cancellationStatus: "CANCELLED" }),
     retrySafe: false,
     maxRetries: 0
   });
@@ -824,6 +980,7 @@ module.exports = {
   getStatus,
   calculateRates,
   buildAddOrderPayload,
+  hasCreatedOrderRef,
   addOrder,
   getLabel,
   trackShipment,

@@ -28,6 +28,7 @@ const productConfigService = require("../services/productConfigService");
 const authMigrationService = require("../services/authMigrationService");
 const integrationMonitorService = require("../services/integrationMonitorService");
 const shipglobalService = require("../services/shipglobalService");
+const shipglobalControlService = require("../services/shipglobalControlService");
 
 /**
  * Authentication Middleware
@@ -732,6 +733,16 @@ router.post("/orders/:id/shipglobal/create-shipment", requireAdmin, async (req, 
   }
 });
 
+router.post("/orders/:id/shipglobal/retry-shipment", requireAdmin, async (req, res) => {
+  try {
+    const adminUser = req.admin?.email || "Admin";
+    const { order, result } = await orderService.retryShipGlobalShipmentAdmin(req.params.id, adminUser, req.body || {});
+    res.json({ success: true, order, result });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "SHIPGLOBAL_RETRY_ERROR", message: err.message });
+  }
+});
+
 router.post("/orders/:id/shipglobal/get-label", requireAdmin, async (req, res) => {
   try {
     const adminUser = req.admin?.email || "Admin";
@@ -739,6 +750,29 @@ router.post("/orders/:id/shipglobal/get-label", requireAdmin, async (req, res) =
     res.json({ success: true, order, label });
   } catch (err) {
     res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "SHIPGLOBAL_ERROR", message: err.message });
+  }
+});
+
+router.get("/orders/:id/shipglobal/label/download", requireAdmin, async (req, res) => {
+  try {
+    const adminUser = req.admin?.email || "Admin";
+    const dl = await orderService.downloadShipGlobalLabelAdmin(req.params.id, adminUser, {
+      refresh: req.query.refresh === "1" || req.query.refresh === "true"
+    });
+    if (dl.mode === "buffer" && dl.buffer) {
+      res.setHeader("Content-Type", dl.contentType || "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${dl.filename || "shipping-label.pdf"}"`);
+      return res.send(dl.buffer);
+    }
+    if (req.query.format === "json") {
+      return res.json({ success: true, labelUrl: dl.labelUrl, filename: dl.filename });
+    }
+    if (dl.labelUrl) {
+      return res.redirect(dl.labelUrl);
+    }
+    return res.status(404).json({ success: false, message: "No downloadable label URL is available for this shipment." });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "LABEL_DOWNLOAD_ERROR", message: err.message });
   }
 });
 
@@ -5141,6 +5175,363 @@ router.put("/integrations/settings", requireAdmin, async (req, res) => {
     res.json({ success: true, settings, overview });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// =========================================================================
+// SHIPGLOBAL CONTROL CENTER, PRICING ENGINE & WEIGHT CLASSIFICATION ENDPOINTS
+// =========================================================================
+
+router.get("/shipglobal/overview", requireAdmin, async (req, res) => {
+  try {
+    const [config, countries, productAudit, shipments, logs] = await Promise.all([
+      shipglobalControlService.getControlConfig(),
+      shipglobalControlService.listCountryPricing(),
+      shipglobalControlService.listProductsWithShippingAudit(),
+      orderService.getShipmentsDashboardAdmin(req.query || {}),
+      shipglobalControlService.getApiLogs({ limit: 100 })
+    ]);
+    res.json({
+      success: true,
+      config,
+      envMatrix: shipglobalService.getEnvironmentMatrix(),
+      apiHealthMatrix: shipglobalControlService.getApiHealthMatrix(),
+      research: shipglobalControlService.OFFICIAL_RESEARCH_METADATA,
+      referenceNotes: shipglobalControlService.REFERENCE_HANDWRITTEN_NOTES,
+      weightGroups: shipglobalControlService.WEIGHT_GROUPS,
+      pricingGroups: shipglobalControlService.PRICING_GROUPS,
+      countryPricing: countries,
+      productSummary: productAudit.summary,
+      shipmentsDashboard: shipments,
+      recentLogs: logs
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/environment", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const config = await shipglobalControlService.setActiveEnvironment(req.body?.environment, adminActor);
+    res.json({
+      success: true,
+      config,
+      envMatrix: shipglobalService.getEnvironmentMatrix(),
+      apiHealthMatrix: shipglobalControlService.getApiHealthMatrix()
+    });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "ENV_UPDATE_ERROR", message: err.message, missing: err.missing || [] });
+  }
+});
+
+router.put("/shipglobal/master-switch", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const config = await shipglobalControlService.setMasterEnabled(Boolean(req.body?.enabled), adminActor);
+    res.json({ success: true, config, apiHealthMatrix: shipglobalControlService.getApiHealthMatrix() });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/api-switches/:apiKey", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const config = await shipglobalControlService.setApiSwitch(req.params.apiKey, Boolean(req.body?.enabled), adminActor);
+    res.json({ success: true, config, apiHealthMatrix: shipglobalControlService.getApiHealthMatrix() });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/test-api", requireAdmin, async (req, res) => {
+  const { apiKey = "rateCalculator", environment = "sandbox", countryIsoCode2 = "US", postcode = "10001", packageWeightKg = 1, tracking = "" } = req.body || {};
+  const targetEnv = environment === "production" ? "production" : "sandbox";
+  try {
+    const cfg = shipglobalService.getConfig({ environment: targetEnv });
+    if (!cfg.configured) {
+      return res.status(503).json({
+        success: false,
+        environment: targetEnv,
+        apiKey,
+        errorCode: "SHIPGLOBAL_NOT_CONFIGURED",
+        message: `ShipGlobal ${targetEnv} credentials are missing.`,
+        envMatrix: shipglobalService.getEnvironmentMatrix()
+      });
+    }
+
+    const start = Date.now();
+    if (apiKey === "rateCalculator") {
+      const r = await shipglobalService.calculateRates(
+        { packageWeightKg, countryIsoCode2, postcode },
+        { configOverrides: { environment: targetEnv } }
+      );
+      return res.json({
+        success: true,
+        apiKey,
+        environment: targetEnv,
+        latencyMs: Date.now() - start,
+        verificationMode: targetEnv === "production" ? "Production read-only verified" : "Sandbox live-tested",
+        result: r,
+        apiHealthMatrix: shipglobalControlService.getApiHealthMatrix()
+      });
+    }
+
+    if (apiKey === "tracking") {
+      const cleanTracking = String(tracking || "").trim();
+      if (!cleanTracking) {
+        return res.status(400).json({
+          success: false,
+          apiKey,
+          environment: targetEnv,
+          message: "Provide an authorized valid tracking number to run a live Tracking API test."
+        });
+      }
+      const r = await shipglobalService.trackShipment(cleanTracking, { forceRefresh: true, configOverrides: { environment: targetEnv } });
+      return res.json({
+        success: true,
+        apiKey,
+        environment: targetEnv,
+        latencyMs: Date.now() - start,
+        verificationMode: targetEnv === "production" ? "Production read-only verified" : "Sandbox live-tested",
+        result: r,
+        apiHealthMatrix: shipglobalControlService.getApiHealthMatrix()
+      });
+    }
+
+    // For destructive operations (addOrder, getLabel, cancelOrder), never fabricate orders in Production
+    await shipglobalControlService.assertApiAllowed(apiKey, targetEnv);
+    const cleanTracking = String(tracking || "").trim();
+    if (apiKey === "getLabel" && cleanTracking && targetEnv === "sandbox") {
+      const lbl = await shipglobalService.getLabel(cleanTracking, { configOverrides: { environment: "sandbox" } });
+      return res.json({
+        success: true,
+        apiKey,
+        environment: targetEnv,
+        latencyMs: Date.now() - start,
+        verificationMode: "Sandbox live-tested",
+        result: lbl,
+        apiHealthMatrix: shipglobalControlService.getApiHealthMatrix()
+      });
+    }
+
+    return res.json({
+      success: true,
+      apiKey,
+      environment: targetEnv,
+      latencyMs: Date.now() - start,
+      verificationMode: "Configuration & Switch Verified (Non-destructive)",
+      message: `${shipglobalControlService.API_LABELS[apiKey] || apiKey} is enabled and ${targetEnv} credentials are valid. Trigger this operation from an order in Shipment Operations to execute against a real order reference.`,
+      apiHealthMatrix: shipglobalControlService.getApiHealthMatrix()
+    });
+  } catch (err) {
+    res.status(err.httpStatus || 502).json({
+      success: false,
+      apiKey,
+      environment: targetEnv,
+      errorCode: err.errorCode || "SHIPGLOBAL_TEST_FAILED",
+      message: err.message,
+      apiHealthMatrix: shipglobalControlService.getApiHealthMatrix()
+    });
+  }
+});
+
+router.get("/shipglobal/countries", requireAdmin, async (req, res) => {
+  try {
+    const countries = await shipglobalControlService.listCountryPricing(req.query || {});
+    res.json({
+      success: true,
+      countries,
+      pricingGroups: shipglobalControlService.PRICING_GROUPS,
+      referenceNotes: shipglobalControlService.REFERENCE_HANDWRITTEN_NOTES
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/countries", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const row = await shipglobalControlService.upsertCountryPricing(req.body || {}, adminActor);
+    res.json({ success: true, country: row });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete("/shipglobal/countries/:code", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const result = await shipglobalControlService.deleteCountryPricing(req.params.code, adminActor);
+    res.json(result);
+  } catch (err) {
+    res.status(404).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/countries/bulk", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const updated = await shipglobalControlService.bulkUpdateCountryPricing({ ...(req.body || {}), adminEmail: adminActor });
+    res.json({ success: true, updatedCount: updated.length, updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/countries/export", requireAdmin, async (req, res) => {
+  try {
+    const csv = await shipglobalControlService.exportCountryPricingCsv();
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="shipglobal-country-pricing-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/countries/import", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const imported = await shipglobalControlService.importCountryPricingCsv(req.body?.csvText || "", adminActor);
+    res.json({ success: true, importedCount: imported.length, imported });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/countries/:code/probe", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const code = String(req.params.code || "").trim().toUpperCase();
+    const postcode = String(req.body?.postcode || "").trim();
+    const weightKg = Number(req.body?.packageWeightKg || 1);
+    const environment = req.body?.environment === "sandbox" ? "sandbox" : "production";
+    if (!postcode) {
+      return res.status(400).json({ success: false, message: "Valid destination postcode is required to probe ShipGlobal rates." });
+    }
+    const r = await shipglobalService.calculateRates(
+      { packageWeightKg: weightKg, countryIsoCode2: code, postcode },
+      { configOverrides: { environment } }
+    );
+    const sorted = (r.services || []).slice().sort((a, b) => Number(a.amount || 0) - Number(b.amount || 0));
+    const lowest = sorted[0] || null;
+    let updatedRow = await shipglobalControlService.getCountryPricing(code);
+    if (lowest && updatedRow) {
+      updatedRow = await shipglobalControlService.upsertCountryPricing(
+        {
+          ...updatedRow,
+          lastVerifiedDate: new Date().toISOString().slice(0, 10),
+          lastVerifiedApiQuoteINR: lowest.amount,
+          lastVerifiedApiService: `${lowest.service} (${weightKg} kg, ${postcode})`
+        },
+        adminActor
+      );
+    }
+    res.json({
+      success: true,
+      environment,
+      countryCode: code,
+      postcode,
+      packageWeightKg: weightKg,
+      services: sorted,
+      country: updatedRow
+    });
+  } catch (err) {
+    res.status(err.httpStatus || 502).json({ success: false, errorCode: err.errorCode || "PROBE_FAILED", message: err.message });
+  }
+});
+
+router.post("/shipglobal/preview-pricing", requireAdmin, async (req, res) => {
+  try {
+    await currencyService.syncLiveRates().catch(() => {});
+    const result = await shipglobalControlService.previewShippingCalculation(req.body || {});
+    res.json({ success: true, preview: result });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/products/classification", requireAdmin, async (req, res) => {
+  try {
+    const data = await shipglobalControlService.listProductsWithShippingAudit(req.query || {});
+    res.json({ success: true, weightGroups: shipglobalControlService.WEIGHT_GROUPS, ...data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/products/assign-group", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const result = await shipglobalControlService.assignProductsToWeightGroup({ ...(req.body || {}), adminEmail: adminActor });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/products/classification/export", requireAdmin, async (req, res) => {
+  try {
+    const csv = await shipglobalControlService.exportProductClassificationCsv();
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="shipglobal-weight-classification-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/packaging-rules", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const config = await shipglobalControlService.updatePackagingRules(req.body || {}, adminActor);
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/logs", requireAdmin, async (req, res) => {
+  try {
+    const logs = await shipglobalControlService.getApiLogs(req.query || {});
+    res.json({ success: true, logs });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/shipglobal/tracking/sync", requireAdmin, async (req, res) => {
+  try {
+    const summary = await orderService.runScheduledTrackingSync({
+      maxOrders: Math.min(50, Math.max(1, parseInt(req.body?.limit, 10) || 25)),
+      minIntervalMs: 15 * 60 * 1000,
+      force: Boolean(req.body?.force)
+    });
+    res.json(summary);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/orders/:id/rates", requireAdmin, async (req, res) => {
+  try {
+    const order = await orderService.getOrder(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: `Order #${req.params.id} not found.` });
+    const addr = order.shippingAddress || {};
+    const countryIsoCode2 = String(addr.countryCode || order.customer?.countryCode || "").trim().toUpperCase();
+    const postcode = String(addr.postalCode || "").trim();
+    const packageWeightKg = Number(order.shipglobal?.packageWeightKg ?? order.packageMetrics?.totalWeightKg ?? 0.5);
+    const targetEnv = orderService.isCodTestOrder(order) ? "sandbox" : undefined;
+    const r = await shipglobalService.calculateRates(
+      { packageWeightKg, countryIsoCode2, postcode },
+      targetEnv ? { configOverrides: { environment: targetEnv } } : {}
+    );
+    res.json({ success: true, orderNumber: order.orderNumber, ...r });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, errorCode: err.errorCode || "RATES_FAILED", message: err.message });
   }
 });
 

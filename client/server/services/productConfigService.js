@@ -14,6 +14,7 @@ const mongoService = require("./mongoService");
 const cloudinaryService = require("./cloudinaryService");
 const store = require("./store");
 const deletionService = require("./deletionService");
+const shipglobalControlService = require("./shipglobalControlService");
 
 const SETTINGS_COLLECTION = "site_settings";
 const PRODUCTS_COLLECTION = "approved_products";
@@ -1052,7 +1053,20 @@ async function updateProductShippingConfig(productId, payload = {}, adminEmail =
     lengthCm > 0 && widthCm > 0 && heightCm > 0
       ? Number(((lengthCm * widthCm * heightCm) / divisor).toFixed(2))
       : 0;
-  const chargeableWeight = Number(Math.max(packedWeight, volumetricWeight).toFixed(2));
+  const weightUnit = ["kg", "g", "lb"].includes(payload.weightUnit) ? payload.weightUnit : "kg";
+  const packedKg =
+    weightUnit === "g" ? packedWeight / 1000 : weightUnit === "lb" ? packedWeight * 0.45359237 : packedWeight;
+  const rules = shipglobalControlService.getControlConfigSync()?.packagingRules || {};
+  const threshold = Number(rules.volumetricThresholdKg ?? 5);
+  const ruleMode = rules.volumetricRuleMode || "THRESHOLD_5KG";
+  let chargeableKg = packedKg;
+  if (ruleMode === "THRESHOLD_5KG") {
+    chargeableKg = volumetricWeight > threshold ? Math.max(packedKg, volumetricWeight) : packedKg;
+  } else if (ruleMode === "ALWAYS_MAX") {
+    chargeableKg = Math.max(packedKg, volumetricWeight);
+  }
+  const chargeableWeight = Number(chargeableKg.toFixed(2));
+  const computedWeightGroup = shipglobalControlService.classifyWeightGroup(packedKg);
 
   const shippingConfig = {
     actualWeight,
@@ -1060,7 +1074,7 @@ async function updateProductShippingConfig(productId, payload = {}, adminEmail =
     length,
     width,
     height,
-    weightUnit: ["kg", "g", "lb"].includes(payload.weightUnit) ? payload.weightUnit : "kg",
+    weightUnit,
     dimensionUnit: dimUnit,
     packagingType: cleanText(payload.packagingType || "Shockproof Medical Packaging", 140),
     fragileHandling: Boolean(payload.fragileHandling),
@@ -1079,6 +1093,7 @@ async function updateProductShippingConfig(productId, payload = {}, adminEmail =
 
   const updates = {
     shippingConfig,
+    ...(computedWeightGroup ? { weightGroup: computedWeightGroup } : {}),
     shippingInformation: shippingConfig.specialHandlingInstructions
       ? `${shippingConfig.packagingType} · ${shippingConfig.specialHandlingInstructions}`
       : shippingConfig.packagingType,

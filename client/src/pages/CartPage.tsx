@@ -19,6 +19,11 @@ export const CartPage: React.FC = () => {
   const { formatPrice, currentCountry, currentCurrency } = useCurrency();
   const [shippingINR, setShippingINR] = useState<number>(0);
   const [shippingExplanation, setShippingExplanation] = useState<string>("");
+  const [shippingIncludedInSubtotal, setShippingIncludedInSubtotal] = useState<boolean>(false);
+  const [deliveryLabel, setDeliveryLabel] = useState<string>("FREE");
+  const [deliverySubLabel, setDeliverySubLabel] = useState<string>("");
+  const [quoteBlocked, setQuoteBlocked] = useState<boolean>(false);
+  const [quoteBlockedMessage, setQuoteBlockedMessage] = useState<string>("");
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
 
@@ -27,6 +32,11 @@ export const CartPage: React.FC = () => {
     if (items.length === 0) {
       setShippingINR(0);
       setShippingExplanation("");
+      setShippingIncludedInSubtotal(false);
+      setDeliveryLabel("FREE");
+      setDeliverySubLabel("");
+      setQuoteBlocked(false);
+      setQuoteBlockedMessage("");
       return;
     }
     fetch("/api/shipping/quote", {
@@ -41,8 +51,25 @@ export const CartPage: React.FC = () => {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data?.success) {
-          setShippingINR(Number(data.shippingINR || 0));
-          setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
+          if (data.blocked) {
+            setShippingINR(0);
+            setShippingIncludedInSubtotal(false);
+            setDeliveryLabel(data.deliveryLabel || "Quote Pending");
+            setDeliverySubLabel("");
+            setQuoteBlocked(true);
+            setQuoteBlockedMessage(data.message || "Delivery quote pending for this destination or product.");
+            setShippingExplanation("");
+          } else {
+            const shipINR = Number(data.shippingINR || 0);
+            const included = Boolean(data.shippingIncludedInSubtotal);
+            setQuoteBlocked(false);
+            setQuoteBlockedMessage("");
+            setShippingINR(shipINR);
+            setShippingIncludedInSubtotal(included);
+            setDeliveryLabel(data.deliveryLabel || (shipINR > 0 && !included ? "" : "FREE"));
+            setDeliverySubLabel(data.deliverySubLabel || (included ? "Shipping Included" : ""));
+            setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
+          }
         }
       })
       .catch(() => {});
@@ -72,6 +99,7 @@ export const CartPage: React.FC = () => {
     }
   }, [pendingDeleteProductId, isDeletingItem, removeFromCart]);
 
+  const displaySubtotalINR = shippingIncludedInSubtotal ? baseSubtotalUSD + shippingINR : baseSubtotalUSD;
   const finalSubtotalINR = Math.max(0, baseSubtotalUSD - discountUSD + shippingINR);
   const hasValidCartItems = items.length > 0 && items.every((it) => Boolean(it.product?.id) && it.quantity >= 1);
 
@@ -154,7 +182,7 @@ export const CartPage: React.FC = () => {
           <div className="flex items-center justify-between text-neutral-600">
             <span>Subtotal</span>
             <span className="font-semibold text-[#171717] tabular-nums">
-              {formatPrice(baseSubtotalUSD)}
+              {formatPrice(displaySubtotalINR)}
             </span>
           </div>
           {discountUSD > 0 && (
@@ -163,16 +191,34 @@ export const CartPage: React.FC = () => {
               <span className="font-semibold tabular-nums">−{formatPrice(discountUSD)}</span>
             </div>
           )}
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             <div className="flex items-center justify-between text-neutral-600">
-              <span>Delivery Charge</span>
-              {shippingINR > 0 ? (
+              <span>Delivery</span>
+              {quoteBlocked ? (
+                <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded text-[11px] uppercase tracking-wide">
+                  Quote Pending
+                </span>
+              ) : shippingIncludedInSubtotal ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
+                    {deliveryLabel || "FREE"}
+                  </span>
+                  <span className="text-[11px] text-neutral-500">
+                    ({deliverySubLabel || "Shipping Included"})
+                  </span>
+                </span>
+              ) : shippingINR > 0 ? (
                 <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingINR)}</span>
               ) : (
                 <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">FREE</span>
               )}
             </div>
-            {shippingExplanation && (
+            {quoteBlocked && quoteBlockedMessage && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-snug">
+                {quoteBlockedMessage}
+              </p>
+            )}
+            {!quoteBlocked && shippingExplanation && (
               <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
             )}
           </div>

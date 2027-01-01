@@ -218,8 +218,9 @@ async function run() {
     assert.strictEqual(createdOrder.payment.method, "COD (Testing Only)");
     assert.strictEqual(createdOrder.payment.paidAt, null);
     assert.strictEqual(createdOrder.shipglobal.environment, "sandbox");
-    assert.strictEqual(createdOrder.shipglobal.selectedService, "ShipGlobal Direct US");
-    assert.strictEqual(createdOrder.shipglobal.shippingAmountINR, 1450.5);
+    assert.strictEqual(createdOrder.shipglobal.shippingAmountINR, 92000, "Business US rate ₹2,300/kg × 40 kg chargeable = ₹92,000");
+    assert.strictEqual(createdOrder.pricing.shippingIncludedInSubtotal, true);
+    assert.strictEqual(createdOrder.pricing.deliveryDisplayLabel, "FREE");
 
     // Admin All Orders & Shipments Overview visibility
     const adminOrdersRes = await origFetch(`${baseUrl}/api/admin/orders?search=${encodeURIComponent(createdOrder.orderNumber)}`, {
@@ -237,10 +238,20 @@ async function run() {
     assert.strictEqual(shipRow.isTestOrder, true);
     assert.strictEqual(shipRow.environment, "sandbox");
 
-    // Customer Account visibility
-    const custOrdersRes = await origFetch(`${baseUrl}/api/customer/orders?email=${encodeURIComponent(testCustomerEmail)}`);
+    // Customer Account visibility (strictly enforces customer/admin auth on /api/customer/orders)
+    const unauthCustOrdersRes = await origFetch(`${baseUrl}/api/customer/orders?email=${encodeURIComponent(testCustomerEmail)}`);
+    assert.strictEqual(unauthCustOrdersRes.status, 401, "Unauthenticated /api/customer/orders must return 401");
+
+    const { signCustomerSessionToken } = require("../services/shipglobalLifecycleService");
+    const custToken = signCustomerSessionToken({ email: testCustomerEmail, customerId: checkoutPayload.customerId });
+    const custOrdersRes = await origFetch(`${baseUrl}/api/customer/orders?email=${encodeURIComponent(testCustomerEmail)}`, {
+      headers: { Authorization: `Bearer ${custToken}` }
+    });
+    assert.strictEqual(custOrdersRes.status, 200);
     const custOrdersJson = await custOrdersRes.json();
-    assert(custOrdersJson.orders.some((o) => o.orderNumber === createdOrder.orderNumber), "COD test order must appear in Customer Account orders");
+    const custCodOrder = custOrdersJson.orders.find((o) => o.orderNumber === createdOrder.orderNumber);
+    assert(custCodOrder, "COD test order must appear in Customer Account orders");
+    assert.strictEqual(custCodOrder.auditLogs, undefined, "Customer response must not expose internal auditLogs");
 
     // Prevent marking COD test order as PAID or refunding
     const markPaidRes = await origFetch(`${baseUrl}/api/admin/orders/${encodeURIComponent(createdOrder.orderNumber)}/payment-status`, {
@@ -258,6 +269,7 @@ async function run() {
     assert.strictEqual(refundRes.status, 400, "COD test order must never trigger refund");
 
     // Mock ShipGlobal Sandbox HTTP endpoints and verify Sandbox-only targeting
+    const mockTracking = `TRK-SB-COD-${Date.now()}`;
     const sandboxUrlsCalled = [];
     global.fetch = async (url, init) => {
       const sUrl = String(url);
@@ -267,18 +279,25 @@ async function run() {
       assert(sUrl.startsWith("https://v1.sandbox.shipglobal.in/"), `COD test order MUST target Sandbox only, got: ${sUrl}`);
       assert(!sUrl.includes("app.shipglobal.in"), "COD test order must NEVER target Production ShipGlobal");
       sandboxUrlsCalled.push(sUrl);
+      if (sUrl.endsWith("/apiv1/rates/calculate")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ success: true, currency: "INR", services: [{ title: "ShipGlobal Direct US", subtotal_fee: 1450.5, transit_time: "6-9 Days" }] })
+        };
+      }
       if (sUrl.endsWith("/apiv1/order/add")) {
         return {
           ok: true,
           status: 200,
-          text: async () => JSON.stringify({ success: true, data: { order_id: "SG-SB-777", tracking: "TRK-SB-COD-777" } })
+          text: async () => JSON.stringify({ success: true, data: { order_id: "SG-SB-777", tracking: mockTracking } })
         };
       }
       if (sUrl.endsWith("/apiv1/order/getLabel")) {
         return {
           ok: true,
           status: 200,
-          text: async () => JSON.stringify({ success: true, data: { label_url: "https://v1.sandbox.shipglobal.in/labels/TRK-SB-COD-777.pdf" } })
+          text: async () => JSON.stringify({ success: true, data: { label_url: `https://v1.sandbox.shipglobal.in/labels/${mockTracking}.pdf` } })
         };
       }
       if (sUrl.endsWith("/apiv1/tools/tracking")) {
@@ -303,9 +322,9 @@ async function run() {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${enabledAdminToken}` },
       body: JSON.stringify({})
     });
-    assert.strictEqual(addSgRes.status, 200, "Admin ShipGlobal Add Order must succeed for COD test order");
     const addSgJson = await addSgRes.json();
-    assert.strictEqual(addSgJson.result.trackingNumber, "TRK-SB-COD-777");
+    assert.strictEqual(addSgRes.status, 200, `Admin ShipGlobal Add Order must succeed for COD test order, got: ${JSON.stringify(addSgJson)}`);
+    assert.strictEqual(addSgJson.result.trackingNumber, mockTracking);
     assert.strictEqual(addSgJson.order.shipglobal.environment, "sandbox");
 
     const labelRes = await origFetch(`${baseUrl}/api/admin/orders/${encodeURIComponent(createdOrder.orderNumber)}/shipglobal/get-label`, {
@@ -313,16 +332,17 @@ async function run() {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${enabledAdminToken}` },
       body: JSON.stringify({})
     });
-    assert.strictEqual(labelRes.status, 200);
     const labelJson = await labelRes.json();
-    assert.strictEqual(labelJson.label.labelUrl, "https://v1.sandbox.shipglobal.in/labels/TRK-SB-COD-777.pdf");
+    assert.strictEqual(labelRes.status, 200, `Label failed: ${JSON.stringify(labelJson)}`);
+    assert.strictEqual(labelJson.label.labelUrl, `https://v1.sandbox.shipglobal.in/labels/${mockTracking}.pdf`);
 
     const trackRes = await origFetch(`${baseUrl}/api/admin/orders/${encodeURIComponent(createdOrder.orderNumber)}/shipglobal/track?refresh=1`, {
       headers: { Authorization: `Bearer ${enabledAdminToken}` }
     });
     assert.strictEqual(trackRes.status, 200);
     const trackJson = await trackRes.json();
-    assert.strictEqual(trackJson.tracking.shipmentStatus, "BOOKED");
+    assert.strictEqual(trackJson.tracking.rawProviderStatus, "BOOKED");
+    assert.strictEqual(trackJson.tracking.shipmentStatus, "LABEL_GENERATED");
 
     const cancelSgRes = await origFetch(`${baseUrl}/api/admin/orders/${encodeURIComponent(createdOrder.orderNumber)}/shipglobal/cancel`, {
       method: "POST",
@@ -333,12 +353,20 @@ async function run() {
     const cancelSgJson = await cancelSgRes.json();
     assert.strictEqual(cancelSgJson.cancellation.cancellationStatus, "CANCELLED");
     assert.strictEqual(cancelSgJson.order.shipglobal.shipmentStatus, "CANCELLED");
-    assert.strictEqual(sandboxUrlsCalled.length, 4, "All 4 ShipGlobal operations must hit Sandbox URLs");
+    assert(sandboxUrlsCalled.length >= 4, "All ShipGlobal operations must hit Sandbox URLs");
 
     console.log("All COD Test Mode & ShipGlobal E2E assertions passed!");
   } finally {
     global.fetch = origFetch;
     server.close();
+    try {
+      const { getClient } = require("../services/mongoService");
+      const client = await getClient();
+      const db = client.db(process.env.MONGODB_DB || "drmedex");
+      await db.collection("orders").deleteMany({ "customer.email": /^cod-e2e-.*@drmedex\.test$/i });
+    } catch {
+      // Ignore cleanup error when offline
+    }
     if (origFlag === undefined) delete process.env.COD_TEST_MODE_ENABLED;
     else process.env.COD_TEST_MODE_ENABLED = origFlag;
     if (origAdminEmail === undefined) delete process.env.ADMIN_EMAIL;

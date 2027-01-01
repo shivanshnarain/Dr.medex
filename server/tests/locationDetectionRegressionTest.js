@@ -83,10 +83,11 @@ async function run() {
     }
   });
 
-  await test("CheckoutPage clears stale city/state/postcode and old ShipGlobal rates when country changes", async () => {
+  await test("CheckoutPage clears stale city/state/postcode and quote state when country changes without exposing carrier rate lists", async () => {
     const src = fs.readFileSync(path.resolve(__dirname, "../../client/src/pages/CheckoutPage.tsx"), "utf8");
     assert(src.includes("countryChanged"), "handleLocationDetected must detect country changes and clear stale fields");
-    assert(src.includes("setSgRates([])"), "Changing country must invalidate old ShipGlobal rates");
+    assert(src.includes("setQuoteBlocked(false)"), "Changing country must reset stale shipping quote state");
+    assert(!src.includes("/api/shipping/rates"), "CheckoutPage must never expose carrier-by-carrier shipping rate lists to customers");
     assert(src.includes("isIndiaTz && resolvedCode && resolvedCode !== \"IN\""), "Must guard against coarse IP proxy UK mismatch for India timezone");
   });
 

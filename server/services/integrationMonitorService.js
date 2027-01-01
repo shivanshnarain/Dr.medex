@@ -27,6 +27,8 @@ const notificationService = require("./notificationService");
 const shiprocketService = require("./shiprocketService");
 const siteSettingsService = require("./siteSettingsService");
 const authMigrationService = require("./authMigrationService");
+const shipglobalService = require("./shipglobalService");
+const shipglobalControlService = require("./shipglobalControlService");
 
 const REGISTRY_COLLECTION = "integration_registry";
 const HISTORY_COLLECTION = "integration_health_history";
@@ -97,6 +99,8 @@ function redactSecrets(input) {
     "PAYPAL_LIVE_CLIENT_SECRET",
     "PAYPAL_SANDBOX_CLIENT_SECRET",
     "SHIPGLOBAL_PASSWORD",
+    "SHIPGLOBAL_SANDBOX_PASSWORD",
+    "SHIPGLOBAL_PRODUCTION_PASSWORD",
     "SHIPROCKET_PASSWORD",
     "SHIPROCKET_API_TOKEN",
     "FIREBASE_SERVICE_ACCOUNT_KEY",
@@ -269,6 +273,34 @@ function getProviderDefinitions() {
       connectedModules: ["Product Reviews (Firestore)", "Admin Review Moderation"],
       apiEndpoint: "https://firestore.googleapis.com/v1",
       authMethod: "Service Account Admin SDK",
+      callbackConfig: null,
+      webhookSupported: false
+    },
+    {
+      id: "shipglobal",
+      name: "ShipGlobal — International Shipping & Logistics",
+      category: "International Shipping",
+      envVars: [
+        "SHIPGLOBAL_ENVIRONMENT",
+        "SHIPGLOBAL_SANDBOX_BASE_URL",
+        "SHIPGLOBAL_SANDBOX_USERNAME",
+        "SHIPGLOBAL_SANDBOX_PASSWORD",
+        "SHIPGLOBAL_PRODUCTION_BASE_URL",
+        "SHIPGLOBAL_PRODUCTION_USERNAME",
+        "SHIPGLOBAL_PRODUCTION_PASSWORD"
+      ],
+      environment: shipglobalService.getConfig().environment === "production" ? "Production" : "Sandbox",
+      description:
+        "5-API international & domestic logistics engine (Rate Calculator, Add Order, Pay & Get Label, Cancel & Refund, Tracking) with country pricing & weight classification.",
+      purpose: "International Shipping & Logistics",
+      connectedModules: [
+        "Checkout Business Shipping Engine",
+        "Admin Shipping & Logistics",
+        "Product Weight Classification",
+        "Country-wise Pricing Table"
+      ],
+      apiEndpoint: shipglobalService.getConfig().baseUrl || "https://v1.sandbox.shipglobal.in",
+      authMethod: "HTTP Basic Auth (Isolated Sandbox & Production)",
       callbackConfig: null,
       webhookSupported: false
     },
@@ -993,62 +1025,50 @@ class IntegrationMonitorService {
         }
 
         case "shipglobal": {
-          const baseUrl = cleanEnv(process.env.SHIPGLOBAL_BASE_URL || "https://v1.sandbox.shipglobal.in").replace(/\/+$/, "");
-          const user = cleanEnv(process.env.SHIPGLOBAL_USERNAME);
-          const pass = cleanEnv(process.env.SHIPGLOBAL_PASSWORD);
-          const sgImplementedHere = fs.existsSync(path.join(__dirname, "shipglobalService.js"));
-          if (!user || !pass) {
+          const activeCfg = shipglobalService.getConfig();
+          const matrix = shipglobalService.getEnvironmentMatrix();
+          base.environment = activeCfg.environment === "production" ? "Production" : "Sandbox";
+          base.lastOperation = "POST /apiv1/rates/calculate (read-only probe)";
+
+          if (!activeCfg.configured) {
             return {
               ...base,
-              message: "ShipGlobal credentials are not configured.",
-              suggestedResolution: "Configure SHIPGLOBAL_USERNAME, SHIPGLOBAL_PASSWORD, and SHIPGLOBAL_BASE_URL."
+              statusCode: "GREY",
+              statusLabel: STATUS_LABELS.GREY,
+              message: `ShipGlobal ${activeCfg.environment} credentials are missing. Sandbox: ${matrix.sandbox.configured ? "Configured" : "Missing"}; Production: ${matrix.production.configured ? "Configured" : "Missing"}.`,
+              suggestedResolution: `Configure SHIPGLOBAL_${activeCfg.environment.toUpperCase()}_USERNAME and SHIPGLOBAL_${activeCfg.environment.toUpperCase()}_PASSWORD.`
             };
           }
-          if (!sgImplementedHere) {
+
+          try {
+            const probeStart = Date.now();
+            const probeRes = await shipglobalService.calculateRates(
+              { packageWeightKg: 1, countryIsoCode2: "US", postcode: "10001" },
+              { configOverrides: { environment: activeCfg.environment } }
+            );
+            base.latencyMs = Date.now() - probeStart;
             return {
               ...base,
-              statusCode: "BLUE",
-              statusLabel: STATUS_LABELS.BLUE,
-              verificationType: "Codebase & Config Inspection",
-              lastOperation: "Environment & branch integration check",
-              message: "ShipGlobal environment variables present; live service module sits on feat/shipglobal-sandbox (not active in current production build).",
-              maintenanceWarning: "Sandbox module staged on separate branch."
+              statusCode: "GREEN",
+              statusLabel: STATUS_LABELS.GREEN,
+              message: `ShipGlobal (${activeCfg.environment}) authenticated via HTTP Basic Auth (${base.latencyMs} ms). Returned ${probeRes.services.length} live carrier rate(s). Sandbox: ${matrix.sandbox.configured ? "Configured" : "Not Configured"}, Production: ${matrix.production.configured ? "Configured" : "Not Configured"}.`
             };
-          }
-          const { response, latencyMs } = await fetchWithTimeout(
-            `${baseUrl}/apiv1/rates/calculate`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "application/json",
-                Username: user,
-                Password: pass
-              },
-              body: JSON.stringify({ package_weight: "0.02", country_iso_code_2: "GB", postcode: "AB32" })
-            },
-            8000
-          );
-          base.latencyMs = latencyMs;
-          base.lastOperation = "POST /apiv1/rates/calculate (probe)";
-          if (response.status === 401 || response.status === 403) {
+          } catch (sgErr) {
+            const status = sgErr.httpStatus || 502;
+            const isAuth = Boolean(sgErr.isAuthError) || status === 401 || status === 403;
+            const isBlocked = sgErr.errorCode === "SHIPGLOBAL_API_DISABLED" || sgErr.errorCode === "SHIPGLOBAL_MASTER_DISABLED";
             return {
               ...base,
-              statusCode: "RED",
-              statusLabel: STATUS_LABELS.RED,
-              errorCode: "SHIPGLOBAL_EA_401",
-              errorTitle: "ShipGlobal Authentication Rejected",
-              message: `ShipGlobal returned HTTP ${response.status}.`,
-              suggestedResolution: "Verify sandbox account credentials and API activation with ShipGlobal support.",
-              requiresDeveloperIntervention: true
+              statusCode: isBlocked ? "YELLOW" : isAuth ? "RED" : "YELLOW",
+              statusLabel: isBlocked ? STATUS_LABELS.YELLOW : isAuth ? STATUS_LABELS.RED : STATUS_LABELS.YELLOW,
+              errorCode: sgErr.errorCode || `HTTP_${status}`,
+              errorTitle: isBlocked ? "ShipGlobal API Disabled by Admin" : isAuth ? "ShipGlobal Authentication Rejected" : "ShipGlobal Probe Degraded",
+              message: redactSecrets(sgErr.message || `ShipGlobal probe returned HTTP ${status}`),
+              suggestedResolution: isBlocked
+                ? "Enable Rate Calculator in ShipGlobal API Management to run live probes."
+                : "Verify ShipGlobal Sandbox/Production Basic Auth credentials and environment URL."
             };
           }
-          return {
-            ...base,
-            statusCode: response.ok ? "GREEN" : "YELLOW",
-            statusLabel: response.ok ? STATUS_LABELS.GREEN : STATUS_LABELS.YELLOW,
-            message: `ShipGlobal rate probe returned HTTP ${response.status}.`
-          };
         }
 
         case "shiprocket": {

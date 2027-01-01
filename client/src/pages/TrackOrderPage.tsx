@@ -11,9 +11,11 @@ import {
 interface TrackingData {
   orderId: string;
   orderNumber: string;
+  shippingType?: string;
   carrier: string;
   trackingNumber: string;
-  estimatedDays: string;
+  estimatedDays: string | null;
+  estimatedDelivery?: string | null;
   trackingUrl: string;
   status: string;
   fulfillmentStatus: string;
@@ -27,10 +29,21 @@ interface TrackingData {
     countryCode?: string;
   };
   shipglobal?: {
+    shippingType?: string;
+    shippingPartner?: string;
     selectedService?: string;
     trackingNumber?: string;
     shipmentStatus?: string;
+    shipmentStatusLabel?: string;
+    customerStatusDescription?: string;
+    estimatedDelivery?: string | null;
     cancellationStatus?: string | null;
+    latestTrackingEvent?: {
+      timestamp: string | null;
+      status: string;
+      location: string;
+      details: string;
+    } | null;
     trackingHistory?: Array<{
       timestamp: string | null;
       status: string;
@@ -149,8 +162,28 @@ export const TrackOrderPage: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-[#EAEAEA] gap-4">
                 <div>
                   <span className="text-3xs font-extrabold uppercase tracking-wider text-neutral-400">Shipment ID</span>
-                  <div className="text-xl font-mono font-black text-[#111111]">{trackingData.orderNumber}</div>
-                  <div className="text-xs text-neutral-500 mt-1">Carrier: <strong>{trackingData.carrier}</strong></div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xl font-mono font-black text-[#111111]">{trackingData.orderNumber}</span>
+                    {trackingData.shippingType && (
+                      <span className="px-2 py-0.5 rounded bg-[#EAF5EF] text-[#145A38] text-[10px] font-bold uppercase">
+                        {trackingData.shippingType}
+                      </span>
+                    )}
+                    {trackingData.shipglobal?.shipmentStatusLabel && (
+                      <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-800 text-[10px] font-bold">
+                        {trackingData.shipglobal.shipmentStatusLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-neutral-500 mt-1">
+                    Partner: <strong>{trackingData.shipglobal?.shippingPartner || trackingData.carrier}</strong>
+                    {trackingData.estimatedDelivery ? (
+                      <> · Estimated Delivery: <strong>{trackingData.estimatedDelivery}</strong></>
+                    ) : null}
+                  </div>
+                  {trackingData.shipglobal?.customerStatusDescription && (
+                    <div className="text-2xs text-neutral-600 mt-1">{trackingData.shipglobal.customerStatusDescription}</div>
+                  )}
                 </div>
 
                 <div className="text-left sm:text-right">
@@ -216,11 +249,31 @@ export const TrackOrderPage: React.FC = () => {
                 </div>
               </div>
 
+              {trackingData.shipglobal?.latestTrackingEvent && (
+                <div className="p-4 rounded-xl bg-[#EAF5EF]/60 border border-[#7AA05A]/40 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-3xs font-extrabold uppercase tracking-wider text-[#2D5A4A]">Latest Tracking Event</div>
+                    <div className="font-bold text-[#111111] mt-0.5">
+                      {trackingData.shipglobal.latestTrackingEvent.status}
+                      {trackingData.shipglobal.latestTrackingEvent.location ? ` · ${trackingData.shipglobal.latestTrackingEvent.location}` : ""}
+                    </div>
+                    {trackingData.shipglobal.latestTrackingEvent.details && (
+                      <div className="text-2xs text-neutral-600">{trackingData.shipglobal.latestTrackingEvent.details}</div>
+                    )}
+                  </div>
+                  {trackingData.shipglobal.lastTrackingUpdate && (
+                    <div className="text-3xs font-mono text-neutral-500">
+                      Updated {new Date(trackingData.shipglobal.lastTrackingUpdate).toLocaleString()}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {trackingData.shipglobal?.trackingHistory && trackingData.shipglobal.trackingHistory.length > 0 && (
                 <div className="pt-5 border-t border-[#EAEAEA]">
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="text-xs font-bold text-[#2D5A4A] uppercase tracking-wider">
-                      Live Carrier Scan History ({trackingData.shipglobal.shipmentStatus})
+                      Live Carrier Scan History ({trackingData.shipglobal.shipmentStatusLabel || trackingData.shipglobal.shipmentStatus})
                     </h3>
                     {trackingData.shipglobal.lastTrackingUpdate && (
                       <span className="text-3xs font-mono text-neutral-400">

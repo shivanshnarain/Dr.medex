@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import { ProviderBrandLogo } from "../components/admin/ProviderBrandLogo";
+import { ShipGlobalControlCenter } from "../components/admin/ShipGlobalControlCenter";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { readAdminCache, fetchWithAdminCache, writeAdminCache, subscribeAdminCacheKey } from "../lib/adminDataCache";
 
@@ -744,6 +745,12 @@ export const AdminIntegrationsPage: React.FC = () => {
               <Loader2 size={16} className="animate-spin text-[#2D5A4A]" />
               <span>Loading provider diagnostics...</span>
             </div>
+          ) : providerId === "shipglobal" ? (
+            <ShipGlobalControlCenter
+              adminFetch={adminFetch}
+              providerIncidents={providerIncidents}
+              onRefreshParent={() => fetchOverview(true)}
+            />
           ) : !selectedProvider ? (
             <div className="border border-neutral-200 rounded-xl p-8 text-center space-y-3">
               <p className="text-sm font-bold text-black">Integration &ldquo;{providerId}&rdquo; not found in the 11 configured providers.</p>

@@ -380,8 +380,11 @@ support@drmedex.com | https://drmedex.com`;
     const orderDate = order.createdAt ? new Date(order.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : new Date().toLocaleDateString();
 
     const isPaid = order.payment?.status === "PAID";
+    const isCodTest = order.isTestOrder === true || order.payment?.provider === "COD_TEST" || order.payment?.status === "COD_TEST_PENDING";
     const isCod = order.payment?.method === "Cash on Delivery" || order.payment?.provider === "COD";
-    const paymentStatusBadge = isPaid
+    const paymentStatusBadge = isCodTest
+      ? "TEST ORDER — COD PAYMENT PENDING (TESTING ONLY)"
+      : isPaid
       ? (isSandbox ? "CONFIRMED PAID (TEST/SANDBOX)" : "CONFIRMED PAID")
       : (isCod ? "PAYMENT DUE (CASH ON DELIVERY)" : "PAYMENT PENDING");
 

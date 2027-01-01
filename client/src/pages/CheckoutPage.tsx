@@ -306,22 +306,13 @@ export const CheckoutPage: React.FC = () => {
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [serverShippingINR, setServerShippingINR] = useState<number>(0);
   const [shippingExplanation, setShippingExplanation] = useState<string>("");
-  const [sgRates, setSgRates] = useState<Array<{
-    service: string;
-    courierName: string;
-    rawAmount: number;
-    rawCurrency: string;
-    amountINR: number;
-    displayAmount: number;
-    displayCurrency: string;
-    formattedDisplayAmount: string;
-    estimatedDays: string | null;
-    notes?: string | null;
-  }>>([]);
-  const [selectedSgService, setSelectedSgService] = useState<string>("");
-  const [sgRatesLoading, setSgRatesLoading] = useState<boolean>(false);
-  const [sgRatesError, setSgRatesError] = useState<string>("");
-  const sgRequestIdRef = useRef<number>(0);
+  const [shippingIncludedInSubtotal, setShippingIncludedInSubtotal] = useState<boolean>(false);
+  const [deliveryDisplayLabel, setDeliveryDisplayLabel] = useState<string>("FREE");
+  const [deliveryDisplaySubLabel, setDeliveryDisplaySubLabel] = useState<string>("");
+  const [quoteBlocked, setQuoteBlocked] = useState<boolean>(false);
+  const [quoteBlockedMessage, setQuoteBlockedMessage] = useState<string>("");
+  const [quoteLoading, setQuoteLoading] = useState<boolean>(false);
+  const quoteRequestIdRef = useRef<number>(0);
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
   const [isDeletingCartItem, setIsDeletingCartItem] = useState(false);
 
@@ -387,12 +378,8 @@ export const CheckoutPage: React.FC = () => {
     return Math.min(raw, maxDiscountINR);
   }, [subtotalINR, appliedCoupon, exchangeRates]);
 
-  const selectedSgRateObj = useMemo(
-    () => sgRates.find((r) => r.service === selectedSgService) || null,
-    [sgRates, selectedSgService]
-  );
-
-  const shippingCostINR = selectedSgRateObj ? selectedSgRateObj.amountINR : serverShippingINR;
+  const shippingCostINR = serverShippingINR;
+  const displaySubtotalINR = shippingIncludedInSubtotal ? subtotalINR + shippingCostINR : subtotalINR;
   const taxINR = 0;
   const grandTotalINR = Math.max(0, subtotalINR - discountINR + shippingCostINR + taxINR);
 
@@ -470,104 +457,80 @@ export const CheckoutPage: React.FC = () => {
     } catch {}
   }, [user?.id, fullName, email, phone, activeCountry.name, countryCode, state, stateCode, city, postalCode, addressLine1, addressLine2, taxId, deliveryInstructions]);
 
-  // Recalculate trusted server delivery charge whenever items, quantities, destination, or currency changes
-  useEffect(() => {
-    let cancelled = false;
-    if (items.length === 0) {
-      setServerShippingINR(0);
-      setShippingExplanation("");
-      return;
-    }
-    fetch("/api/shipping/quote", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity })),
-        shippingCountryCode: countryCode || currentCountry?.code || "IN",
-        currency: currentCurrency || "INR"
-      })
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.success) {
-          setServerShippingINR(Number(data.shippingINR || 0));
-          setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [items, countryCode, currentCountry?.code, currentCurrency]);
-
-  // Debounced live ShipGlobal Rate Calculator (AbortController + stale-request protection; never fabricates rates)
+  // Recalculate trusted server business shipping whenever items, destination, postcode, coupon, or currency changes
   const cartWeightKey = useMemo(
     () => items.map((it) => `${it.product.id}:${it.quantity}`).sort().join("|"),
     [items]
   );
 
   useEffect(() => {
-    const cleanPost = postalCode.trim();
-    const cleanCountry = (countryCode || "").trim().toUpperCase();
-    if (items.length === 0 || !cleanCountry || cleanPost.length < 3) {
-      setSgRates([]);
-      setSelectedSgService("");
-      setSgRatesError("");
-      setSgRatesLoading(false);
+    if (items.length === 0) {
+      setServerShippingINR(0);
+      setShippingExplanation("");
+      setShippingIncludedInSubtotal(false);
+      setDeliveryDisplayLabel("FREE");
+      setDeliveryDisplaySubLabel("");
+      setQuoteBlocked(false);
+      setQuoteBlockedMessage("");
+      setQuoteLoading(false);
       return;
     }
 
-    const reqId = ++sgRequestIdRef.current;
+    const reqId = ++quoteRequestIdRef.current;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setSgRatesLoading(true);
-      setSgRatesError("");
+      setQuoteLoading(true);
       try {
-        const res = await fetch("/api/shipping/rates", {
+        const res = await fetch("/api/shipping/quote", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: JSON.stringify({
-            countryIsoCode2: cleanCountry,
-            postcode: cleanPost,
-            currency: currentCurrency || "INR",
-            items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity }))
+            items: items.map((it) => ({ productId: it.product.id, quantity: it.quantity })),
+            shippingCountryCode: countryCode || currentCountry?.code || "IN",
+            postcode: postalCode.trim(),
+            requirePostcode: currentStep >= 3 && activeCountry.hasPostalCode !== false,
+            couponCode: appliedCoupon?.code || null,
+            currency: currentCurrency || "INR"
           })
         });
         const data = await res.json().catch(() => null);
-        if (reqId !== sgRequestIdRef.current) return;
-        if (res.ok && data?.success && Array.isArray(data.services)) {
-          setSgRates(data.services);
-          if (data.services.length > 0) {
-            setSelectedSgService((prev) =>
-              data.services.some((s: any) => s.service === prev) ? prev : data.services[0].service
+        if (reqId !== quoteRequestIdRef.current) return;
+        if (res.ok && data?.success) {
+          if (data.blocked) {
+            setServerShippingINR(0);
+            setShippingIncludedInSubtotal(false);
+            setDeliveryDisplayLabel(data.deliveryLabel || "Quote Pending");
+            setDeliveryDisplaySubLabel("");
+            setQuoteBlocked(true);
+            setQuoteBlockedMessage(
+              data.message || "Delivery quote is pending for your selected destination or product weight."
             );
+            setShippingExplanation("");
           } else {
-            setSelectedSgService("");
-            setSgRatesError("No live shipping services returned for this destination and weight.");
+            const shipINR = Number(data.shippingINR || 0);
+            const included = Boolean(data.shippingIncludedInSubtotal);
+            setQuoteBlocked(false);
+            setQuoteBlockedMessage("");
+            setServerShippingINR(shipINR);
+            setShippingIncludedInSubtotal(included);
+            setDeliveryDisplayLabel(data.deliveryLabel || (shipINR > 0 && !included ? "" : "FREE"));
+            setDeliveryDisplaySubLabel(data.deliverySubLabel || (included ? "Shipping Included" : ""));
+            setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
           }
-        } else {
-          setSgRates([]);
-          setSelectedSgService("");
-          setSgRatesError(
-            data?.message || "Live shipping rates are temporarily unavailable for this destination."
-          );
         }
       } catch (err: any) {
-        if (err?.name === "AbortError" || reqId !== sgRequestIdRef.current) return;
-        setSgRates([]);
-        setSelectedSgService("");
-        setSgRatesError("Unable to reach the live shipping rate calculator right now.");
+        if (err?.name === "AbortError" || reqId !== quoteRequestIdRef.current) return;
       } finally {
-        if (reqId === sgRequestIdRef.current) setSgRatesLoading(false);
+        if (reqId === quoteRequestIdRef.current) setQuoteLoading(false);
       }
-    }, 450);
+    }, 150);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [countryCode, postalCode, cartWeightKey, currentCurrency, items.length]);
+  }, [cartWeightKey, countryCode, currentCountry?.code, postalCode, currentStep, activeCountry.hasPostalCode, appliedCoupon?.code, currentCurrency, items.length]);
 
   // Pure live step validation (enforces step progression & prevents skipping steps)
   const isCartStepValid = useMemo(
@@ -776,9 +739,8 @@ export const CheckoutPage: React.FC = () => {
         setCity("");
         setPostalCode("");
         setAddressLine1("");
-        setSgRates([]);
-        setSelectedSgService("");
-        setSgRatesError("");
+        setQuoteBlocked(false);
+        setQuoteBlockedMessage("");
       }
       setCountryCode(newCountryCode);
       setCountry(newCountryCode, { locationDetected: true });
@@ -1122,16 +1084,8 @@ export const CheckoutPage: React.FC = () => {
       billingSameAsShipping: true,
       currency: currentCurrency,
       couponCode: appliedCoupon?.code || null,
-      shippingMethod: selectedSgRateObj
-        ? {
-            id: `shipglobal-${selectedSgRateObj.service.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-            provider: "SHIPGLOBAL",
-            name: selectedSgRateObj.service,
-            carrier: selectedSgRateObj.courierName || selectedSgRateObj.service,
-            shipglobalService: selectedSgRateObj.service,
-            estimatedDays: selectedSgRateObj.estimatedDays || "5–10 Business Days"
-          }
-        : selectedShippingMethod,
+      shippingMethod: selectedShippingMethod,
+      requirePostcode: activeCountry.hasPostalCode !== false,
       deliveryInstructions: deliveryInstructions.trim(),
       items: items.map((it) => ({
         productId: it.product.id,
@@ -1170,6 +1124,13 @@ export const CheckoutPage: React.FC = () => {
   const initializeOrRefreshPaymentSession = async (refreshExpired: boolean = false) => {
     if (!validateCheckoutForm()) {
       setCurrentStep(2);
+      return;
+    }
+    if (quoteBlocked) {
+      setErrorMessage(
+        quoteBlockedMessage ||
+          "Delivery quote is pending verification for your destination or selected product weight."
+      );
       return;
     }
     if (isInitializingSession) return;
@@ -1866,7 +1827,7 @@ export const CheckoutPage: React.FC = () => {
             <div className="space-y-2.5 text-sm">
               <div className="flex items-center justify-between text-neutral-600">
                 <span>Subtotal</span>
-                <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(subtotalINR)}</span>
+                <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(displaySubtotalINR)}</span>
               </div>
               {appliedCoupon && discountINR > 0 && (
                 <div className="flex items-center justify-between text-emerald-700">
@@ -1874,16 +1835,34 @@ export const CheckoutPage: React.FC = () => {
                   <span className="font-semibold tabular-nums">−{formatPrice(discountINR)}</span>
                 </div>
               )}
-              <div className="space-y-0.5">
+              <div className="space-y-1">
                 <div className="flex items-center justify-between text-neutral-600">
-                  <span>Delivery Charge</span>
-                  {shippingCostINR > 0 ? (
+                  <span>Delivery</span>
+                  {quoteBlocked ? (
+                    <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded text-[11px] uppercase tracking-wide">
+                      Quote Pending
+                    </span>
+                  ) : shippingIncludedInSubtotal ? (
+                    <span className="flex items-center gap-1.5">
+                      <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
+                        {deliveryDisplayLabel || "FREE"}
+                      </span>
+                      <span className="text-[11px] text-neutral-500">
+                        ({deliveryDisplaySubLabel || "Shipping Included"})
+                      </span>
+                    </span>
+                  ) : shippingCostINR > 0 ? (
                     <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingCostINR)}</span>
                   ) : (
                     <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">FREE</span>
                   )}
                 </div>
-                {shippingExplanation && (
+                {quoteBlocked && quoteBlockedMessage && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-snug">
+                    {quoteBlockedMessage}
+                  </p>
+                )}
+                {!quoteBlocked && shippingExplanation && (
                   <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
                 )}
               </div>
@@ -2025,9 +2004,8 @@ export const CheckoutPage: React.FC = () => {
                   setStateCode("");
                   setCity("");
                   setPostalCode("");
-                  setSgRates([]);
-                  setSelectedSgService("");
-                  setSgRatesError("");
+                  setQuoteBlocked(false);
+                  setQuoteBlockedMessage("");
                   setCountryCode(updated.countryCode);
                   setCountry(updated.countryCode);
                   setLocationNotice(null);
@@ -2049,9 +2027,8 @@ export const CheckoutPage: React.FC = () => {
                   setStateCode("");
                   setCity("");
                   setPostalCode("");
-                  setSgRates([]);
-                  setSelectedSgService("");
-                  setSgRatesError("");
+                  setQuoteBlocked(false);
+                  setQuoteBlockedMessage("");
                 }
                 setCountryCode(selected.code);
                 setCountry(selected.code);
@@ -2162,7 +2139,7 @@ export const CheckoutPage: React.FC = () => {
               <div className="space-y-2.5 text-sm">
                 <div className="flex items-center justify-between text-neutral-600">
                   <span>Subtotal</span>
-                  <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(subtotalINR)}</span>
+                  <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(displaySubtotalINR)}</span>
                 </div>
 
                 {appliedCoupon && discountINR > 0 && (
@@ -2172,61 +2149,37 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 )}
 
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   <div className="flex items-center justify-between text-neutral-600">
-                    <span>
-                      Delivery Charge
-                      {selectedSgRateObj ? ` (${selectedSgRateObj.courierName || selectedSgRateObj.service})` : ""}
-                    </span>
-                    {shippingCostINR > 0 ? (
+                    <span>Delivery</span>
+                    {quoteLoading ? (
+                      <span className="text-[11px] text-neutral-500">Calculating...</span>
+                    ) : quoteBlocked ? (
+                      <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded text-[11px] uppercase tracking-wide">
+                        Quote Pending
+                      </span>
+                    ) : shippingIncludedInSubtotal ? (
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">
+                          {deliveryDisplayLabel || "FREE"}
+                        </span>
+                        <span className="text-[11px] text-neutral-500">
+                          ({deliveryDisplaySubLabel || "Shipping Included"})
+                        </span>
+                      </span>
+                    ) : shippingCostINR > 0 ? (
                       <span className="font-semibold text-[#171717] tabular-nums">{formatPrice(shippingCostINR)}</span>
                     ) : (
                       <span className="font-bold text-[#2D5A4A] uppercase text-xs tracking-wide">FREE</span>
                     )}
                   </div>
-                  {shippingExplanation && (
-                    <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
+                  {quoteBlocked && quoteBlockedMessage && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-snug">
+                      {quoteBlockedMessage}
+                    </p>
                   )}
-                  {(sgRatesLoading || sgRates.length > 0 || sgRatesError) && (
-                    <div className="pt-2 space-y-1.5">
-                      {sgRatesLoading && (
-                        <p className="text-[11px] text-neutral-500">Checking live carrier rates…</p>
-                      )}
-                      {!sgRatesLoading && sgRates.length > 0 && (
-                        <div className="space-y-1">
-                          {sgRates.map((rate) => (
-                            <label
-                              key={rate.service}
-                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-                                selectedSgService === rate.service
-                                  ? "border-[#2D5A4A] bg-[#F3F8EE]"
-                                  : "border-neutral-200 bg-white hover:border-[#7AA05A]"
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <input
-                                  type="radio"
-                                  name="shipglobal_rate"
-                                  checked={selectedSgService === rate.service}
-                                  onChange={() => setSelectedSgService(rate.service)}
-                                  className="accent-[#2D5A4A]"
-                                />
-                                <span className="truncate font-semibold text-neutral-900">
-                                  {rate.courierName || rate.service}
-                                  {rate.estimatedDays ? ` · ${rate.estimatedDays}` : ""}
-                                </span>
-                              </span>
-                              <span className="font-bold text-[#2D5A4A] shrink-0 tabular-nums">
-                                {rate.formattedDisplayAmount}
-                              </span>
-                            </label>
-                          ))}
-                        </div>
-                      )}
-                      {!sgRatesLoading && sgRatesError && (
-                        <p className="text-[11px] text-amber-700 leading-snug">{sgRatesError}</p>
-                      )}
-                    </div>
+                  {!quoteBlocked && shippingExplanation && (
+                    <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
                   )}
                 </div>
 
@@ -2503,7 +2456,7 @@ export const CheckoutPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => initializeOrRefreshPaymentSession(false)}
-                disabled={isInitializingSession || !isCartStepValid}
+                disabled={isInitializingSession || !isCartStepValid || quoteBlocked || quoteLoading}
                 className="py-3.5 px-7 sm:px-10 bg-[#7AA05A] hover:bg-[#2D5A4A] active:bg-[#23463a] text-white font-extrabold rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
               >
                 {isInitializingSession ? (

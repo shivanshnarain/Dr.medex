@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import {
   Package,
@@ -53,7 +53,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { user, isAuthenticated, isAuthLoading, signIn, signUp, updateProfile, updateEmail, logout } = useAuth();
+  const { user, firebaseUser, isAuthenticated, isAuthLoading, signIn, signUp, updateProfile, updateEmail, logout } = useAuth();
   const { isAuthenticated: isAdminAuthenticated, setAdminSession } = useAdminAuth();
   const { addToCart } = useCart();
   const { wishlist, toggleWishlist } = useWishlist();
@@ -550,40 +550,72 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   // Real authenticated customer orders fetched from backend/MongoDB (must run unconditionally before early returns)
   const [orders, setOrders] = useState<any[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [refreshingOrderNum, setRefreshingOrderNum] = useState<string | null>(null);
+  const [expandedTrackingOrders, setExpandedTrackingOrders] = useState<Record<string, boolean>>({});
   const [savedQuantities, setSavedQuantities] = useState<Record<string, number>>({});
 
-  useEffect(() => {
+  const getCustomerAuthHeaders = useCallback(async () => {
+    const headers: Record<string, string> = {};
+    try {
+      if (firebaseUser) {
+        const fbTok = await firebaseUser.getIdToken();
+        if (fbTok) headers.Authorization = `Bearer ${fbTok}`;
+      }
+    } catch {}
+    if (!headers.Authorization) {
+      const storedTok = localStorage.getItem("drmedex_customer_token") || localStorage.getItem("drmedex_admin_session_token");
+      if (storedTok) headers.Authorization = `Bearer ${storedTok}`;
+    }
+    return headers;
+  }, [firebaseUser]);
+
+  const fetchCustomerOrders = useCallback(async () => {
     if (!user?.id && !user?.email) {
       setOrders([]);
       return;
     }
-    let mounted = true;
     setIsLoadingOrders(true);
-    const params = new URLSearchParams();
-    if (user?.id) params.set("userId", user.id);
-    if (user?.email) params.set("email", user.email);
+    try {
+      const params = new URLSearchParams();
+      if (user?.id) params.set("userId", user.id);
+      if (user?.email) params.set("email", user.email);
+      const headers = await getCustomerAuthHeaders();
+      const res = await fetch(`/api/customer/orders?${params.toString()}`, { headers });
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      if (data?.success && Array.isArray(data.orders)) {
+        setOrders(data.orders);
+      } else {
+        setOrders([]);
+      }
+    } catch {
+      setOrders([]);
+    } finally {
+      setIsLoadingOrders(false);
+    }
+  }, [user?.id, user?.email, getCustomerAuthHeaders]);
 
-    fetch(`/api/customer/orders?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!mounted) return;
-        if (data?.success && Array.isArray(data.orders)) {
-          setOrders(data.orders);
-        } else {
-          setOrders([]);
-        }
-      })
-      .catch(() => {
-        if (mounted) setOrders([]);
-      })
-      .finally(() => {
-        if (mounted) setIsLoadingOrders(false);
+  useEffect(() => {
+    fetchCustomerOrders();
+  }, [fetchCustomerOrders]);
+
+  const handleRefreshCustomerTracking = async (orderNumber: string) => {
+    if (!orderNumber || refreshingOrderNum) return;
+    setRefreshingOrderNum(orderNumber);
+    try {
+      const headers = await getCustomerAuthHeaders();
+      const res = await fetch(`/api/customer/orders/${encodeURIComponent(orderNumber)}/refresh-tracking`, {
+        method: "POST",
+        headers
       });
-
-    return () => {
-      mounted = false;
-    };
-  }, [user?.id, user?.email]);
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      if (data?.success && data.order) {
+        setOrders((prev) => prev.map((o) => (o.orderNumber === orderNumber ? data.order : o)));
+      }
+    } catch {}
+    finally {
+      setRefreshingOrderNum(null);
+    }
+  };
 
   // Loading state during auth initialization
   if (isAuthLoading) {
@@ -1428,27 +1460,88 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                         </div>
 
                         <div className="pt-3.5 border-t border-[#EAEAEA] flex items-center justify-between text-xs gap-2 flex-wrap">
-                          <div className="text-3xs text-neutral-500 space-y-0.5">
-                            <div>
-                              Type: <strong>{(ord.shippingAddress?.countryCode || "IN") === "IN" ? "Domestic (India)" : "International Export"}</strong>{" "}
-                              {ord.shipglobal?.carrier || ord.shippingMethod?.carrier ? (
-                                <>• Carrier: <strong>{ord.shipglobal?.carrier || ord.shippingMethod?.carrier}</strong>{" "}</>
-                              ) : null}
-                              • Service: <strong>{ord.shipglobal?.selectedService || carrierLabel}</strong>{" "}
-                              • Shipping: <strong>₹{Number(shippingChargeINR).toFixed(2)} INR</strong>{" "}
-                              • Payment: <strong>{payStatus}</strong>
+                          <div className="text-3xs text-neutral-500 space-y-1 flex-1 min-w-[240px]">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span>
+                                Destination: <strong>{ord.destinationCountry || ord.shippingAddress?.country || "India"}</strong>{" "}
+                                ({(ord.destinationCountryCode || ord.shippingAddress?.countryCode || "IN") === "IN" ? "Domestic" : "International"})
+                              </span>
+                              <span>• Partner: <strong>{ord.shipglobal?.shippingPartner || carrierLabel}</strong></span>
+                              {isCodTest || !ord.pricing?.shippingIncludedInSubtotal ? (
+                                <span>• Shipping: <strong>₹{Number(shippingChargeINR).toFixed(2)} INR</strong></span>
+                              ) : (
+                                <span>• Delivery: <strong>FREE (Shipping Included)</strong></span>
+                              )}
+                              <span>• Payment: <strong>{payStatus}</strong></span>
                               {!isCodTest && payCurr !== orderCurr && (
-                                <span> • Settled: <strong>{formatCurrencyAmount(payTotal, payCurr)}</strong></span>
+                                <span>• Settled: <strong>{formatCurrencyAmount(payTotal, payCurr)}</strong></span>
                               )}
                             </div>
-                            {(ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber) && (
-                              <div className="font-mono text-[#2D5A4A]">
-                                Tracking #: <strong>{ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber}</strong>
-                                {ord.shipglobal?.shipmentStatus ? ` (${ord.shipglobal.shipmentStatus})` : ""}
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {ord.shipglobal?.shipmentStatusLabel && (
+                                <span className="px-2 py-0.5 rounded bg-[#EAF5EF] text-[#145A38] font-bold">
+                                  Shipment: {ord.shipglobal.shipmentStatusLabel}
+                                </span>
+                              )}
+                              {(ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber) && (
+                                <span className="font-mono text-[#2D5A4A]">
+                                  Tracking #: <strong>{ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber}</strong>
+                                </span>
+                              )}
+                              {ord.shipglobal?.estimatedDelivery && (
+                                <span>Est. Delivery: <strong>{ord.shipglobal.estimatedDelivery}</strong></span>
+                              )}
+                              {ord.shipglobal?.lastTrackingUpdate && (
+                                <span className="text-neutral-400">
+                                  Last update: {new Date(ord.shipglobal.lastTrackingUpdate).toLocaleString()}
+                                </span>
+                              )}
+                            </div>
+                            {ord.shipglobal?.customerStatusDescription && (
+                              <div className="text-neutral-600">{ord.shipglobal.customerStatusDescription}</div>
+                            )}
+                            {ord.shipglobal?.latestTrackingEvent && (
+                              <div className="p-2 rounded bg-white border border-neutral-200 text-[11px] text-neutral-700">
+                                Latest Scan: <strong>{ord.shipglobal.latestTrackingEvent.status}</strong>
+                                {ord.shipglobal.latestTrackingEvent.location ? ` · ${ord.shipglobal.latestTrackingEvent.location}` : ""}
+                                {ord.shipglobal.latestTrackingEvent.details ? ` — ${ord.shipglobal.latestTrackingEvent.details}` : ""}
+                              </div>
+                            )}
+                            <div className="flex items-center gap-3 pt-1 flex-wrap">
+                              {(ord.shipglobal?.trackingNumber || ord.shippingMethod?.trackingNumber) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRefreshCustomerTracking(ord.orderNumber)}
+                                  disabled={refreshingOrderNum === ord.orderNumber}
+                                  className="text-[11px] font-bold text-[#2D5A4A] hover:underline cursor-pointer disabled:opacity-50"
+                                >
+                                  {refreshingOrderNum === ord.orderNumber ? "Refreshing Tracking..." : "Refresh Tracking"}
+                                </button>
+                              )}
+                              {Array.isArray(ord.shipglobal?.trackingHistory) && ord.shipglobal.trackingHistory.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedTrackingOrders((prev) => ({ ...prev, [ord.orderNumber]: !prev[ord.orderNumber] }))}
+                                  className="text-[11px] font-bold text-neutral-700 hover:underline cursor-pointer"
+                                >
+                                  {expandedTrackingOrders[ord.orderNumber] ? "Hide Tracking History" : `View Tracking History (${ord.shipglobal.trackingHistory.length})`}
+                                </button>
+                              )}
+                            </div>
+                            {expandedTrackingOrders[ord.orderNumber] && Array.isArray(ord.shipglobal?.trackingHistory) && (
+                              <div className="mt-2 space-y-1.5 border-l-2 border-[#7AA05A] pl-2.5">
+                                {ord.shipglobal.trackingHistory.map((ev: any, evIdx: number) => (
+                                  <div key={evIdx} className="text-[11px] text-neutral-700">
+                                    <span className="font-bold">{ev.status}</span>
+                                    {ev.location ? ` · ${ev.location}` : ""}
+                                    {ev.details ? ` — ${ev.details}` : ""}
+                                    {ev.timestamp ? <span className="text-neutral-400 ml-1">({new Date(ev.timestamp).toLocaleString()})</span> : null}
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>
-                          <div className="font-black text-[#111111] text-sm">
+                          <div className="font-black text-[#111111] text-sm self-start">
                             Total: {formatCurrencyAmount(orderTotal, orderCurr)}
                           </div>
                         </div>

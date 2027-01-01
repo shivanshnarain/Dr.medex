@@ -12,6 +12,8 @@ const notificationService = require("./notificationService");
 const emailService = require("./emailService");
 const shiprocketService = require("./shiprocketService");
 const shipglobalService = require("./shipglobalService");
+const shipglobalControlService = require("./shipglobalControlService");
+const shipglobalLifecycleService = require("./shipglobalLifecycleService");
 
 const ORDERS_COLLECTION = "orders";
 const ADDRESSES_COLLECTION = "customer_addresses";
@@ -150,43 +152,20 @@ function classifyShippingType(countryCode) {
 }
 
 function calculatePackageMetricsForItems(items = []) {
-  if (!Array.isArray(items) || items.length === 0) {
-    return { totalWeightKg: 0.5, actualWeightKg: 0.5, totalVolumeCm3: 0, lengthCm: 30, breadthCm: 25, heightCm: 20, itemCount: 0 };
-  }
-  let totalWeightKg = 0;
-  let actualWeightKg = 0;
-  let totalVolumeCm3 = 0;
-  let maxLength = 30;
-  let maxBreadth = 25;
-  let totalHeight = 0;
-  let itemCount = 0;
-  for (const raw of items) {
-    if (!raw || !raw.productId) continue;
-    const qty = Math.max(1, parseInt(raw.quantity, 10) || 1);
-    const prod = store.getProductById(raw.productId, true) || {};
-    const cfg = prod.shippingConfig && typeof prod.shippingConfig === "object" ? prod.shippingConfig : null;
-    const m = extractProductMetrics(prod);
-    const unitActual = cfg && Number(cfg.packedWeight || cfg.actualWeight) > 0 ? Number(cfg.packedWeight || cfg.actualWeight) : m.weightKg;
-    const unitChargeable =
-      cfg && Number(cfg.chargeableWeight) > 0
-        ? Number(cfg.chargeableWeight)
-        : unitActual;
-    actualWeightKg += Math.max(0.01, unitActual) * qty;
-    totalWeightKg += Math.max(0.01, unitChargeable) * qty;
-    totalVolumeCm3 += m.volumeCm3 * qty;
-    if (cfg?.length) maxLength = Math.max(maxLength, Number(cfg.length));
-    if (cfg?.width) maxBreadth = Math.max(maxBreadth, Number(cfg.width));
-    totalHeight += (cfg?.height ? Number(cfg.height) : 20) * qty;
-    itemCount += qty;
-  }
+  const combined = shipglobalControlService.computeCombinedPackageMetrics(items);
   return {
-    actualWeightKg: Number(Math.max(0.01, actualWeightKg).toFixed(3)),
-    totalWeightKg: Number(Math.max(0.01, totalWeightKg).toFixed(3)),
-    totalVolumeCm3,
-    lengthCm: Math.round(maxLength),
-    breadthCm: Math.round(maxBreadth),
-    heightCm: Math.max(10, Math.min(200, Math.round(totalHeight || 20))),
-    itemCount
+    actualWeightKg: combined.actualWeightKg || 0.5,
+    totalWeightKg: combined.billableWeightKg || combined.packedWeightKg || 0.5,
+    packedWeightKg: combined.packedWeightKg || 0,
+    volumetricWeightKg: combined.volumetricWeightKg || 0,
+    weightRuleApplied: combined.weightRuleApplied,
+    dimensionsCm: combined.dimensionsCm,
+    lengthCm: combined.dimensionsCm.length,
+    breadthCm: combined.dimensionsCm.breadth,
+    heightCm: combined.dimensionsCm.height,
+    weightGroups: combined.weightGroups,
+    itemCount: combined.itemCount,
+    incompleteProducts: combined.incompleteProducts
   };
 }
 
@@ -252,7 +231,7 @@ async function ensureIndexes() {
 /**
  * Validate order payload using trusted server-side data
  */
-function validateAndCalculateOrder(payload, shippingConfigOverride = null, shippingOverrideINR = null) {
+function validateAndCalculateOrder(payload, shippingConfigOverride = null, shippingOverrideINR = null, shippingPricingSnapshot = null) {
   if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
     throw new Error("Order must contain at least one item.");
   }
@@ -404,17 +383,39 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null, shipp
       : (convertedDisplay !== null ? convertedDisplay : grandTotalPayment);
   const fxSnapshot = currencyService.getExchangeRates();
 
+  const isBusinessShippingIncluded = Boolean(
+    shippingPricingSnapshot && !shippingPricingSnapshot.useExistingDomesticWorkflow && shippingINR > 0
+  );
+  const includedSubtotalINR = Number((totalBaseINR + (isBusinessShippingIncluded ? shippingINR : 0)).toFixed(2));
+  const includedSubtotalPayment = Number((subtotalPayment + (isBusinessShippingIncluded ? shippingPayment : 0)).toFixed(exactDecimals));
+  const convertedIncludedDisplay = currencyService.convertPrice(includedSubtotalINR, requestedCurrency);
+  const includedSubtotalDisplay =
+    paymentCurrency === requestedCurrency
+      ? includedSubtotalPayment
+      : (convertedIncludedDisplay !== null ? convertedIncludedDisplay : includedSubtotalPayment);
+
   return {
     items: validatedItems,
     pricing: {
       baseSubtotalINR: totalBaseINR,
+      includedSubtotalINR,
       discountINR,
       shippingINR,
-      shippingChargeType: hasTrustedSgOverride ? "SHIPGLOBAL_LIVE" : shippingCalc.chargeType,
+      shippingChargeType: isBusinessShippingIncluded
+        ? "BUSINESS_COUNTRY_RATE"
+        : hasTrustedSgOverride
+        ? "SHIPGLOBAL_LIVE"
+        : shippingCalc.chargeType,
+      shippingIncludedInSubtotal: isBusinessShippingIncluded,
+      deliveryDisplayLabel: isBusinessShippingIncluded ? (shippingPricingSnapshot?.deliveryLabel || "FREE") : (shippingINR > 0 ? null : "FREE"),
+      deliveryDisplaySubLabel: isBusinessShippingIncluded ? (shippingPricingSnapshot?.deliverySubLabel || "Shipping Included") : null,
+      shippingPricingSnapshot: shippingPricingSnapshot || null,
       shippingExplanation: hasTrustedSgOverride ? "" : (shippingCalc.explanation || ""),
       taxINR,
       grandTotalINR,
       subtotal: subtotalPayment,
+      includedSubtotal: includedSubtotalPayment,
+      includedSubtotalDisplay,
       discount: discountPayment,
       shipping: shippingPayment,
       tax: taxPayment,
@@ -433,15 +434,144 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null, shipp
 }
 
 /**
- * Validate and resolve trusted ShipGlobal shipping rate server-side (never trusting client prices).
+ * Validate and resolve trusted shipping rate server-side (Business Country Pricing Engine or explicit ShipGlobal rate).
  */
 async function resolveShipGlobalShippingForPayload(payload) {
   const sm = payload?.shippingMethod;
   const service = String(sm?.shipglobalService || (sm?.provider === "SHIPGLOBAL" ? sm?.name : "") || "").trim();
-  if (!service) return { shippingOverrideINR: null, shipglobalMeta: null, resolvedShippingMethod: null };
-
-  const countryIsoCode2 = String(payload?.shippingAddress?.countryCode || payload?.customer?.countryCode || "").trim().toUpperCase();
+  const countryIsoCode2 = String(payload?.shippingAddress?.countryCode || payload?.customer?.countryCode || payload?.countryCode || "").trim().toUpperCase();
   const postcode = String(payload?.shippingAddress?.postalCode || payload?.shippingAddress?.postcode || "").trim();
+
+  if (payload?.enforceBusinessShipping) {
+    const biz = await shipglobalControlService.calculateBusinessShipping({
+      items: payload.items || [],
+      countryCode: countryIsoCode2,
+      postcode,
+      currency: payload.currency || "INR",
+      requirePostcode: Boolean(payload.requirePostcode)
+    });
+
+    if (biz.blocked) {
+      const err = new Error(biz.message || "Shipping calculation blocked.");
+      err.code = biz.errorCode || "SHIPPING_CALCULATION_BLOCKED";
+      err.quotePending = Boolean(biz.quotePending);
+      err.incompleteProducts = biz.incompleteProducts || [];
+      err.httpStatus = 400;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const pendingMeta = shipglobalLifecycleService.getStatusMeta("PENDING");
+    const activeEnv = shipglobalService.getConfig().environment;
+    if (biz.useExistingDomesticWorkflow) {
+      const m = biz.metrics;
+      return {
+        shippingOverrideINR: null,
+        shippingPricingSnapshot: biz,
+        packageMetrics: {
+          actualWeightKg: m.actualWeightKg || 0.5,
+          totalWeightKg: m.billableWeightKg || m.packedWeightKg || 0.5,
+          packedWeightKg: m.packedWeightKg || 0,
+          volumetricWeightKg: m.volumetricWeightKg || 0,
+          dimensionsCm: m.dimensionsCm,
+          lengthCm: m.dimensionsCm.length,
+          breadthCm: m.dimensionsCm.breadth,
+          heightCm: m.dimensionsCm.height,
+          weightGroups: m.weightGroups,
+          weightRuleApplied: m.weightRuleApplied
+        },
+        shipglobalMeta: {
+          environment: activeEnv,
+          shippingType: "DOMESTIC",
+          selectedService: service || null,
+          carrier: sm?.carrier || null,
+          shippingAmountINR: 0,
+          actualWeightKg: m.actualWeightKg || 0,
+          packageWeightKg: m.billableWeightKg || m.packedWeightKg || 0,
+          volumetricWeightKg: m.volumetricWeightKg || 0,
+          dimensionsCm: m.dimensionsCm,
+          weightGroups: m.weightGroups,
+          pricingGroup: "DOMESTIC_WORKFLOW",
+          ratePerKgINR: 0,
+          countryIsoCode2,
+          postcode,
+          shipmentStatus: "PENDING",
+          shipmentStatusLabel: pendingMeta.label,
+          customerStatusDescription: pendingMeta.customerDescription,
+          labelStatus: "PENDING",
+          cancellationStatus: null,
+          cancellationResponse: null,
+          trackingNumber: null,
+          shipmentId: null,
+          labelUrl: null,
+          lastError: null,
+          lifecycle: { shippingValidatedAt: now },
+          statusHistory: [{ status: "PENDING", label: pendingMeta.label, rawProviderStatus: null, note: "Domestic shipping validated.", actor: "SYSTEM", timestamp: now }]
+        },
+        resolvedShippingMethod: null
+      };
+    }
+
+    const m = biz.metrics;
+    return {
+      shippingOverrideINR: biz.shippingINR,
+      shippingPricingSnapshot: biz,
+      packageMetrics: {
+        actualWeightKg: m.actualWeightKg,
+        totalWeightKg: m.billableWeightKg,
+        packedWeightKg: m.packedWeightKg,
+        volumetricWeightKg: m.volumetricWeightKg,
+        dimensionsCm: m.dimensionsCm,
+        lengthCm: m.dimensionsCm.length,
+        breadthCm: m.dimensionsCm.breadth,
+        heightCm: m.dimensionsCm.height,
+        weightGroups: m.weightGroups,
+        weightRuleApplied: m.weightRuleApplied
+      },
+      shipglobalMeta: {
+        environment: activeEnv,
+        shippingType: biz.shippingType,
+        selectedService: service || null,
+        carrier: "ShipGlobal Managed",
+        shippingAmountINR: biz.shippingINR,
+        actualWeightKg: m.actualWeightKg,
+        packageWeightKg: m.billableWeightKg,
+        volumetricWeightKg: m.volumetricWeightKg,
+        dimensionsCm: m.dimensionsCm,
+        weightGroups: m.weightGroups,
+        pricingGroup: biz.pricingGroup,
+        ratePerKgINR: biz.ratePerKgINR,
+        rateSource: biz.rateSource,
+        countryIsoCode2,
+        postcode,
+        shipmentStatus: "PENDING",
+        shipmentStatusLabel: pendingMeta.label,
+        customerStatusDescription: pendingMeta.customerDescription,
+        labelStatus: "PENDING",
+        cancellationStatus: null,
+        cancellationResponse: null,
+        trackingNumber: null,
+        shipmentId: null,
+        labelUrl: null,
+        lastError: null,
+        lifecycle: { shippingValidatedAt: now },
+        statusHistory: [{ status: "PENDING", label: pendingMeta.label, rawProviderStatus: null, note: "International country pricing snapshot locked.", actor: "SYSTEM", timestamp: now }]
+      },
+      resolvedShippingMethod: {
+        id: "drmedex-business-shipping-included",
+        provider: "BUSINESS_SHIPPING",
+        name: "Shipping Included",
+        carrier: "ShipGlobal Managed",
+        shipglobalService: service || "",
+        estimatedDays: "5–12 Business Days",
+        trackingNumber: "",
+        trackingUrl: ""
+      }
+    };
+  }
+
+  if (!service) return { shippingOverrideINR: null, shippingPricingSnapshot: null, shipglobalMeta: null, resolvedShippingMethod: null };
+
   if (!countryIsoCode2 || !postcode) {
     throw new Error("Destination country and postcode are required for the selected ShipGlobal shipping service.");
   }
@@ -486,6 +616,8 @@ async function resolveShipGlobalShippingForPayload(payload) {
   const resolvedServiceName = matchedSvc?.service || service;
   const carrier = matchedSvc?.courierName || sm?.carrier || resolvedServiceName;
   const estimatedDays = matchedSvc?.estimatedDays || sm?.estimatedDays || "5–10 Business Days";
+  const nowLegacy = new Date().toISOString();
+  const pendingMeta = shipglobalLifecycleService.getStatusMeta("PENDING");
 
   return {
     shippingOverrideINR: amountINR,
@@ -501,12 +633,18 @@ async function resolveShipGlobalShippingForPayload(payload) {
       dimensionsCm: { length: metrics.lengthCm, width: metrics.breadthCm, height: metrics.heightCm },
       countryIsoCode2,
       postcode,
-      shipmentStatus: "NOT_DISPATCHED",
+      shipmentStatus: "PENDING",
+      shipmentStatusLabel: pendingMeta.label,
+      customerStatusDescription: pendingMeta.customerDescription,
+      labelStatus: "PENDING",
       cancellationStatus: null,
+      cancellationResponse: null,
       trackingNumber: null,
       shipmentId: null,
       labelUrl: null,
-      lastError: null
+      lastError: null,
+      lifecycle: { shippingValidatedAt: nowLegacy },
+      statusHistory: [{ status: "PENDING", label: pendingMeta.label, rawProviderStatus: null, note: "Carrier rate snapshot saved.", actor: "SYSTEM", timestamp: nowLegacy }]
     },
     resolvedShippingMethod: {
       id: sm?.id || `shipglobal-${resolvedServiceName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
@@ -537,7 +675,12 @@ async function createPendingOrder(payload) {
   await currencyService.syncLiveRates().catch(() => {});
   const shippingConfig = await getDeliveryChargeConfig();
   const sgResolved = await resolveShipGlobalShippingForPayload(payload);
-  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig, sgResolved.shippingOverrideINR);
+  const { items, pricing } = validateAndCalculateOrder(
+    payload,
+    shippingConfig,
+    sgResolved.shippingOverrideINR,
+    sgResolved.shippingPricingSnapshot
+  );
 
   const orderNumber = generateOrderNumber();
   const nowMs = Date.now();
@@ -745,7 +888,12 @@ async function createOrRetrieveCheckoutSession(payload) {
   // Validate stock & calculate trusted server-side pricing
   const shippingConfig = await getDeliveryChargeConfig();
   const sgResolved = await resolveShipGlobalShippingForPayload(payload);
-  const { items, pricing } = validateAndCalculateOrder(payload, shippingConfig, sgResolved.shippingOverrideINR);
+  const { items, pricing } = validateAndCalculateOrder(
+    payload,
+    shippingConfig,
+    sgResolved.shippingOverrideINR,
+    sgResolved.shippingPricingSnapshot
+  );
   const cleanSessionId = payload.checkoutSessionId ? String(payload.checkoutSessionId).trim() : null;
   const refreshExpired = Boolean(payload.refreshExpired);
 
@@ -1006,9 +1154,32 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
     order.stockDeductedAt = now;
   }
 
-  // 4. Initialize notification tracking
+  // 4. Initialize notification tracking & normalized ShipGlobal lifecycle state
   if (!order.notifications) {
     order.notifications = {};
+  }
+  const shipCountryCode = String(order.shippingAddress?.countryCode || order.customer?.countryCode || "IN").toUpperCase();
+  if (!order.shipglobal && shipCountryCode !== "IN") {
+    order.shipglobal = {
+      environment: shipglobalService.getConfig().environment,
+      shippingType: "INTERNATIONAL",
+      countryIsoCode2: shipCountryCode,
+      postcode: String(order.shippingAddress?.postalCode || "").trim(),
+      labelStatus: "PENDING"
+    };
+  }
+  if (order.shipglobal) {
+    if (!order.shipglobal.lifecycle) order.shipglobal.lifecycle = {};
+    order.shipglobal.lifecycle.orderPlacedAt = order.shipglobal.lifecycle.orderPlacedAt || order.createdAt || now;
+    order.shipglobal.lifecycle.paymentVerifiedAt = now;
+    if (!order.shipglobal.trackingNumber) {
+      shipglobalLifecycleService.applyShipmentStatusTransition(order, "AWAITING_SHIPMENT_CREATION", {
+        rawProviderStatus: "PAYMENT_VERIFIED",
+        note: `Payment verified via ${provider}; queued for ShipGlobal booking.`,
+        actor: "PAYMENT_GATEWAY",
+        timestamp: now
+      });
+    }
   }
 
   // 5. Persist to MongoDB
@@ -1035,15 +1206,20 @@ async function markOrderAsPaid({ orderNumber, paypalOrderId, paypalCaptureId, pa
   // Trigger payment confirmed push notification asynchronously
   notificationService.sendOrderNotification(order, "confirmed").catch(() => {});
 
-  // Automatically initialize ShipGlobal shipment on real paid orders (never on test runs, idempotency-guarded)
-  if (
+  // Automatically initialize ShipGlobal shipment on real paid international orders (never on unpaid/COD test orders)
+  const shouldAutoBook =
     !order.isTest &&
+    !isCodTestOrder(order) &&
+    order.payment?.status === "PAID" &&
     process.env.NODE_ENV !== "test" &&
-    (order.shippingMethod?.provider === "SHIPGLOBAL" || order.shipglobal?.selectedService) &&
-    !order.shipglobal?.trackingNumber
-  ) {
-    createShipGlobalShipmentAdmin(orderNumber, "PAYMENT_GATEWAY").catch((sgErr) => {
-      console.warn(`[OrderService] Deferred ShipGlobal creation for #${orderNumber}:`, sgErr.message);
+    (order.shipglobal?.shippingType === "INTERNATIONAL" ||
+      order.shippingMethod?.provider === "SHIPGLOBAL" ||
+      Boolean(order.shipglobal?.selectedService)) &&
+    !order.shipglobal?.trackingNumber;
+
+  if (shouldAutoBook) {
+    createShipGlobalShipmentAdmin(orderNumber, "AUTO_PAYMENT_GATEWAY").catch((sgErr) => {
+      console.warn(`[OrderService] Deferred ShipGlobal auto-creation for #${orderNumber}:`, sgErr.message);
     });
   }
 
@@ -2180,18 +2356,21 @@ async function upsertCustomerProfile(updates = {}) {
 }
 
 async function persistOrderUpdate(order) {
+  const { _id, ...safeOrder } = order || {};
   try {
     const client = await getClient();
     const db = client.db(process.env.MONGODB_DB || "drmedex");
     await db.collection(ORDERS_COLLECTION).updateOne(
-      { orderNumber: order.orderNumber },
-      { $set: order },
+      { orderNumber: safeOrder.orderNumber },
+      { $set: safeOrder },
       { upsert: true }
     );
-  } catch (err) {}
-  const idx = store.getOrders().findIndex((o) => o.orderNumber === order.orderNumber);
-  if (idx !== -1) store.getOrders()[idx] = order;
-  return order;
+  } catch (err) {
+    console.warn(`[OrderService] persistOrderUpdate MongoDB warning for ${safeOrder.orderNumber}:`, err.message);
+  }
+  const idx = store.getOrders().findIndex((o) => o.orderNumber === safeOrder.orderNumber);
+  if (idx !== -1) store.getOrders()[idx] = safeOrder;
+  return safeOrder;
 }
 
 function isCodTestOrder(order) {
@@ -2227,37 +2406,211 @@ async function createShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin", o
     err.errorCode = "SHIPGLOBAL_PAYMENT_REQUIRED";
     throw err;
   }
-  if (order.shipglobal?.trackingNumber && !overrides.force) {
-    return { order, result: { trackingNumber: order.shipglobal.trackingNumber, shipmentId: order.shipglobal.shipmentId, duplicatePrevented: true } };
-  }
   const now = new Date().toISOString();
   const sgOptions = getShipGlobalOptionsForOrder(order);
+  const targetEnv = sgOptions.configOverrides?.environment || shipglobalService.getConfig().environment;
+
+  // Duplicate booking prevention + recovery reconciliation when prior outcome was uncertain
+  if (order.shipglobal?.trackingNumber && !overrides.force) {
+    shipglobalLifecycleService.applyShipmentStatusTransition(
+      order,
+      shipglobalLifecycleService.normalizeLegacyStatus(order.shipglobal.shipmentStatus, order) === "AWAITING_SHIPMENT_CREATION"
+        ? "BOOKED"
+        : order.shipglobal.shipmentStatus,
+      { actor: adminUser, timestamp: now }
+    );
+    return {
+      order,
+      result: {
+        trackingNumber: order.shipglobal.trackingNumber,
+        shipmentId: order.shipglobal.shipmentId,
+        duplicatePrevented: true
+      }
+    };
+  }
+
+  if (order.shipglobal?.creationUncertain && !overrides.force) {
+    const existingRef = shipglobalService.hasCreatedOrderRef(order.orderNumber, targetEnv);
+    order.shipglobal.lastReconcileCheckAt = now;
+    if (existingRef && existingRef.trackingNumber) {
+      order.shipglobal.trackingNumber = existingRef.trackingNumber;
+      order.shipglobal.shipmentId = existingRef.shipmentId || order.shipglobal.shipmentId || null;
+      order.shipglobal.creationUncertain = false;
+      order.shipglobal.lastError = null;
+      order.shipglobal.lastErrorCode = null;
+      order.shipglobal.labelStatus = order.shipglobal.labelUrl ? "GENERATED" : "PENDING";
+      shipglobalLifecycleService.applyShipmentStatusTransition(order, "BOOKED", {
+        rawProviderStatus: "BOOKED_RECONCILED",
+        note: `Reconciled uncertain timeout against existing ShipGlobal reference (${existingRef.trackingNumber}).`,
+        actor: adminUser,
+        timestamp: now,
+        alwaysAppendHistory: true
+      });
+      await persistOrderUpdate(order);
+      return { order, result: { ...existingRef, reconciledFromUncertain: true, duplicatePrevented: true } };
+    }
+  }
+
+  const effectiveOverrides = { ...(overrides || {}) };
   try {
-    const sgRes = await shipglobalService.addOrder(order, overrides, sgOptions);
+    const currentService = String(
+      effectiveOverrides.service || order.shipglobal?.selectedService || order.shippingMethod?.shipglobalService || ""
+    ).trim();
+    if (!currentService) {
+      const addr = order.shippingAddress || {};
+      const weightKg = Number(
+        effectiveOverrides.packageWeightKg ??
+          order.shipglobal?.packageWeightKg ??
+          order.packageMetrics?.totalWeightKg ??
+          0
+      );
+      if (!weightKg || weightKg <= 0) {
+        order.shipglobal = {
+          ...(order.shipglobal || {}),
+          needsAdminReview: true,
+          lastError: "Product weight is missing; Admin must configure weight or pass packageWeightKg before booking.",
+          lastErrorCode: "NEEDS_ADMIN_REVIEW",
+          updatedAt: now
+        };
+        shipglobalLifecycleService.applyShipmentStatusTransition(order, "SHIPMENT_CREATION_FAILED", {
+          rawProviderStatus: "MISSING_WEIGHT",
+          note: order.shipglobal.lastError,
+          actor: adminUser,
+          timestamp: now,
+          alwaysAppendHistory: true
+        });
+        await persistOrderUpdate(order);
+        const err = new Error("Package weight is missing for this order. Marked as Shipment Creation Failed (Needs Admin Review).");
+        err.httpStatus = 400;
+        err.errorCode = "NEEDS_ADMIN_REVIEW";
+        throw err;
+      }
+      const countryIsoCode2 = String(addr.countryCode || order.customer?.countryCode || "").trim().toUpperCase();
+      const postcode = String(addr.postalCode || "").trim();
+      if (!countryIsoCode2 || !postcode) {
+        order.shipglobal = {
+          ...(order.shipglobal || {}),
+          needsAdminReview: true,
+          lastError: "Destination country or postcode missing; Needs Admin Review.",
+          lastErrorCode: "NEEDS_ADMIN_REVIEW",
+          updatedAt: now
+        };
+        shipglobalLifecycleService.applyShipmentStatusTransition(order, "SHIPMENT_CREATION_FAILED", {
+          rawProviderStatus: "MISSING_ADDRESS",
+          note: order.shipglobal.lastError,
+          actor: adminUser,
+          timestamp: now,
+          alwaysAppendHistory: true
+        });
+        await persistOrderUpdate(order);
+        const err = new Error("Destination country and postcode are required to book a ShipGlobal shipment.");
+        err.httpStatus = 400;
+        err.errorCode = "NEEDS_ADMIN_REVIEW";
+        throw err;
+      }
+      const ratesRes = await shipglobalService.calculateRates(
+        { packageWeightKg: weightKg, countryIsoCode2, postcode },
+        sgOptions
+      );
+      const bestSvc = (ratesRes.services || []).slice().sort((a, b) => Number(a.amount || 0) - Number(b.amount || 0))[0];
+      if (!bestSvc?.service) {
+        throw new Error("No ShipGlobal carrier services available for this destination; select or specify a service manually.");
+      }
+      effectiveOverrides.service = bestSvc.service;
+      order.shipglobal = {
+        ...(order.shipglobal || {}),
+        carrier: bestSvc.courierName || bestSvc.service,
+        selectedService: bestSvc.service
+      };
+    }
+
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      creationAttemptCount: Number(order.shipglobal?.creationAttemptCount || 0) + 1,
+      lastAttemptAt: now
+    };
+
+    const sgRes = await shipglobalService.addOrder(order, effectiveOverrides, sgOptions);
     order.shipglobal = {
       ...(order.shipglobal || {}),
       environment: isCodTestOrder(order) ? "sandbox" : sgRes.environment,
       isTestShipment: isCodTestOrder(order),
+      needsAdminReview: false,
+      creationUncertain: false,
       selectedService: sgRes.service,
       shipmentId: sgRes.shipmentId,
       trackingNumber: sgRes.trackingNumber,
-      shipmentStatus: "CREATED",
+      estimatedDelivery: sgRes.estimatedDelivery || order.shipglobal?.estimatedDelivery || null,
+      labelStatus: order.shipglobal?.labelUrl ? "GENERATED" : "PENDING",
+      lastSuccessOperation: "addOrder",
+      lastSuccessAt: now,
       lastError: null,
+      lastErrorCode: null,
       updatedAt: now
     };
+    shipglobalLifecycleService.applyShipmentStatusTransition(order, "BOOKED", {
+      rawProviderStatus: "BOOKED",
+      note: `Booked in ${order.shipglobal.environment} via ${sgRes.service} (Tracking: ${sgRes.trackingNumber || "pending"})`,
+      actor: adminUser,
+      timestamp: now,
+      alwaysAppendHistory: true
+    });
     if (sgRes.trackingNumber) {
-      order.shippingMethod = { ...(order.shippingMethod || {}), trackingNumber: sgRes.trackingNumber };
+      order.shippingMethod = {
+        ...(order.shippingMethod || {}),
+        shipglobalService: sgRes.service,
+        trackingNumber: sgRes.trackingNumber
+      };
     }
     order.updatedAt = now;
     if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
-    order.auditLogs.unshift({ action: "SHIPGLOBAL_CREATE_SHIPMENT", adminUser, note: `Env: ${order.shipglobal.environment} | Tracking: ${sgRes.trackingNumber || "pending"}`, timestamp: now });
+    order.auditLogs.unshift({
+      action: effectiveOverrides.isRetry ? "SHIPGLOBAL_RETRY_SHIPMENT" : "SHIPGLOBAL_CREATE_SHIPMENT",
+      adminUser,
+      note: `Env: ${order.shipglobal.environment} | Service: ${sgRes.service} | Tracking: ${sgRes.trackingNumber || "pending"}`,
+      timestamp: now
+    });
     await persistOrderUpdate(order);
     return { order, result: sgRes };
   } catch (err) {
-    order.shipglobal = { ...(order.shipglobal || {}), lastError: err.message, lastErrorCode: err.errorCode || "SHIPGLOBAL_ERROR", updatedAt: now };
+    const isUncertain = Boolean(
+      err.isTimeout ||
+        err.errorCode === "TIMEOUT" ||
+        err.errorCode === "NETWORK_ERROR" ||
+        err.errorCode === "EMPTY_API_RESPONSE" ||
+        err.errorCode === "INVALID_API_RESPONSE" ||
+        [502, 504].includes(Number(err.httpStatus))
+    );
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      creationAttemptCount: Number(order.shipglobal?.creationAttemptCount || 0) + (order.shipglobal?.lastAttemptAt === now ? 0 : 1),
+      lastAttemptAt: now,
+      creationUncertain: isUncertain,
+      lastError: err.message,
+      lastErrorCode: err.errorCode || "SHIPGLOBAL_ERROR",
+      updatedAt: now
+    };
+    if (!order.shipglobal?.trackingNumber) {
+      shipglobalLifecycleService.applyShipmentStatusTransition(order, "SHIPMENT_CREATION_FAILED", {
+        rawProviderStatus: err.errorCode || "SHIPGLOBAL_ERROR",
+        note: isUncertain
+          ? `Uncertain booking timeout/network error: ${err.message}. Check before retrying.`
+          : err.message,
+        actor: adminUser,
+        timestamp: now,
+        alwaysAppendHistory: true
+      });
+    }
     await persistOrderUpdate(order);
     throw err;
   }
+}
+
+async function retryShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin", overrides = {}) {
+  return createShipGlobalShipmentAdmin(orderNumber, adminUser, {
+    ...(overrides || {}),
+    isRetry: true
+  });
 }
 
 async function getShipGlobalLabelAdmin(orderNumber, adminUser = "Admin") {
@@ -2272,36 +2625,304 @@ async function getShipGlobalLabelAdmin(orderNumber, adminUser = "Admin") {
   const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
   if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
   const now = new Date().toISOString();
-  const labelRes = await shipglobalService.getLabel(tracking, getShipGlobalOptionsForOrder(order));
-  order.shipglobal = {
-    ...(order.shipglobal || {}),
-    labelUrl: labelRes.labelUrl || order.shipglobal?.labelUrl || null,
-    lastError: null,
-    updatedAt: now
-  };
-  order.updatedAt = now;
-  await persistOrderUpdate(order);
-  return { order, label: labelRes };
+  try {
+    const labelRes = await shipglobalService.getLabel(tracking, getShipGlobalOptionsForOrder(order));
+    if (!labelRes.available || (!labelRes.labelUrl && !labelRes.labelBase64)) {
+      order.shipglobal = {
+        ...(order.shipglobal || {}),
+        labelStatus: "UNAVAILABLE",
+        labelLastFetchedAt: now,
+        labelError: "Carrier did not return a downloadable shipping label yet. Please retry shortly.",
+        updatedAt: now
+      };
+      await persistOrderUpdate(order);
+      const err = new Error(order.shipglobal.labelError);
+      err.httpStatus = 502;
+      err.errorCode = "LABEL_UNAVAILABLE";
+      throw err;
+    }
+
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      labelStatus: "GENERATED",
+      labelUrl: labelRes.labelUrl || order.shipglobal?.labelUrl || null,
+      labelLastFetchedAt: now,
+      labelError: null,
+      lastSuccessOperation: "getLabel",
+      lastSuccessAt: now,
+      lastError: null,
+      updatedAt: now
+    };
+    const currentNorm = shipglobalLifecycleService.normalizeLegacyStatus(order.shipglobal.shipmentStatus, order);
+    if (currentNorm === "BOOKED" || currentNorm === "AWAITING_SHIPMENT_CREATION") {
+      shipglobalLifecycleService.applyShipmentStatusTransition(order, "LABEL_GENERATED", {
+        rawProviderStatus: "LABEL_GENERATED",
+        note: `Shipping label fetched for tracking ${tracking}.`,
+        actor: adminUser,
+        timestamp: now
+      });
+    }
+    order.updatedAt = now;
+    await persistOrderUpdate(order);
+    return { order, label: labelRes };
+  } catch (err) {
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      labelStatus: order.shipglobal?.labelUrl ? "REFRESH_FAILED" : "UNAVAILABLE",
+      labelLastFetchedAt: now,
+      labelError: err.message,
+      lastError: err.message,
+      lastErrorCode: err.errorCode || "LABEL_ERROR",
+      updatedAt: now
+    };
+    await persistOrderUpdate(order);
+    throw err;
+  }
 }
 
-async function refreshShipGlobalTracking(orderNumber, { forceRefresh = false } = {}) {
+async function downloadShipGlobalLabelAdmin(orderNumber, adminUser = "Admin", { refresh = false } = {}) {
+  let order = await getOrder(orderNumber);
+  if (!order) throw new Error(`Order #${orderNumber} not found.`);
+  if (!isOrderEligibleForShipGlobal(order)) {
+    const err = new Error(`Order #${orderNumber} is not eligible for label download.`);
+    err.httpStatus = 400;
+    err.errorCode = "SHIPGLOBAL_PAYMENT_REQUIRED";
+    throw err;
+  }
+
+  let labelUrl = order.shipglobal?.labelUrl || null;
+  let labelBase64 = null;
+  if (refresh || !labelUrl) {
+    const fetched = await getShipGlobalLabelAdmin(orderNumber, adminUser);
+    order = fetched.order;
+    labelUrl = fetched.label?.labelUrl || order.shipglobal?.labelUrl || null;
+    labelBase64 = fetched.label?.labelBase64 || null;
+  }
+
+  const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber || orderNumber;
+  const filename = `drmedex-label-${order.orderNumber}-${tracking}.pdf`;
+
+  if (labelBase64) {
+    return {
+      mode: "buffer",
+      buffer: Buffer.from(labelBase64, "base64"),
+      contentType: "application/pdf",
+      filename,
+      labelUrl
+    };
+  }
+
+  if (labelUrl && /^https:\/\/[^/]*shipglobal[^/]*\//i.test(labelUrl)) {
+    try {
+      const resp = await fetch(labelUrl, { signal: AbortSignal.timeout(10000) });
+      if (resp.ok) {
+        const arrBuf = await resp.arrayBuffer();
+        const ct = resp.headers.get("content-type") || "application/pdf";
+        if (arrBuf.byteLength > 0 && /pdf|octet-stream/i.test(ct)) {
+          return {
+            mode: "buffer",
+            buffer: Buffer.from(arrBuf),
+            contentType: ct,
+            filename,
+            labelUrl
+          };
+        }
+      } else if (resp.status === 403 || resp.status === 404 || resp.status === 410) {
+        // Expired URL detected — automatically fetch a fresh label once before falling back
+        const refreshed = await getShipGlobalLabelAdmin(orderNumber, adminUser);
+        labelUrl = refreshed.label?.labelUrl || labelUrl;
+      }
+    } catch {
+      // Fallback safely to verified HTTPS URL
+    }
+  }
+
+  return {
+    mode: "redirect",
+    labelUrl,
+    filename,
+    orderNumber: order.orderNumber,
+    tracking
+  };
+}
+
+async function refreshShipGlobalTracking(orderNumber, { forceRefresh = false, minIntervalMs = 0, actor = "SYSTEM" } = {}) {
   const order = await getOrder(orderNumber);
   if (!order) throw new Error(`Order #${orderNumber} not found.`);
   const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
   if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
+
+  const currentNorm = shipglobalLifecycleService.normalizeLegacyStatus(order.shipglobal?.shipmentStatus, order);
+  if (!forceRefresh && shipglobalLifecycleService.TERMINAL_SHIPMENT_STATUSES.has(currentNorm)) {
+    return {
+      order,
+      tracking: {
+        success: true,
+        tracking,
+        shipmentStatus: currentNorm,
+        events: order.shipglobal?.trackingHistory || [],
+        lastTrackingUpdate: order.shipglobal?.lastTrackingUpdate || null,
+        skippedTerminal: true
+      }
+    };
+  }
+
+  if (!forceRefresh && minIntervalMs > 0 && order.shipglobal?.lastTrackingAttemptAt) {
+    const elapsed = Date.now() - Date.parse(order.shipglobal.lastTrackingAttemptAt);
+    if (Number.isFinite(elapsed) && elapsed < minIntervalMs) {
+      return {
+        order,
+        tracking: {
+          success: true,
+          tracking,
+          shipmentStatus: currentNorm,
+          events: order.shipglobal?.trackingHistory || [],
+          lastTrackingUpdate: order.shipglobal?.lastTrackingUpdate || null,
+          skippedCooldown: true
+        }
+      };
+    }
+  }
+
   const now = new Date().toISOString();
-  const trackRes = await shipglobalService.trackShipment(tracking, { forceRefresh, ...getShipGlobalOptionsForOrder(order) });
   order.shipglobal = {
     ...(order.shipglobal || {}),
-    shipmentStatus: trackRes.shipmentStatus,
-    trackingHistory: trackRes.events || [],
-    lastTrackingUpdate: trackRes.lastTrackingUpdate || now,
-    lastError: null,
-    updatedAt: now
+    lastTrackingAttemptAt: now,
+    trackingCheckCount: Number(order.shipglobal?.trackingCheckCount || 0) + 1
   };
-  order.updatedAt = now;
-  await persistOrderUpdate(order);
-  return { order, tracking: trackRes };
+
+  try {
+    const trackRes = await shipglobalService.trackShipment(tracking, { forceRefresh, ...getShipGlobalOptionsForOrder(order) });
+    const rawProviderStatus = String(trackRes.shipmentStatus || "").trim();
+    const mappedStatus = shipglobalLifecycleService.mapProviderStatusToNormalized(rawProviderStatus) || currentNorm;
+    const events = Array.isArray(trackRes.events) ? trackRes.events : [];
+
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      rawProviderStatus,
+      trackingHistory: events,
+      latestTrackingEvent: events[0] || order.shipglobal?.latestTrackingEvent || null,
+      estimatedDelivery: trackRes.estimatedDelivery || order.shipglobal?.estimatedDelivery || null,
+      lastTrackingUpdate: trackRes.lastTrackingUpdate || now,
+      lastSuccessfulTrackingAt: now,
+      lastTrackingError: null,
+      lastSuccessOperation: "tracking",
+      lastSuccessAt: now,
+      lastError: null,
+      updatedAt: now
+    };
+    const transitionResult = shipglobalLifecycleService.applyShipmentStatusTransition(order, mappedStatus, {
+      rawProviderStatus,
+      note: events[0]?.details || `Provider tracking status: ${rawProviderStatus}`,
+      actor,
+      timestamp: now
+    });
+    if (mappedStatus === "DELIVERED" && transitionResult.transitioned) {
+      order.orderStatus = "DELIVERED";
+      order.status = "DELIVERED";
+      order.fulfillmentStatus = "FULFILLED";
+    }
+    order.updatedAt = now;
+    await persistOrderUpdate(order);
+    return {
+      order,
+      tracking: {
+        ...trackRes,
+        rawProviderStatus,
+        shipmentStatus: order.shipglobal.shipmentStatus,
+        shipmentStatusLabel: order.shipglobal.shipmentStatusLabel
+      }
+    };
+  } catch (err) {
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      lastFailedTrackingAt: now,
+      lastTrackingError: err.message,
+      lastError: err.message,
+      lastErrorCode: err.errorCode || "TRACKING_ERROR",
+      updatedAt: now
+    };
+    await persistOrderUpdate(order);
+    throw err;
+  }
+}
+
+async function runScheduledTrackingSync({ maxOrders = 25, minIntervalMs = 15 * 60 * 1000, force = false } = {}) {
+  const avail = shipglobalControlService.getEffectiveApiAvailability("tracking");
+  if (!avail.effectivelyAvailable) {
+    return {
+      success: true,
+      skipped: true,
+      reason: avail.blockReason || "ShipGlobal Tracking API is disabled or unconfigured.",
+      checked: 0,
+      updated: 0,
+      failed: 0,
+      skippedTerminal: 0,
+      skippedCooldown: 0,
+      details: []
+    };
+  }
+
+  const { orders } = await getAllOrdersAdmin({ limit: 300, page: 1 });
+  const summary = {
+    success: true,
+    skipped: false,
+    environment: avail.environment,
+    checked: 0,
+    updated: 0,
+    failed: 0,
+    skippedTerminal: 0,
+    skippedCooldown: 0,
+    details: [],
+    executedAt: new Date().toISOString()
+  };
+
+  for (const o of orders || []) {
+    if (summary.checked >= maxOrders) break;
+    const tracking = o.shipglobal?.trackingNumber || o.shippingMethod?.trackingNumber;
+    if (!tracking) continue;
+
+    // Sandbox test orders are only polled when active environment is sandbox
+    if (isCodTestOrder(o) && avail.environment !== "sandbox") continue;
+
+    const currentNorm = shipglobalLifecycleService.normalizeLegacyStatus(o.shipglobal?.shipmentStatus, o);
+    if (shipglobalLifecycleService.TERMINAL_SHIPMENT_STATUSES.has(currentNorm)) {
+      summary.skippedTerminal++;
+      continue;
+    }
+
+    if (!force && o.shipglobal?.lastTrackingAttemptAt) {
+      const elapsed = Date.now() - Date.parse(o.shipglobal.lastTrackingAttemptAt);
+      if (Number.isFinite(elapsed) && elapsed < minIntervalMs) {
+        summary.skippedCooldown++;
+        continue;
+      }
+    }
+
+    summary.checked++;
+    try {
+      const r = await refreshShipGlobalTracking(o.orderNumber, {
+        forceRefresh: true,
+        actor: "TRACKING_SCHEDULER"
+      });
+      summary.updated++;
+      summary.details.push({
+        orderNumber: o.orderNumber,
+        tracking,
+        status: r.order.shipglobal?.shipmentStatus,
+        events: r.tracking?.events?.length || 0
+      });
+    } catch (err) {
+      summary.failed++;
+      summary.details.push({
+        orderNumber: o.orderNumber,
+        tracking,
+        error: err.message
+      });
+    }
+  }
+
+  return summary;
 }
 
 async function cancelShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin") {
@@ -2309,20 +2930,90 @@ async function cancelShipGlobalShipmentAdmin(orderNumber, adminUser = "Admin") {
   if (!order) throw new Error(`Order #${orderNumber} not found.`);
   const tracking = order.shipglobal?.trackingNumber || order.shippingMethod?.trackingNumber;
   if (!tracking) throw new Error("No ShipGlobal tracking number is assigned to this order yet.");
+
+  const currentNorm = shipglobalLifecycleService.normalizeLegacyStatus(order.shipglobal?.shipmentStatus, order);
+  if (order.shipglobal?.cancellationStatus === "CANCELLED" || currentNorm === "CANCELLED") {
+    return {
+      order,
+      cancellation: {
+        success: true,
+        tracking,
+        cancellationStatus: "CANCELLED",
+        duplicatePrevented: true,
+        message: "Shipment cancellation was already processed for this tracking number."
+      }
+    };
+  }
+
   const now = new Date().toISOString();
-  const cancelRes = await shipglobalService.cancelOrder(tracking, getShipGlobalOptionsForOrder(order));
   order.shipglobal = {
     ...(order.shipglobal || {}),
-    cancellationStatus: "CANCELLED",
-    shipmentStatus: "CANCELLED",
-    lastError: null,
+    cancellationStatus: "CANCELLATION_REQUESTED",
     updatedAt: now
   };
-  order.updatedAt = now;
-  if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
-  order.auditLogs.unshift({ action: "SHIPGLOBAL_CANCEL_SHIPMENT", adminUser, note: `Cancelled tracking ${tracking}`, timestamp: now });
-  await persistOrderUpdate(order);
-  return { order, cancellation: cancelRes };
+  shipglobalLifecycleService.applyShipmentStatusTransition(order, "CANCELLATION_REQUESTED", {
+    rawProviderStatus: "CANCELLATION_REQUESTED",
+    note: `Shipment cancellation requested for tracking ${tracking}.`,
+    actor: adminUser,
+    timestamp: now
+  });
+
+  try {
+    const cancelRes = await shipglobalService.cancelOrder(tracking, getShipGlobalOptionsForOrder(order));
+    const finishedAt = new Date().toISOString();
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      cancellationStatus: "CANCELLED",
+      cancellationResponse: cancelRes.message || "ShipGlobal shipment cancelled successfully.",
+      cancelledAt: cancelRes.cancelledAt || finishedAt,
+      lastSuccessOperation: "cancelOrder",
+      lastSuccessAt: finishedAt,
+      lastError: null,
+      updatedAt: finishedAt
+    };
+    shipglobalLifecycleService.applyShipmentStatusTransition(order, "CANCELLED", {
+      rawProviderStatus: "CANCELLED",
+      note: order.shipglobal.cancellationResponse,
+      actor: adminUser,
+      timestamp: finishedAt,
+      alwaysAppendHistory: true
+    });
+    // Strictly preserve order.payment status and refund state — never auto-refund
+    order.updatedAt = finishedAt;
+    if (!Array.isArray(order.auditLogs)) order.auditLogs = [];
+    order.auditLogs.unshift({
+      action: "SHIPGLOBAL_CANCEL_SHIPMENT",
+      adminUser,
+      note: `Cancelled tracking ${tracking} (payment status ${order.payment?.status || "N/A"} preserved separately)`,
+      timestamp: finishedAt
+    });
+    await persistOrderUpdate(order);
+    return { order, cancellation: cancelRes };
+  } catch (err) {
+    const failAt = new Date().toISOString();
+    order.shipglobal = {
+      ...(order.shipglobal || {}),
+      cancellationStatus: "CANCEL_REJECTED",
+      cancellationResponse: err.message,
+      lastError: err.message,
+      lastErrorCode: err.errorCode || "CANCEL_REJECTED",
+      updatedAt: failAt
+    };
+    shipglobalLifecycleService.applyShipmentStatusTransition(
+      order,
+      currentNorm === "CANCELLATION_REQUESTED" ? "BOOKED" : currentNorm,
+      {
+        rawProviderStatus: err.errorCode || "CANCEL_REJECTED",
+        note: `Cancellation rejected: ${err.message}`,
+        actor: adminUser,
+        timestamp: failAt,
+        forceTransition: true,
+        alwaysAppendHistory: true
+      }
+    );
+    await persistOrderUpdate(order);
+    throw err;
+  }
 }
 
 async function getShipmentsDashboardAdmin(filters = {}) {
@@ -2334,40 +3025,72 @@ async function getShipmentsDashboardAdmin(filters = {}) {
     domesticShipments: 0,
     internationalShipments: 0,
     pendingCreation: 0,
+    pendingBookings: 0,
+    failedBookings: 0,
+    labelsPending: 0,
     booked: 0,
     labelGenerated: 0,
     inTransit: 0,
     outForDelivery: 0,
     delivered: 0,
+    exceptions: 0,
     failedOrException: 0,
     cancelled: 0,
     awaitingTracking: 0
   };
 
+  const IN_TRANSIT_SET = new Set(["LABEL_GENERATED", "READY_FOR_DISPATCH", "PICKED_UP", "IN_TRANSIT", "CUSTOMS_PROCESSING", "OUT_FOR_DELIVERY"]);
+  const EXCEPTION_SET = new Set(["DELIVERY_EXCEPTION", "RETURN_TO_SENDER"]);
+
   const normalizedRows = list.map((o) => {
     const countryCode = String(o.shippingAddress?.countryCode || o.customer?.countryCode || "IN").toUpperCase();
     const shippingType = o.shipglobal?.shippingType || classifyShippingType(countryCode);
     const trackingNumber = o.shipglobal?.trackingNumber || o.shippingMethod?.trackingNumber || "";
-    const rawStatus = String(
+    const rawCandidate =
       o.shipglobal?.cancellationStatus === "CANCELLED"
         ? "CANCELLED"
-        : o.shipglobal?.shipmentStatus || (o.orderStatus === "CANCELLED" ? "CANCELLED" : o.orderStatus === "DELIVERED" ? "DELIVERED" : "NOT_DISPATCHED")
-    ).toUpperCase();
+        : o.shipglobal?.shipmentStatus ||
+          (o.orderStatus === "CANCELLED" ? "CANCELLED" : o.orderStatus === "DELIVERED" ? "DELIVERED" : "");
+    const normalizedStatus = shipglobalLifecycleService.normalizeLegacyStatus(rawCandidate, o);
+    const statusMeta = shipglobalLifecycleService.getStatusMeta(normalizedStatus);
+    const labelUrl = o.shipglobal?.labelUrl || null;
+    const labelStatus = o.shipglobal?.labelStatus || (labelUrl ? "GENERATED" : "PENDING");
 
     metrics.totalShipments++;
     if (shippingType === "DOMESTIC") metrics.domesticShipments++;
     else metrics.internationalShipments++;
 
-    if (rawStatus === "CANCELLED") metrics.cancelled++;
-    else if (/DELIVERED/.test(rawStatus)) metrics.delivered++;
-    else if (/OUT_FOR_DELIVERY/.test(rawStatus)) metrics.outForDelivery++;
-    else if (/TRANSIT|CUSTOMS|PICKED_UP/.test(rawStatus)) metrics.inTransit++;
-    else if (/FAIL|EXCEPTION/.test(rawStatus)) metrics.failedOrException++;
-    else if (trackingNumber) metrics.booked++;
-    else metrics.pendingCreation++;
+    if (normalizedStatus === "CANCELLED" || normalizedStatus === "CANCELLATION_REQUESTED") {
+      metrics.cancelled++;
+    } else if (normalizedStatus === "DELIVERED") {
+      metrics.delivered++;
+    } else if (normalizedStatus === "SHIPMENT_CREATION_FAILED") {
+      metrics.failedBookings++;
+      metrics.failedOrException++;
+    } else if (EXCEPTION_SET.has(normalizedStatus)) {
+      metrics.exceptions++;
+      metrics.failedOrException++;
+    } else if (normalizedStatus === "OUT_FOR_DELIVERY") {
+      metrics.outForDelivery++;
+      metrics.inTransit++;
+    } else if (IN_TRANSIT_SET.has(normalizedStatus)) {
+      metrics.inTransit++;
+    } else if (normalizedStatus === "BOOKED" || trackingNumber) {
+      metrics.booked++;
+    } else {
+      metrics.pendingCreation++;
+      metrics.pendingBookings++;
+    }
 
-    if (o.shipglobal?.labelUrl) metrics.labelGenerated++;
-    if (trackingNumber && !o.shipglobal?.lastTrackingUpdate && rawStatus !== "CANCELLED") metrics.awaitingTracking++;
+    if (labelUrl || labelStatus === "GENERATED") {
+      metrics.labelGenerated++;
+    } else if (trackingNumber && normalizedStatus !== "CANCELLED") {
+      metrics.labelsPending++;
+    }
+
+    if (trackingNumber && !o.shipglobal?.lastTrackingUpdate && !shipglobalLifecycleService.TERMINAL_SHIPMENT_STATUSES.has(normalizedStatus)) {
+      metrics.awaitingTracking++;
+    }
 
     return {
       orderNumber: o.orderNumber,
@@ -2379,17 +3102,42 @@ async function getShipmentsDashboardAdmin(filters = {}) {
       countryCode,
       city: o.shippingAddress?.city || "",
       postcode: o.shippingAddress?.postalCode || "",
-      carrier: o.shipglobal?.carrier || o.shippingMethod?.carrier || "Unassigned",
-      service: o.shipglobal?.selectedService || o.shippingMethod?.shipglobalService || o.shippingMethod?.name || "Standard",
+      itemsSummary: (o.items || []).map((it) => `${it.title} × ${it.quantity}`).join(", "),
+      itemProductIds: (o.items || []).map((it) => it.productId),
+      totalQuantity: (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 1), 0),
+      carrier: o.shipglobal?.carrier || o.shippingMethod?.carrier || "ShipGlobal Managed",
+      service: o.shipglobal?.selectedService || o.shippingMethod?.shipglobalService || o.shippingMethod?.name || "Pending Admin Selection",
+      pricingGroup: o.shipglobal?.pricingGroup || o.pricing?.shippingPricingSnapshot?.pricingGroup || "N/A",
       shippingAmountINR: o.shipglobal?.shippingAmountINR ?? o.pricing?.shippingINR ?? 0,
       currency: o.pricing?.displayCurrency || o.pricing?.currency || "INR",
-      actualWeightKg: o.shipglobal?.actualWeightKg ?? o.packageMetrics?.actualWeightKg ?? o.packageMetrics?.totalWeightKg ?? 0.5,
-      chargeableWeightKg: o.shipglobal?.packageWeightKg ?? o.packageMetrics?.totalWeightKg ?? 0.5,
+      actualWeightKg: o.shipglobal?.actualWeightKg ?? o.packageMetrics?.actualWeightKg ?? o.packageMetrics?.totalWeightKg ?? 0,
+      chargeableWeightKg: o.shipglobal?.packageWeightKg ?? o.packageMetrics?.totalWeightKg ?? 0,
+      dimensionsCm: o.shipglobal?.dimensionsCm || o.packageMetrics?.dimensionsCm || null,
+      weightGroups: o.shipglobal?.weightGroups || o.packageMetrics?.weightGroups || [],
       trackingNumber,
-      shipmentStatus: rawStatus,
-      labelUrl: o.shipglobal?.labelUrl || null,
+      shipmentStatus: normalizedStatus,
+      shipmentStatusLabel: o.shipglobal?.shipmentStatusLabel || statusMeta.label,
+      rawProviderStatus: o.shipglobal?.rawProviderStatus || null,
+      estimatedDelivery: o.shipglobal?.estimatedDelivery || null,
+      labelUrl,
+      labelStatus,
+      labelAvailable: Boolean(labelUrl),
+      labelError: o.shipglobal?.labelError || null,
+      creationUncertain: Boolean(o.shipglobal?.creationUncertain),
+      creationAttemptCount: Number(o.shipglobal?.creationAttemptCount || 0),
+      lastTrackingAttemptAt: o.shipglobal?.lastTrackingAttemptAt || null,
+      lastSuccessfulTrackingAt: o.shipglobal?.lastSuccessfulTrackingAt || o.shipglobal?.lastTrackingUpdate || null,
+      lastFailedTrackingAt: o.shipglobal?.lastFailedTrackingAt || null,
+      lastTrackingError: o.shipglobal?.lastTrackingError || null,
+      lastSuccessOperation: o.shipglobal?.lastSuccessOperation || null,
+      lastSuccessAt: o.shipglobal?.lastSuccessAt || null,
+      lastError: o.shipglobal?.lastError || null,
       paymentStatus: o.payment?.status || "PENDING",
       paymentMethod: o.payment?.method || o.payment?.provider || "Online",
+      refundSeparation: shipglobalLifecycleService.getRefundSeparationSummary(o),
+      lifecycle: o.shipglobal?.lifecycle || {},
+      statusHistory: Array.isArray(o.shipglobal?.statusHistory) ? o.shipglobal.statusHistory : [],
+      trackingHistory: Array.isArray(o.shipglobal?.trackingHistory) ? o.shipglobal.trackingHistory : [],
       isTestOrder: isCodTestOrder(o),
       environment: o.shipglobal?.environment || (isCodTestOrder(o) ? "sandbox" : "production"),
       createdAt: o.createdAt,
@@ -2398,22 +3146,41 @@ async function getShipmentsDashboardAdmin(filters = {}) {
   });
 
   const q = String(filters.search || "").trim().toLowerCase();
+  const fQueue = String(filters.queue || "ALL").toUpperCase();
   const fType = String(filters.shippingType || "ALL").toUpperCase();
   const fCountry = String(filters.country || "ALL").toUpperCase();
   const fStatus = String(filters.status || "ALL").toUpperCase();
+  const fEnv = String(filters.environment || "ALL").toLowerCase();
+  const fProduct = String(filters.productId || "ALL");
+  const fGroup = String(filters.weightGroup || "ALL").toUpperCase();
+  const dFrom = String(filters.dateFrom || "").trim();
+  const dTo = String(filters.dateTo || "").trim();
 
   const filtered = normalizedRows.filter((row) => {
+    if (fQueue === "PENDING_BOOKINGS" && row.shipmentStatus !== "PENDING" && row.shipmentStatus !== "AWAITING_SHIPMENT_CREATION") return false;
+    if (fQueue === "FAILED_BOOKINGS" && row.shipmentStatus !== "SHIPMENT_CREATION_FAILED") return false;
+    if (fQueue === "LABELS_PENDING" && !(row.trackingNumber && !row.labelAvailable && row.shipmentStatus !== "CANCELLED")) return false;
+    if (fQueue === "IN_TRANSIT" && !IN_TRANSIT_SET.has(row.shipmentStatus) && row.shipmentStatus !== "BOOKED") return false;
+    if (fQueue === "DELIVERED" && row.shipmentStatus !== "DELIVERED") return false;
+    if (fQueue === "EXCEPTIONS" && !EXCEPTION_SET.has(row.shipmentStatus)) return false;
+    if (fQueue === "CANCELLED" && row.shipmentStatus !== "CANCELLED" && row.shipmentStatus !== "CANCELLATION_REQUESTED") return false;
     if (fType !== "ALL" && row.shippingType !== fType) return false;
     if (fCountry !== "ALL" && row.countryCode !== fCountry) return false;
     if (fStatus !== "ALL" && row.shipmentStatus !== fStatus) return false;
+    if (fEnv !== "all" && row.environment !== fEnv) return false;
+    if (fProduct !== "ALL" && !row.itemProductIds.includes(fProduct)) return false;
+    if (fGroup !== "ALL" && !(row.weightGroups || []).includes(fGroup)) return false;
+    const rowDay = String(row.createdAt || "").slice(0, 10);
+    if (dFrom && rowDay && rowDay < dFrom) return false;
+    if (dTo && rowDay && rowDay > dTo) return false;
     if (q) {
-      const hay = `${row.orderNumber} ${row.customerName} ${row.customerEmail} ${row.trackingNumber} ${row.carrier} ${row.service}`.toLowerCase();
+      const hay = `${row.orderNumber} ${row.customerName} ${row.customerEmail} ${row.customerPhone} ${row.trackingNumber} ${row.carrier} ${row.service} ${row.itemsSummary}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
-  return { metrics, shipments: filtered };
+  return { metrics, shipments: filtered, statuses: shipglobalLifecycleService.SHIPMENT_STATUSES };
 }
 
 module.exports = {
@@ -2430,8 +3197,11 @@ module.exports = {
   createPendingOrder,
   createOrRetrieveCheckoutSession,
   createShipGlobalShipmentAdmin,
+  retryShipGlobalShipmentAdmin,
   getShipGlobalLabelAdmin,
+  downloadShipGlobalLabelAdmin,
   refreshShipGlobalTracking,
+  runScheduledTrackingSync,
   cancelShipGlobalShipmentAdmin,
   getShipmentsDashboardAdmin,
   isCodTestOrder,

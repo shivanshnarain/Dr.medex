@@ -62,6 +62,17 @@ export const ProviderBrandLogo: React.FC<ProviderBrandLogoProps> = ({ id, size =
           </svg>
         );
 
+      case "shipglobal":
+        return (
+          <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="2" y="4" width="28" height="24" rx="5" fill="#2D5A4A" />
+            <path d="M7 18.5h13l-2.8-5.5H9.8L7 18.5Z" fill="#FFD400" />
+            <path d="M20.5 13h4.3l2.2 5.5h-6.5V13Z" fill="#7AA05A" />
+            <circle cx="11" cy="21.5" r="2.2" fill="#FFFFFF" />
+            <circle cx="22.5" cy="21.5" r="2.2" fill="#FFFFFF" />
+          </svg>
+        );
+
       case "dhl":
         return (
           <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">

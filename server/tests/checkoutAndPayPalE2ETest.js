@@ -199,15 +199,21 @@ async function runTestSuite() {
     console.log("✔ PASS: Order marked PAID, stock deducted, and idempotency verified.\n");
 
     // ----------------------------------------------------
-    // TEST 8: Customer Order History
+    // TEST 8: Customer Order History (Authenticated & Scoped)
     // ----------------------------------------------------
-    console.log("TEST 8: Testing Customer Order History Retrieval...");
-    const historyRes = await fetch(`${baseUrl}/api/customer/orders?email=eleanor.vance@stjude.org`);
+    console.log("TEST 8: Testing Customer Order History Retrieval & Auth...");
+    const { signCustomerSessionToken } = require("../services/shipglobalLifecycleService");
+    const unauthHistRes = await fetch(`${baseUrl}/api/customer/orders?email=eleanor.vance@stjude.org`);
+    assert.strictEqual(unauthHistRes.status, 401, "Unauthenticated customer orders request must be blocked");
+    const custHistToken = signCustomerSessionToken({ email: "eleanor.vance@stjude.org" });
+    const historyRes = await fetch(`${baseUrl}/api/customer/orders?email=eleanor.vance@stjude.org`, {
+      headers: { Authorization: `Bearer ${custHistToken}` }
+    });
     assert.strictEqual(historyRes.status, 200);
     const historyData = await historyRes.json();
     assert.strictEqual(historyData.success, true);
     assert.ok(historyData.orders.some(o => o.orderNumber === createData.orderNumber));
-    console.log(`✔ PASS: Customer order history successfully retrieved from MongoDB Atlas.\n`);
+    console.log(`✔ PASS: Customer order history authenticated & successfully retrieved from MongoDB Atlas.\n`);
 
     // Clean up test order
     await db.collection("orders").deleteOne({ orderNumber: createData.orderNumber });

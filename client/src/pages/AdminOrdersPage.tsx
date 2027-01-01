@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { Link } from "react-router-dom";
 import {
   ShoppingCart,
   Search,
@@ -150,17 +151,32 @@ interface OrderRecord {
   };
   shipglobal?: {
     environment?: string;
+    shippingType?: string;
     selectedService?: string;
     carrier?: string;
     shippingAmountINR?: number;
+    actualWeightKg?: number;
     packageWeightKg?: number;
+    volumetricWeightKg?: number;
+    dimensionsCm?: { length?: number; breadth?: number; height?: number };
+    weightGroups?: string[];
+    pricingGroup?: string;
+    ratePerKgINR?: number;
     countryIsoCode2?: string;
     postcode?: string;
     shipmentStatus?: string;
+    shipmentStatusLabel?: string;
+    rawProviderStatus?: string | null;
+    estimatedDelivery?: string | null;
     cancellationStatus?: string | null;
+    cancellationResponse?: string | null;
+    creationUncertain?: boolean;
+    labelStatus?: string | null;
     trackingNumber?: string | null;
     shipmentId?: string | null;
     labelUrl?: string | null;
+    lastSuccessOperation?: string | null;
+    lastSuccessAt?: string | null;
     lastError?: string | null;
   };
 }
@@ -217,6 +233,9 @@ export const AdminOrdersPage: React.FC = () => {
   const [shippingStatusFilter, setShippingStatusFilter] = useState("ALL");
   const [shipmentsData, setShipmentsData] = useState<{ metrics: any; shipments: any[] } | null>(null);
   const [shipmentsLoading, setShipmentsLoading] = useState(false);
+  const [sgOrderRates, setSgOrderRates] = useState<any[]>([]);
+  const [sgSelectedOverrideService, setSgSelectedOverrideService] = useState("");
+  const [sgRatesBusy, setSgRatesBusy] = useState(false);
 
   const loadShipmentsOverview = useCallback(async () => {
     setShipmentsLoading(true);
@@ -484,16 +503,66 @@ export const AdminOrdersPage: React.FC = () => {
     }
   };
 
-  const handleShipGlobalAction = async (action: "create" | "label" | "track" | "cancel") => {
+  const handleFetchOrderShipGlobalRates = async () => {
     if (!selectedOrder) return;
-    if (action === "cancel" && !window.confirm(`Cancel ShipGlobal shipment for Order #${selectedOrder.orderNumber}?`)) return;
+    setSgRatesBusy(true);
+    try {
+      const res = await adminFetch(`/api/admin/shipglobal/orders/${encodeURIComponent(selectedOrder.orderNumber)}/rates`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setSgOrderRates(data.services || []);
+        if (data.services?.length) {
+          setSgSelectedOverrideService(data.services[0].service);
+        }
+        setToastMessage({ type: "success", text: `Loaded ${(data.services || []).length} live ShipGlobal carrier rate(s).` });
+      } else {
+        setToastMessage({ type: "error", text: data.message || "Failed to fetch live ShipGlobal rates." });
+      }
+    } catch (err: any) {
+      setToastMessage({ type: "error", text: err?.message || "Failed to fetch live ShipGlobal rates." });
+    } finally {
+      setSgRatesBusy(false);
+    }
+  };
+
+  const handleShipGlobalAction = async (action: "create" | "retry" | "label" | "downloadLabel" | "track" | "cancel") => {
+    if (!selectedOrder) return;
+    if (action === "cancel" && !window.confirm(`Cancel ShipGlobal shipment for Order #${selectedOrder.orderNumber}? Payment will NOT be automatically refunded.`)) return;
     setActionLoading(true);
     try {
+      if (action === "downloadLabel") {
+        const res = await adminFetch(`/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/label/download?refresh=1`);
+        const ct = res.headers.get("content-type") || "";
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}));
+          throw new Error(j.message || "Unable to download shipping label.");
+        }
+        if (/application\/pdf|octet-stream/i.test(ct)) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `label-${selectedOrder.orderNumber}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+        } else {
+          const j = await res.json().catch(() => ({}));
+          if (j.labelUrl) window.open(j.labelUrl, "_blank", "noopener,noreferrer");
+        }
+        setToastMessage({ type: "success", text: "Shipping label download ready." });
+        loadOrders(false);
+        return;
+      }
+
       let endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/create-shipment`;
       let method = "POST";
-      let body: string | undefined = JSON.stringify({});
+      let body: string | undefined = JSON.stringify(sgSelectedOverrideService ? { service: sgSelectedOverrideService } : {});
 
-      if (action === "label") {
+      if (action === "retry") {
+        endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/retry-shipment`;
+      } else if (action === "label") {
         endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/get-label`;
       } else if (action === "track") {
         endpoint = `/api/admin/orders/${selectedOrder.orderNumber}/shipglobal/track?refresh=1`;
@@ -640,6 +709,12 @@ export const AdminOrdersPage: React.FC = () => {
             <Truck size={14} />
             <span>Shipping &amp; Logistics (ShipGlobal)</span>
           </button>
+          <Link
+            to="/admin/integrations/shipglobal"
+            className="ml-auto px-3.5 py-2 rounded-lg border border-[#2D5A4A] text-[#2D5A4A] hover:bg-[#F3F8EE] text-xs font-bold transition-colors"
+          >
+            Open ShipGlobal Control Center →
+          </Link>
         </div>
 
         {activeView === "shipping" && (
@@ -688,10 +763,20 @@ export const AdminOrdersPage: React.FC = () => {
                 className="px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white font-semibold"
               >
                 <option value="ALL">All Shipment Statuses</option>
-                <option value="NOT_DISPATCHED">Pending Creation</option>
-                <option value="CREATED">Booked</option>
+                <option value="PENDING">Pending</option>
+                <option value="AWAITING_SHIPMENT_CREATION">Awaiting Shipment Creation</option>
+                <option value="SHIPMENT_CREATION_FAILED">Shipment Creation Failed</option>
+                <option value="BOOKED">Booked</option>
+                <option value="LABEL_GENERATED">Label Generated</option>
+                <option value="READY_FOR_DISPATCH">Ready for Dispatch</option>
+                <option value="PICKED_UP">Picked Up</option>
                 <option value="IN_TRANSIT">In Transit</option>
+                <option value="CUSTOMS_PROCESSING">Customs Processing</option>
+                <option value="OUT_FOR_DELIVERY">Out for Delivery</option>
                 <option value="DELIVERED">Delivered</option>
+                <option value="DELIVERY_EXCEPTION">Delivery Exception</option>
+                <option value="RETURN_TO_SENDER">Return to Sender</option>
+                <option value="CANCELLATION_REQUESTED">Cancellation Requested</option>
                 <option value="CANCELLED">Cancelled</option>
               </select>
               <button
@@ -1598,43 +1683,113 @@ export const AdminOrdersPage: React.FC = () => {
                     <div>
                       <span className="text-3xs text-neutral-500 uppercase font-bold block">Selected Service</span>
                       <div className="font-bold text-neutral-900">
-                        {selectedOrder.shipglobal?.selectedService || selectedOrder.shippingMethod?.shipglobalService || selectedOrder.shippingMethod?.name || "Not selected"}
+                        {selectedOrder.shipglobal?.selectedService || selectedOrder.shippingMethod?.shipglobalService || selectedOrder.shippingMethod?.name || "Pending Admin Selection"}
                       </div>
                     </div>
                     <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Shipping Charge</span>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Shipping Charge (Business)</span>
                       <div className="font-bold text-[#2D5A4A]">
                         ₹{(selectedOrder.shipglobal?.shippingAmountINR ?? selectedOrder.pricing?.shippingINR ?? 0).toFixed(2)} INR
                       </div>
+                      {selectedOrder.shipglobal?.pricingGroup && (
+                        <div className="text-[10px] text-neutral-500">
+                          {selectedOrder.shipglobal.pricingGroup} {selectedOrder.shipglobal?.ratePerKgINR ? `(₹${selectedOrder.shipglobal.ratePerKgINR}/kg)` : ""}
+                        </div>
+                      )}
                     </div>
                     <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Tracking #</span>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Weight &amp; Dimensions</span>
+                      <div className="font-mono font-bold text-neutral-900">
+                        Bill: {selectedOrder.shipglobal?.packageWeightKg ?? "—"} kg (Act: {selectedOrder.shipglobal?.actualWeightKg ?? "—"} kg)
+                      </div>
+                      {selectedOrder.shipglobal?.dimensionsCm && (
+                        <div className="text-[10px] text-neutral-500 font-mono">
+                          {selectedOrder.shipglobal.dimensionsCm.length}×{selectedOrder.shipglobal.dimensionsCm.breadth}×{selectedOrder.shipglobal.dimensionsCm.height} cm
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Tracking # &amp; Status</span>
                       <div className="font-mono font-bold text-neutral-900">
                         {selectedOrder.shipglobal?.trackingNumber || selectedOrder.shippingMethod?.trackingNumber || "Pending"}
                       </div>
-                    </div>
-                    <div>
-                      <span className="text-3xs text-neutral-500 uppercase font-bold block">Shipment Status</span>
-                      <div className="font-bold text-neutral-900">
+                      <div className="text-[10px] font-bold text-[#2D5A4A]">
                         {selectedOrder.shipglobal?.shipmentStatus || "NOT_DISPATCHED"}
                       </div>
                     </div>
                   </div>
 
+                  {!selectedOrder.shipglobal?.trackingNumber && (
+                    <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-white border border-neutral-200">
+                      <button
+                        type="button"
+                        onClick={handleFetchOrderShipGlobalRates}
+                        disabled={sgRatesBusy}
+                        className="px-2.5 py-1 rounded border border-[#2D5A4A] text-[#2D5A4A] text-[11px] font-bold cursor-pointer"
+                      >
+                        {sgRatesBusy ? "Fetching Carriers..." : "Fetch Live Carriers"}
+                      </button>
+                      {sgOrderRates.length > 0 && (
+                        <select
+                          value={sgSelectedOverrideService}
+                          onChange={(e) => setSgSelectedOverrideService(e.target.value)}
+                          className="px-2.5 py-1 border border-neutral-300 rounded text-[11px] font-bold bg-white"
+                        >
+                          {sgOrderRates.map((r) => (
+                            <option key={r.service} value={r.service}>
+                              {r.service} — ₹{r.amount} ({r.estimatedDays || "Standard"})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+
                   {selectedOrder.shipglobal?.lastError && (
                     <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                       Last ShipGlobal error: {selectedOrder.shipglobal.lastError}
+                      {selectedOrder.shipglobal?.creationUncertain ? " (Uncertain timeout — verify booking before retrying)" : ""}
                     </div>
                   )}
+
+                  {/* Cancellation & Payment Refund Separation Panel */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2.5 rounded-lg bg-white border border-neutral-200 text-[11px]">
+                    <div>
+                      <span className="text-[10px] text-neutral-500 uppercase font-bold block">Shipment Cancel</span>
+                      <span className="font-bold text-neutral-900">{selectedOrder.shipglobal?.cancellationStatus || "NOT_CANCELLED"}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-neutral-500 uppercase font-bold block">Cancel Response</span>
+                      <span className="font-medium text-neutral-700 truncate block" title={selectedOrder.shipglobal?.cancellationResponse || ""}>
+                        {selectedOrder.shipglobal?.cancellationResponse || "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-neutral-500 uppercase font-bold block">Payment Status</span>
+                      <span className="font-bold text-[#2D5A4A]">{selectedOrder.payment?.status || "PENDING"}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-neutral-500 uppercase font-bold block">Razorpay Refund</span>
+                      <span className="font-mono font-semibold text-neutral-800">
+                        {selectedOrder.payment?.provider === "RAZORPAY" ? (selectedOrder.payment?.refundStatus || "NOT_REFUNDED") : "N/A"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-neutral-500 uppercase font-bold block">PayPal Refund</span>
+                      <span className="font-mono font-semibold text-neutral-800">
+                        {selectedOrder.payment?.provider === "PAYPAL" ? (selectedOrder.payment?.refundStatus || "NOT_REFUNDED") : "N/A"}
+                      </span>
+                    </div>
+                  </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#7AA05A]/30">
                     <button
                       type="button"
-                      onClick={() => handleShipGlobalAction("create")}
+                      onClick={() => handleShipGlobalAction(selectedOrder.shipglobal?.shipmentStatus === "SHIPMENT_CREATION_FAILED" ? "retry" : "create")}
                       disabled={actionLoading}
                       className="px-3 py-1.5 bg-[#2D5A4A] hover:bg-[#1E3F33] text-white text-xs font-bold rounded-lg cursor-pointer"
                     >
-                      Create ShipGlobal Shipment
+                      {selectedOrder.shipglobal?.shipmentStatus === "SHIPMENT_CREATION_FAILED" ? "Retry ShipGlobal Booking" : "Create ShipGlobal Shipment"}
                     </button>
                     <button
                       type="button"
@@ -1642,7 +1797,15 @@ export const AdminOrdersPage: React.FC = () => {
                       disabled={actionLoading}
                       className="px-3 py-1.5 border border-[#2D5A4A] text-[#2D5A4A] hover:bg-white text-xs font-bold rounded-lg cursor-pointer"
                     >
-                      Get Shipping Label
+                      {selectedOrder.shipglobal?.labelUrl ? "Refresh / Get Label" : "Get Shipping Label"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleShipGlobalAction("downloadLabel")}
+                      disabled={actionLoading}
+                      className="px-3 py-1.5 border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-800 text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Download Label
                     </button>
                     <button
                       type="button"
