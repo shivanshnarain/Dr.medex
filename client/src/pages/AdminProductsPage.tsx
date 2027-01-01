@@ -149,9 +149,8 @@ export const AdminProductsPage: React.FC = () => {
   } | null>(null);
   const downloadedBlobCacheRef = useRef<Map<string, Blob>>(new Map());
 
-  // Selection & Bulk State
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  // Inline Weight Category Update State
+  const [weightCategoryUpdatingId, setWeightCategoryUpdatingId] = useState<string | null>(null);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
@@ -786,52 +785,104 @@ export const AdminProductsPage: React.FC = () => {
     return filteredProducts.slice(start, start + itemsPerPage);
   }, [filteredProducts, currentPage, itemsPerPage]);
 
-  const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.checked) {
-      setSelectedIds(paginatedProducts.map((p) => p.id));
-    } else {
-      setSelectedIds([]);
+  const resolveProductWeightGroup = (p: Product): "GROUP_A" | "GROUP_B" | "GROUP_C" | "" => {
+    if (p.weightGroup === "GROUP_A" || p.weightGroup === "GROUP_B" || p.weightGroup === "GROUP_C") {
+      return p.weightGroup;
     }
+    if (p.weightGroup === null) return "";
+    const sc = p.shippingConfig;
+    if (!sc) return "";
+    const rawW = Number(sc.packedWeight ?? sc.grossWeightKg ?? sc.actualWeight ?? sc.netWeightKg ?? 0);
+    if (!Number.isFinite(rawW) || rawW <= 0) return "";
+    const kg = sc.weightUnit === "g" ? rawW / 1000 : rawW;
+    if (kg <= 2) return "GROUP_A";
+    if (kg <= 5) return "GROUP_B";
+    return "GROUP_C";
   };
 
-  const handleToggleSelectSection = (checked: boolean, listToSelect: Product[]) => {
-    if (checked) {
-      const ids = listToSelect.map((p) => p.id);
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
-    } else {
-      const idsToRemove = new Set(listToSelect.map((p) => p.id));
-      setSelectedIds((prev) => prev.filter((id) => !idsToRemove.has(id)));
+  const getWeightCategoryMeta = (group: string) => {
+    if (group === "GROUP_A") {
+      return {
+        badge: "Up to 2 kg",
+        pillClass: "bg-emerald-50 text-emerald-700 border-emerald-200"
+      };
     }
+    if (group === "GROUP_B") {
+      return {
+        badge: "2–5 kg",
+        pillClass: "bg-sky-50 text-sky-700 border-sky-200"
+      };
+    }
+    if (group === "GROUP_C") {
+      return {
+        badge: "Above 5 kg",
+        pillClass: "bg-violet-50 text-violet-700 border-violet-200"
+      };
+    }
+    return {
+      badge: "Not Assigned",
+      pillClass: "bg-amber-50 text-amber-700 border-amber-200"
+    };
   };
 
-  const handleSelectOne = (id: string) => {
-    if (selectedIds.includes(id)) {
-      setSelectedIds(selectedIds.filter((item) => item !== id));
-    } else {
-      setSelectedIds([...selectedIds, id]);
-    }
-  };
+  const handleUpdateWeightCategory = async (product: Product, nextValue: string) => {
+    if (weightCategoryUpdatingId === product.id) return;
+    const nextGroup: "GROUP_A" | "GROUP_B" | "GROUP_C" | null =
+      nextValue === "GROUP_A" || nextValue === "GROUP_B" || nextValue === "GROUP_C" ? nextValue : null;
 
-  const handleBulkAction = async (action: string) => {
-    if (selectedIds.length === 0) return;
-    setIsBulkProcessing(true);
+    setWeightCategoryUpdatingId(product.id);
+    const previousProducts = products;
+    setProducts((prev) =>
+      prev.map((p) => (p.id === product.id ? { ...p, weightGroup: nextGroup } : p))
+    );
+
     try {
-      const res = await adminFetch("/api/admin/products/bulk", {
-        method: "POST",
+      const res = await adminFetch(`/api/admin/products/${encodeURIComponent(product.id)}/weight-category`, {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: selectedIds, action })
+        body: JSON.stringify({ weightGroup: nextGroup || "UNASSIGNED" })
       });
-      if (res.ok) {
-        const data = await res.json();
-        setBannerMessage({ text: `Bulk ${action} applied to ${data.affectedCount} items.`, type: "success" });
-        setSelectedIds([]);
-        fetchProducts();
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.success) {
+        setProducts((prev) => {
+          const next = prev.map((p) =>
+            p.id === product.id
+              ? {
+                  ...p,
+                  ...(data.product || {}),
+                  weightGroup: data.weightGroup ?? null,
+                  weightVerificationStatus: data.weightVerificationStatus || p.weightVerificationStatus
+                }
+              : p
+          );
+          writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
+          return next;
+        });
+        invalidateProductCaches();
+        const badgeLabel = data.weightCategoryBadge || getWeightCategoryMeta(data.weightGroup || "").badge;
+        const firstWarning = Array.isArray(data.warnings) && data.warnings[0]?.warning;
+        if (firstWarning) {
+          showToast("warning", `${badgeLabel} saved (${firstWarning})`, `"${product.title || product.productName}"`);
+        } else {
+          showToast("success", `Weight category saved as "${badgeLabel}".`, `"${product.title || product.productName}"`);
+        }
+      } else {
+        setProducts(previousProducts);
+        showToast(
+          "error",
+          (data && data.message) || `Failed to save weight category for "${product.title || product.productName}".`,
+          "Weight Category Update Failed"
+        );
       }
-    } catch (e) {
-      console.error("Bulk action failed:", e);
-      setBannerMessage({ text: "Bulk action failed.", type: "error" });
+    } catch {
+      setProducts(previousProducts);
+      showToast(
+        "error",
+        `Network error while saving weight category for "${product.title || product.productName}".`,
+        "Weight Category Update Failed"
+      );
     } finally {
-      setIsBulkProcessing(false);
+      setWeightCategoryUpdatingId(null);
     }
   };
 
@@ -1379,7 +1430,6 @@ export const AdminProductsPage: React.FC = () => {
           writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
           return next;
         });
-        setSelectedIds(prev => prev.filter(id => id !== prod.id));
         showToast("success", data.message || `Product "${prod.title || prod.productName}" permanently deleted.`);
         setBannerMessage({
           text: data.message || `Product "${prod.title || prod.productName}" permanently deleted.`,
@@ -1424,7 +1474,6 @@ export const AdminProductsPage: React.FC = () => {
           writeAdminProductsCache(next, lastAuthoritativeSourceRef.current === "mongodb");
           return next;
         });
-        setSelectedIds(prev => prev.filter(id => id !== prod.id));
         showToast("success", data.message || `Product "${prod.title || prod.productName}" safely retired from catalogue.`);
         setBannerMessage({
           text: data.message || `Product "${prod.title || prod.productName}" safely retired from active catalogue. Customer order history preserved.`,
@@ -1475,28 +1524,24 @@ export const AdminProductsPage: React.FC = () => {
 
     return productList.map((p) => {
       const img = (p.images && extractImageUrl(p.images[0])) || extractImageUrl(p.primaryImage) || resolveProductImageUrls(p)[0] || "";
-      const isSelected = selectedIds.includes(p.id);
       const isActive = (p.status || "ACTIVE") === "ACTIVE";
+      const weightGroup = resolveProductWeightGroup(p);
+      const weightMeta = getWeightCategoryMeta(weightGroup);
+      const isSavingWeight = weightCategoryUpdatingId === p.id;
+      const sc = p.shippingConfig;
+      const rawWeight = Number(sc?.packedWeight ?? sc?.grossWeightKg ?? sc?.actualWeight ?? sc?.netWeightKg ?? 0);
+      const packedWeightLabel =
+        Number.isFinite(rawWeight) && rawWeight > 0
+          ? `${(sc?.weightUnit === "g" ? rawWeight / 1000 : rawWeight).toFixed(2).replace(/\.?0+$/, "")} kg`
+          : null;
 
       return (
         <tr
           key={p.id}
-          className={`hover:bg-neutral-50 transition-colors border-b border-neutral-200 ${
-            isSelected ? "bg-neutral-100" : ""
-          }`}
+          className="hover:bg-neutral-50 transition-colors border-b border-neutral-200"
           style={{ minHeight: "68px" }}
         >
-          {/* 1. Selection Checkbox */}
-          <td className="py-2.5 px-3 text-center align-middle">
-            <input
-              type="checkbox"
-              checked={isSelected}
-              onChange={() => handleSelectOne(p.id)}
-              className="w-3.5 h-3.5 rounded text-black focus:ring-black accent-black cursor-pointer"
-            />
-          </td>
-
-          {/* 2. Product Details: Small Thumbnail, Full Name First, SKU & Model Below */}
+          {/* 1. Product Details: Small Thumbnail, Full Name First, SKU & Model Below */}
           <td className="py-2.5 px-4 max-w-lg align-middle">
             <div className="flex items-center gap-3">
               {/* Consistent small thumbnail: ~44px */}
@@ -1546,7 +1591,7 @@ export const AdminProductsPage: React.FC = () => {
             </div>
           </td>
 
-          {/* 3. Price (INR) — Placed immediately after Product Details */}
+          {/* 2. Price (INR) — Placed immediately after Product Details */}
           <td className="py-2.5 px-4 text-right font-mono whitespace-nowrap align-middle">
             <div className="font-bold text-neutral-900 text-xs sm:text-[13px]">
               ₹
@@ -1554,6 +1599,32 @@ export const AdminProductsPage: React.FC = () => {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
               })}
+            </div>
+          </td>
+
+          {/* 3. Weight Category — Badge + Inline Editable Selector */}
+          <td className="py-2.5 px-3 text-center align-middle whitespace-nowrap">
+            <div className="inline-flex flex-col items-center gap-1">
+              <div className="flex items-center gap-1.5">
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${weightMeta.pillClass}`}>
+                  {weightMeta.badge}
+                </span>
+                {packedWeightLabel && (
+                  <span className="text-[10px] font-mono text-neutral-500">{packedWeightLabel}</span>
+                )}
+              </div>
+              <select
+                aria-label={`Weight category for ${p.title || p.productName || p.id}`}
+                value={weightGroup}
+                disabled={isSavingWeight}
+                onChange={(e) => handleUpdateWeightCategory(p, e.target.value)}
+                className="text-[11px] font-medium border border-neutral-300 rounded-md px-2 py-0.5 bg-white text-neutral-800 hover:border-neutral-500 focus:outline-none focus:ring-1 focus:ring-black disabled:opacity-50 cursor-pointer"
+              >
+                <option value="">Not Assigned</option>
+                <option value="GROUP_A">Up to 2 kg</option>
+                <option value="GROUP_B">2–5 kg</option>
+                <option value="GROUP_C">Above 5 kg</option>
+              </select>
             </div>
           </td>
 
@@ -1921,10 +1992,6 @@ export const AdminProductsPage: React.FC = () => {
     const startNum = sectionFiltered.length === 0 ? 0 : startIdx + 1;
     const endNum = Math.min(startIdx + perPage, sectionFiltered.length);
 
-    const isAllSectionSelected =
-      paginatedSection.length > 0 &&
-      paginatedSection.every((p) => selectedIds.includes(p.id));
-
     return (
       <div
         id={anchorId}
@@ -2013,16 +2080,9 @@ export const AdminProductsPage: React.FC = () => {
           <table className="w-full text-left text-xs text-neutral-900">
             <thead className="bg-neutral-100 border-b border-neutral-200 text-[10px] font-bold font-mono uppercase text-neutral-600 tracking-wider">
               <tr>
-                <th className="py-2.5 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={isAllSectionSelected}
-                    onChange={(e) => handleToggleSelectSection(e.target.checked, paginatedSection)}
-                    className="w-3.5 h-3.5 rounded text-black focus:ring-black accent-black cursor-pointer"
-                  />
-                </th>
                 <th className="py-2.5 px-4 min-w-[280px]">Product Details</th>
                 <th className="py-2.5 px-4 text-right min-w-[110px] whitespace-nowrap">Price (INR)</th>
+                <th className="py-2.5 px-3 text-center min-w-[155px] whitespace-nowrap">Weight Category</th>
                 <th className="py-2.5 px-4 text-center min-w-[110px] whitespace-nowrap">Status</th>
                 <th className="py-2.5 px-4 text-center min-w-[140px] whitespace-nowrap">Review Status</th>
                 <th className="py-2.5 px-4 text-right min-w-[130px] whitespace-nowrap">Actions</th>
@@ -2483,48 +2543,6 @@ export const AdminProductsPage: React.FC = () => {
             </div>
           </div>
         </div>
-
-        {/* Bulk Action Strip */}
-        {selectedIds.length > 0 && (
-          <div className="p-2.5 bg-neutral-100 rounded-lg border border-neutral-300 flex items-center justify-between text-xs font-semibold text-neutral-900">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-black font-mono">{selectedIds.length}</span> selected
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={isBulkProcessing}
-                onClick={() => handleBulkAction("publish")}
-                className="px-2.5 py-1 bg-[#15803D] text-white rounded text-xs hover:bg-[#166534] cursor-pointer font-bold"
-              >
-                Set Active
-              </button>
-              <button
-                type="button"
-                disabled={isBulkProcessing}
-                onClick={() => handleBulkAction("unpublish")}
-                className="px-2.5 py-1 bg-white border border-neutral-300 text-neutral-700 rounded text-xs hover:bg-neutral-50 cursor-pointer font-bold"
-              >
-                Set Inactive
-              </button>
-              <button
-                type="button"
-                disabled={isBulkProcessing}
-                onClick={() => handleBulkAction("archive")}
-                className="px-2.5 py-1 bg-[#C62828] text-white rounded text-xs hover:bg-[#B71C1C] cursor-pointer font-bold"
-              >
-                Archive
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedIds([])}
-                className="text-xs text-neutral-500 hover:text-black ml-1.5 cursor-pointer"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Render Product Sections or Standard Table */}
@@ -2563,16 +2581,9 @@ export const AdminProductsPage: React.FC = () => {
               <table className="w-full text-left text-xs text-neutral-900">
                 <thead className="bg-neutral-100 border-b border-neutral-200 text-[10px] font-bold font-mono uppercase text-neutral-600 tracking-wider">
                   <tr>
-                    <th className="py-2.5 px-3 w-10 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.length === paginatedProducts.length && paginatedProducts.length > 0}
-                        onChange={handleSelectAll}
-                        className="w-3.5 h-3.5 rounded text-black focus:ring-black accent-black cursor-pointer"
-                      />
-                    </th>
                     <th className="py-2.5 px-4 min-w-[280px]">Product Details</th>
                     <th className="py-2.5 px-4 text-right min-w-[110px] whitespace-nowrap">Price (INR)</th>
+                    <th className="py-2.5 px-3 text-center min-w-[155px] whitespace-nowrap">Weight Category</th>
                     <th className="py-2.5 px-4 text-center min-w-[110px] whitespace-nowrap">Status</th>
                     <th className="py-2.5 px-4 text-center min-w-[140px] whitespace-nowrap">Review Status</th>
                     <th className="py-2.5 px-4 text-right min-w-[130px] whitespace-nowrap">Actions</th>

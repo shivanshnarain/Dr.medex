@@ -24,6 +24,7 @@ const { SANCTIONED_COUNTRIES } = require("./paymentEligibilityService");
 const SETTINGS_COLLECTION = "site_settings";
 const CONTROL_CONFIG_KEY = "shipglobal_control_config";
 const COUNTRY_PRICING_COLLECTION = "shipglobal_country_pricing";
+const RATE_HISTORY_COLLECTION = "shipglobal_rate_history";
 const API_LOGS_COLLECTION = "shipglobal_api_logs";
 const PRODUCTS_COLLECTION = "products";
 const AUDIT_COLLECTION = "admin_audit_logs";
@@ -61,29 +62,35 @@ const WEIGHT_GROUPS = {
   GROUP_A: {
     id: "GROUP_A",
     code: "GROUP_A",
-    name: "GROUP A — UP TO 2 KG",
-    shortLabel: "Group A (≤ 2 kg)",
+    name: "Category A — Up to 2 kg",
+    shortLabel: "Up to 2 kg",
+    badgeLabel: "Up to 2 kg",
     minExclusiveKg: 0,
     maxInclusiveKg: 2,
-    ruleLabel: "Packed weight > 0 kg and ≤ 2 kg"
+    ruleLabel: "Packed weight 0–2 kg (≤ 2 kg)",
+    specialDimensionalRule: false
   },
   GROUP_B: {
     id: "GROUP_B",
     code: "GROUP_B",
-    name: "GROUP B — ABOVE 2 KG TO 5 KG",
-    shortLabel: "Group B (> 2 – 5 kg)",
+    name: "Category B — Above 2 kg to 5 kg",
+    shortLabel: "2–5 kg",
+    badgeLabel: "2–5 kg",
     minExclusiveKg: 2,
     maxInclusiveKg: 5,
-    ruleLabel: "Packed weight > 2 kg and ≤ 5 kg"
+    ruleLabel: "Packed weight > 2 kg and ≤ 5 kg",
+    specialDimensionalRule: false
   },
   GROUP_C: {
     id: "GROUP_C",
     code: "GROUP_C",
-    name: "GROUP C — ABOVE 5 KG",
-    shortLabel: "Group C (> 5 kg)",
+    name: "Category C — Above 5 kg",
+    shortLabel: "Above 5 kg",
+    badgeLabel: "Above 5 kg",
     minExclusiveKg: 5,
     maxInclusiveKg: null,
-    ruleLabel: "Packed weight > 5 kg"
+    ruleLabel: "Packed weight > 5 kg (uses higher of actual/packed vs volumetric)",
+    specialDimensionalRule: true
   }
 };
 
@@ -96,12 +103,41 @@ const API_LABELS = {
   tracking: "Tracking (POST /apiv1/tools/tracking)"
 };
 
-const PRICING_GROUPS = {
-  HIGH_COST: { id: "HIGH_COST", label: "High Cost", defaultRatePerKgINR: 2300 },
-  MEDIUM_COST: { id: "MEDIUM_COST", label: "Medium Cost", defaultRatePerKgINR: 1600 },
-  LOW_COST: { id: "LOW_COST", label: "Low Cost", defaultRatePerKgINR: 1000 },
-  CUSTOM: { id: "CUSTOM", label: "Custom", defaultRatePerKgINR: null }
+const ROUNDING_RULES = new Set(["NONE", "CEIL_1", "CEIL_10", "CEIL_50", "CEIL_100", "ROUND_1"]);
+
+const RATE_GROUPS = {
+  ECONOMY: { id: "ECONOMY", legacyId: "LOW_COST", label: "Economy", defaultRatePerKgINR: 1000, description: "Low-cost international tier (₹1,000/kg baseline)" },
+  STANDARD: { id: "STANDARD", legacyId: "MEDIUM_COST", label: "Standard", defaultRatePerKgINR: 1600, description: "Mid-tier international destinations (₹1,600/kg baseline)" },
+  PREMIUM: { id: "PREMIUM", legacyId: "HIGH_COST", label: "Premium", defaultRatePerKgINR: 2300, description: "High-cost export lanes (₹2,300/kg baseline)" },
+  SPECIAL: { id: "SPECIAL", legacyId: "CUSTOM", label: "Special", defaultRatePerKgINR: null, description: "Individually configured country shipping recovery" }
 };
+
+const PRICING_GROUPS = {
+  HIGH_COST: { id: "HIGH_COST", rateGroupId: "PREMIUM", label: "Premium (High Cost)", defaultRatePerKgINR: 2300 },
+  MEDIUM_COST: { id: "MEDIUM_COST", rateGroupId: "STANDARD", label: "Standard (Medium Cost)", defaultRatePerKgINR: 1600 },
+  LOW_COST: { id: "LOW_COST", rateGroupId: "ECONOMY", label: "Economy (Low Cost)", defaultRatePerKgINR: 1000 },
+  CUSTOM: { id: "CUSTOM", rateGroupId: "SPECIAL", label: "Special (Custom)", defaultRatePerKgINR: null },
+  PREMIUM: { id: "HIGH_COST", rateGroupId: "PREMIUM", label: "Premium (High Cost)", defaultRatePerKgINR: 2300 },
+  STANDARD: { id: "MEDIUM_COST", rateGroupId: "STANDARD", label: "Standard (Medium Cost)", defaultRatePerKgINR: 1600 },
+  ECONOMY: { id: "LOW_COST", rateGroupId: "ECONOMY", label: "Economy (Low Cost)", defaultRatePerKgINR: 1000 },
+  SPECIAL: { id: "CUSTOM", rateGroupId: "SPECIAL", label: "Special (Custom)", defaultRatePerKgINR: null }
+};
+
+function toLegacyPricingGroup(rawGroup) {
+  const g = String(rawGroup || "CUSTOM").trim().toUpperCase();
+  if (g === "PREMIUM" || g === "HIGH_COST") return "HIGH_COST";
+  if (g === "STANDARD" || g === "MEDIUM_COST") return "MEDIUM_COST";
+  if (g === "ECONOMY" || g === "LOW_COST") return "LOW_COST";
+  return "CUSTOM";
+}
+
+function toRateGroupId(rawGroup) {
+  const g = String(rawGroup || "SPECIAL").trim().toUpperCase();
+  if (g === "HIGH_COST" || g === "PREMIUM") return "PREMIUM";
+  if (g === "MEDIUM_COST" || g === "STANDARD") return "STANDARD";
+  if (g === "LOW_COST" || g === "ECONOMY") return "ECONOMY";
+  return "SPECIAL";
+}
 
 function buildInitialSeedCountries() {
   const now = "2027-01-01T07:17:50.000Z";
@@ -110,18 +146,22 @@ function buildInitialSeedCountries() {
       countryCode: "US",
       countryName: "United States",
       pricingGroup: "HIGH_COST",
+      rateGroup: "PREMIUM",
       ratePerKgINR: 2300,
       currency: "INR",
       effectiveDate: "2027-01-01",
       enabled: true,
       minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
       additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
       rateSource: "Manual",
       lastVerifiedDate: "2027-01-01",
       lastVerifiedApiQuoteINR: 1706,
       lastVerifiedApiService: "ShipGlobal Direct (1 kg, 10001)",
       referenceNoteINR: 2308,
-      adminNotes: "Initial business pricing: ₹2,300/kg (High Cost). Handwritten calc ref: ₹2,308. Live 1 kg API ref (2027-01-01): ₹1,706.",
+      adminNotes: "Indicative estimate: ₹2,300/kg (Premium; not a carrier quote). Handwritten calc ref: ₹2,308. Live 1 kg API ref (2027-01-01): ₹1,706.",
       updatedAt: now,
       updatedBy: "System Seed"
     },
@@ -129,12 +169,16 @@ function buildInitialSeedCountries() {
       countryCode: "FR",
       countryName: "France",
       pricingGroup: "HIGH_COST",
+      rateGroup: "PREMIUM",
       ratePerKgINR: 2300,
       currency: "INR",
       effectiveDate: "2027-01-01",
       enabled: true,
       minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
       additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
       rateSource: "Manual",
       lastVerifiedDate: "2027-01-01",
       lastVerifiedApiQuoteINR: 1443,
@@ -148,18 +192,22 @@ function buildInitialSeedCountries() {
       countryCode: "CA",
       countryName: "Canada",
       pricingGroup: "MEDIUM_COST",
+      rateGroup: "STANDARD",
       ratePerKgINR: 1600,
       currency: "INR",
       effectiveDate: "2027-01-01",
       enabled: true,
       minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
       additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
       rateSource: "Manual",
       lastVerifiedDate: "2027-01-01",
       lastVerifiedApiQuoteINR: 1216,
       lastVerifiedApiService: "ShipGlobal CA Post Special (1 kg, M5V2T6)",
       referenceNoteINR: 1670,
-      adminNotes: "Initial business pricing: ₹1,600/kg (Medium Cost). Handwritten calc ref: ₹1,670. Live 1 kg API ref (2027-01-01): ₹1,216.",
+      adminNotes: "Indicative estimate: ₹1,600/kg (Standard / Premium — verify; not a carrier quote). Handwritten calc ref: ₹1,670.",
       updatedAt: now,
       updatedBy: "System Seed"
     },
@@ -167,18 +215,22 @@ function buildInitialSeedCountries() {
       countryCode: "DE",
       countryName: "Germany",
       pricingGroup: "MEDIUM_COST",
+      rateGroup: "STANDARD",
       ratePerKgINR: 1600,
       currency: "INR",
       effectiveDate: "2027-01-01",
       enabled: true,
       minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
       additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
       rateSource: "Manual",
       lastVerifiedDate: "2027-01-01",
       lastVerifiedApiQuoteINR: 1275,
       lastVerifiedApiService: "ShipGlobal Direct (1 kg, 10115)",
       referenceNoteINR: 1641,
-      adminNotes: "Initial business pricing: ₹1,600/kg (Medium Cost). Handwritten calc ref: ₹1,641. Live 1 kg API ref (2027-01-01): ₹1,275.",
+      adminNotes: "Indicative estimate: ₹1,600/kg (Standard / Premium — verify; not a carrier quote). Handwritten calc ref: ₹1,641.",
       updatedAt: now,
       updatedBy: "System Seed"
     },
@@ -186,18 +238,22 @@ function buildInitialSeedCountries() {
       countryCode: "GB",
       countryName: "United Kingdom",
       pricingGroup: "MEDIUM_COST",
+      rateGroup: "STANDARD",
       ratePerKgINR: 1600,
       currency: "INR",
       effectiveDate: "2027-01-01",
       enabled: true,
       minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
       additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
       rateSource: "Manual",
       lastVerifiedDate: "2027-01-01",
       lastVerifiedApiQuoteINR: 903,
       lastVerifiedApiService: "ShipGlobal Direct (1 kg, SW1A1AA)",
       referenceNoteINR: 1259,
-      adminNotes: "Initial business pricing: ₹1,600/kg (Medium Cost). Handwritten calc ref: ₹1,259. Live 1 kg API ref (2027-01-01): ₹903.",
+      adminNotes: "Indicative estimate: ₹1,600/kg (Standard; not a carrier quote). Handwritten calc ref: ₹1,259.",
       updatedAt: now,
       updatedBy: "System Seed"
     },
@@ -205,18 +261,45 @@ function buildInitialSeedCountries() {
       countryCode: "AE",
       countryName: "United Arab Emirates",
       pricingGroup: "LOW_COST",
+      rateGroup: "ECONOMY",
       ratePerKgINR: 1000,
       currency: "INR",
       effectiveDate: "2027-01-01",
       enabled: true,
       minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
       additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
       rateSource: "Manual",
       lastVerifiedDate: "2027-01-01",
       lastVerifiedApiQuoteINR: 692,
       lastVerifiedApiService: "ShipGlobal Direct (1 kg, 00000)",
       referenceNoteINR: 971,
-      adminNotes: "Initial business pricing: ₹1,000/kg (Low Cost). Handwritten calc ref: ₹971. Live 1 kg API ref (2027-01-01): ₹692.",
+      adminNotes: "Indicative estimate: ₹1,000/kg (Economy; not a carrier quote). Handwritten calc ref: ₹971.",
+      updatedAt: now,
+      updatedBy: "System Seed"
+    },
+    {
+      countryCode: "SA",
+      countryName: "Saudi Arabia",
+      pricingGroup: "CUSTOM",
+      rateGroup: "SPECIAL",
+      ratePerKgINR: 4103,
+      currency: "INR",
+      effectiveDate: "2027-01-01",
+      enabled: true,
+      minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
+      additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
+      rateSource: "Manual",
+      lastVerifiedDate: null,
+      lastVerifiedApiQuoteINR: null,
+      lastVerifiedApiService: null,
+      referenceNoteINR: 4103,
+      adminNotes: "Indicative estimate: ₹4,103/kg (Special individual rate; editable starting estimate, not a verified carrier quote).",
       updatedAt: now,
       updatedBy: "System Seed"
     }
@@ -258,6 +341,8 @@ function buildDefaultControlConfig() {
       updatedAt: null,
       updatedBy: null
     },
+    weightCategories: JSON.parse(JSON.stringify(WEIGHT_GROUPS)),
+    rateGroups: JSON.parse(JSON.stringify(RATE_GROUPS)),
     apiHealth: {
       sandbox: {
         rateCalculator: { lastSuccessAt: null, lastFailureAt: null, lastHttpStatus: null, lastError: null, lastLatencyMs: null },
@@ -284,6 +369,8 @@ let memoryConfigLoaded = false;
 let memoryCountryPricing = new Map(buildInitialSeedCountries().map((c) => [c.countryCode, c]));
 let memoryCountriesLoaded = false;
 let memoryApiLogs = [];
+let memoryRateHistory = [];
+let memoryAuditLogs = [];
 
 function redactLogText(input) {
   let out = typeof input === "string" ? input : JSON.stringify(input || "");
@@ -331,11 +418,61 @@ async function writeAuditEvent(action, targetId, details = {}, adminEmail = "Adm
     adminEmail,
     timestamp: new Date().toISOString()
   };
+  memoryAuditLogs.unshift(entry);
+  if (memoryAuditLogs.length > 300) memoryAuditLogs.length = 300;
   const db = await getDbSafe();
   if (db) {
     await db.collection(AUDIT_COLLECTION).insertOne(entry).catch(() => {});
   }
   return entry;
+}
+
+async function recordRateHistoryEvent({ targetType = "COUNTRY", targetId, previous = null, next = null, reason = "", adminEmail = "Admin" } = {}) {
+  const entry = {
+    id: `sg-rate-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+    targetType,
+    targetId: targetId || null,
+    previous,
+    next,
+    reason: String(reason || "").slice(0, 240),
+    adminEmail,
+    timestamp: new Date().toISOString()
+  };
+  memoryRateHistory.unshift(entry);
+  if (memoryRateHistory.length > 300) memoryRateHistory.length = 300;
+  const db = await getDbSafe();
+  if (db) {
+    await db.collection(RATE_HISTORY_COLLECTION).insertOne(entry).catch(() => {});
+  }
+  return entry;
+}
+
+async function getRateHistory({ countryCode = "", limit = 100 } = {}) {
+  const cap = Math.max(1, Math.min(300, Number(limit) || 100));
+  const cleanCode = String(countryCode || "").trim().toUpperCase();
+  const db = await getDbSafe();
+  if (db) {
+    try {
+      const q = cleanCode ? { targetId: cleanCode } : {};
+      const rows = await db.collection(RATE_HISTORY_COLLECTION).find(q).sort({ timestamp: -1 }).limit(cap).toArray();
+      if (rows.length > 0) memoryRateHistory = rows;
+    } catch {}
+  }
+  return memoryRateHistory
+    .filter((r) => !cleanCode || r.targetId === cleanCode)
+    .slice(0, cap);
+}
+
+async function getAuditEvents(limit = 100) {
+  const cap = Math.max(1, Math.min(300, Number(limit) || 100));
+  const db = await getDbSafe();
+  if (db) {
+    try {
+      const rows = await db.collection(AUDIT_COLLECTION).find({ entity: "shipglobal" }).sort({ timestamp: -1 }).limit(cap).toArray();
+      if (rows.length > 0) return rows;
+    } catch {}
+  }
+  return memoryAuditLogs.slice(0, cap);
 }
 
 function mergeControlConfig(raw = {}) {
@@ -347,6 +484,8 @@ function mergeControlConfig(raw = {}) {
     masterEnabled: raw.masterEnabled !== undefined ? Boolean(raw.masterEnabled) : def.masterEnabled,
     apiSwitches: { ...def.apiSwitches },
     packagingRules: { ...def.packagingRules, ...(raw.packagingRules || {}) },
+    weightCategories: { ...def.weightCategories, ...(raw.weightCategories || {}) },
+    rateGroups: { ...def.rateGroups, ...(raw.rateGroups || {}) },
     apiHealth: {
       sandbox: { ...def.apiHealth.sandbox, ...(raw.apiHealth?.sandbox || {}) },
       production: { ...def.apiHealth.production, ...(raw.apiHealth?.production || {}) }
@@ -771,14 +910,31 @@ function normalizeCountryRow(raw = {}, adminEmail = "Admin") {
   }
   const geo = worldwide195.find((c) => c.code === code) || countriesData.find((c) => c.code === code);
   const countryName = String(raw.countryName || geo?.name || code).trim();
-  const rawGroup = String(raw.pricingGroup || "CUSTOM").trim().toUpperCase();
-  const pricingGroup = PRICING_GROUPS[rawGroup] ? rawGroup : "CUSTOM";
+  const requestedGroup = String(raw.rateGroup || raw.pricingGroup || "SPECIAL").trim().toUpperCase();
+  const pricingGroup = toLegacyPricingGroup(requestedGroup);
+  const rateGroup = toRateGroupId(requestedGroup);
   const rateNum = Number(raw.ratePerKgINR);
   if (!Number.isFinite(rateNum) || rateNum < 0) {
     throw new Error(`ratePerKgINR for ${code} must be a valid non-negative number.`);
   }
-  const minNum = Math.max(0, Number(raw.minimumChargeINR || 0) || 0);
+  const minNum = Math.max(0, Number(raw.minimumRecoveryINR ?? raw.minimumChargeINR ?? 0) || 0);
   const handlingNum = Math.max(0, Number(raw.additionalHandlingChargeINR || 0) || 0);
+  const rawRound = String(raw.roundingRule || "NONE").trim().toUpperCase();
+  const roundingRule = ROUNDING_RULES.has(rawRound) ? rawRound : "NONE";
+
+  const parseCatRate = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`Category-specific rate for ${code} must be a non-negative number.`);
+    return Number(n.toFixed(2));
+  };
+  const rawCats = raw.categoryRates && typeof raw.categoryRates === "object" ? raw.categoryRates : {};
+  const categoryRates = {
+    GROUP_A: parseCatRate(rawCats.GROUP_A),
+    GROUP_B: parseCatRate(rawCats.GROUP_B),
+    GROUP_C: parseCatRate(rawCats.GROUP_C)
+  };
+
   const validSources = new Set(["Manual", "ShipGlobal API", "Verified research"]);
   const rateSource = validSources.has(raw.rateSource) ? raw.rateSource : "Manual";
 
@@ -786,12 +942,16 @@ function normalizeCountryRow(raw = {}, adminEmail = "Admin") {
     countryCode: code,
     countryName,
     pricingGroup,
+    rateGroup,
     ratePerKgINR: Number(rateNum.toFixed(2)),
     currency: "INR",
     effectiveDate: String(raw.effectiveDate || new Date().toISOString().slice(0, 10)).slice(0, 10),
     enabled: raw.enabled !== false,
     minimumChargeINR: Number(minNum.toFixed(2)),
+    minimumRecoveryINR: Number(minNum.toFixed(2)),
     additionalHandlingChargeINR: Number(handlingNum.toFixed(2)),
+    roundingRule,
+    categoryRates,
     rateSource,
     lastVerifiedDate: raw.lastVerifiedDate ? String(raw.lastVerifiedDate).slice(0, 10) : null,
     lastVerifiedApiQuoteINR:
@@ -807,6 +967,25 @@ function normalizeCountryRow(raw = {}, adminEmail = "Admin") {
     updatedAt: new Date().toISOString(),
     updatedBy: adminEmail
   };
+}
+
+function applyRoundingRule(amount, roundingRule = "NONE") {
+  const n = Number(amount || 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  switch (String(roundingRule || "NONE").toUpperCase()) {
+    case "CEIL_1":
+      return Math.ceil(n);
+    case "ROUND_1":
+      return Math.round(n);
+    case "CEIL_10":
+      return Math.ceil(n / 10) * 10;
+    case "CEIL_50":
+      return Math.ceil(n / 50) * 50;
+    case "CEIL_100":
+      return Math.ceil(n / 100) * 100;
+    default:
+      return Number(n.toFixed(2));
+  }
 }
 
 async function ensureCountriesLoaded(forceRefresh = false) {
@@ -871,8 +1050,9 @@ async function getCountryPricing(countryCode) {
 
 async function upsertCountryPricing(payload, adminEmail = "Admin") {
   await ensureCountriesLoaded();
-  const existing = memoryCountryPricing.get(String(payload.countryCode || "").trim().toUpperCase()) || {};
-  const normalized = normalizeCountryRow({ ...existing, ...payload }, adminEmail);
+  const codeKey = String(payload.countryCode || "").trim().toUpperCase();
+  const existing = memoryCountryPricing.get(codeKey) || null;
+  const normalized = normalizeCountryRow({ ...(existing || {}), ...payload }, adminEmail);
   memoryCountryPricing.set(normalized.countryCode, normalized);
   const db = await getDbSafe();
   if (db) {
@@ -882,8 +1062,169 @@ async function upsertCountryPricing(payload, adminEmail = "Admin") {
       { upsert: true }
     );
   }
+  await recordRateHistoryEvent({
+    targetType: "COUNTRY",
+    targetId: normalized.countryCode,
+    previous: existing
+      ? {
+          ratePerKgINR: existing.ratePerKgINR,
+          rateGroup: existing.rateGroup || toRateGroupId(existing.pricingGroup),
+          enabled: existing.enabled,
+          effectiveDate: existing.effectiveDate,
+          minimumRecoveryINR: existing.minimumRecoveryINR ?? existing.minimumChargeINR ?? 0,
+          roundingRule: existing.roundingRule || "NONE"
+        }
+      : null,
+    next: {
+      ratePerKgINR: normalized.ratePerKgINR,
+      rateGroup: normalized.rateGroup,
+      enabled: normalized.enabled,
+      effectiveDate: normalized.effectiveDate,
+      minimumRecoveryINR: normalized.minimumRecoveryINR,
+      roundingRule: normalized.roundingRule
+    },
+    reason: payload.adminNotes || (existing ? "Updated country shipping rate" : "Created country shipping rate"),
+    adminEmail
+  });
   await writeAuditEvent("SHIPGLOBAL_UPSERT_COUNTRY_RATE", normalized.countryCode, normalized, adminEmail);
   return normalized;
+}
+
+async function listAllShippableCountries({ search = "", group = "ALL", status = "ALL" } = {}) {
+  await ensureCountriesLoaded();
+  const q = String(search || "").trim().toLowerCase();
+  const g = String(group || "ALL").toUpperCase();
+  const st = String(status || "ALL").toUpperCase();
+
+  const merged = worldwide195.map((geo) => {
+    const code = String(geo.code || "").toUpperCase();
+    const configuredRow = memoryCountryPricing.get(code) || null;
+    if (configuredRow) {
+      return {
+        ...configuredRow,
+        rateGroup: configuredRow.rateGroup || toRateGroupId(configuredRow.pricingGroup),
+        configured: true,
+        sanctioned: SANCTIONED_COUNTRIES.has(code),
+        warning: !configuredRow.enabled
+          ? "Country rate rule is currently disabled for checkout."
+          : configuredRow.adminNotes?.includes("verify")
+          ? configuredRow.adminNotes
+          : null
+      };
+    }
+    const isSanctioned = SANCTIONED_COUNTRIES.has(code);
+    return {
+      countryCode: code,
+      countryName: geo.name,
+      pricingGroup: "CUSTOM",
+      rateGroup: "SPECIAL",
+      ratePerKgINR: null,
+      currency: "INR",
+      effectiveDate: null,
+      enabled: false,
+      configured: false,
+      sanctioned: isSanctioned,
+      minimumChargeINR: 0,
+      minimumRecoveryINR: 0,
+      additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
+      rateSource: "Unconfigured",
+      lastVerifiedDate: null,
+      lastVerifiedApiQuoteINR: null,
+      lastVerifiedApiService: null,
+      referenceNoteINR: null,
+      adminNotes: "",
+      warning: isSanctioned
+        ? "Restricted export destination — cannot be enabled."
+        : code === "IN"
+        ? "Domestic India — handled by domestic checkout workflow."
+        : "Unconfigured country: configure an explicit INR/kg rate or assign to Economy/Standard/Premium/Special before enabling checkout."
+    };
+  });
+
+  // Ensure any custom DB country codes not in worldwide195 are also included
+  for (const row of memoryCountryPricing.values()) {
+    if (!merged.some((m) => m.countryCode === row.countryCode)) {
+      merged.push({ ...row, rateGroup: row.rateGroup || toRateGroupId(row.pricingGroup), configured: true, sanctioned: false, warning: null });
+    }
+  }
+
+  return merged
+    .filter((row) => {
+      if (st === "CONFIGURED" && !row.configured) return false;
+      if (st === "UNCONFIGURED" && row.configured) return false;
+      if (st === "ENABLED" && !row.enabled) return false;
+      if (g !== "ALL" && row.pricingGroup !== g && row.rateGroup !== g) return false;
+      if (q) {
+        const hay = `${row.countryCode} ${row.countryName} ${row.rateGroup} ${row.pricingGroup}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => Number(b.configured) - Number(a.configured) || a.countryName.localeCompare(b.countryName));
+}
+
+async function updateRateGroupDefaults({ groupId, defaultRatePerKgINR, propagateToCountries = false, adminEmail = "Admin" } = {}) {
+  const cleanRateGroup = toRateGroupId(groupId);
+  if (!["ECONOMY", "STANDARD", "PREMIUM", "SPECIAL"].includes(cleanRateGroup)) {
+    throw new Error(`Invalid rate group "${groupId}".`);
+  }
+  const rateNum = defaultRatePerKgINR === null || defaultRatePerKgINR === "" ? null : Number(defaultRatePerKgINR);
+  if (cleanRateGroup !== "SPECIAL" && (!Number.isFinite(rateNum) || rateNum < 0)) {
+    throw new Error(`Default INR/kg rate for ${cleanRateGroup} must be a valid non-negative number.`);
+  }
+  const cfg = await getControlConfig();
+  const prev = cfg.rateGroups?.[cleanRateGroup] || RATE_GROUPS[cleanRateGroup];
+  cfg.rateGroups[cleanRateGroup] = {
+    ...prev,
+    defaultRatePerKgINR: rateNum !== null ? Number(rateNum.toFixed(2)) : prev.defaultRatePerKgINR
+  };
+  cfg.updatedAt = new Date().toISOString();
+  cfg.updatedBy = adminEmail;
+  await persistControlConfig(cfg);
+  await recordRateHistoryEvent({
+    targetType: "RATE_GROUP",
+    targetId: cleanRateGroup,
+    previous: { defaultRatePerKgINR: prev?.defaultRatePerKgINR ?? null },
+    next: { defaultRatePerKgINR: cfg.rateGroups[cleanRateGroup].defaultRatePerKgINR },
+    reason: propagateToCountries ? "Updated group baseline and propagated to linked countries" : "Updated rate group default",
+    adminEmail
+  });
+
+  if (propagateToCountries && rateNum !== null) {
+    await ensureCountriesLoaded();
+    for (const row of memoryCountryPricing.values()) {
+      const rowRg = row.rateGroup || toRateGroupId(row.pricingGroup);
+      if (rowRg === cleanRateGroup) {
+        await upsertCountryPricing({ ...row, ratePerKgINR: rateNum }, adminEmail);
+      }
+    }
+  }
+  await writeAuditEvent("SHIPGLOBAL_UPDATE_RATE_GROUP", cleanRateGroup, cfg.rateGroups[cleanRateGroup], adminEmail);
+  return cfg;
+}
+
+async function updateWeightCategoryConfig(updates = {}, adminEmail = "Admin") {
+  const cfg = await getControlConfig();
+  const prev = JSON.parse(JSON.stringify(cfg.weightCategories || WEIGHT_GROUPS));
+  const next = { ...prev };
+  for (const key of ["GROUP_A", "GROUP_B", "GROUP_C"]) {
+    if (updates[key] && typeof updates[key] === "object") {
+      next[key] = {
+        ...next[key],
+        ...(updates[key].name ? { name: String(updates[key].name).trim().slice(0, 80) } : {}),
+        ...(updates[key].shortLabel ? { shortLabel: String(updates[key].shortLabel).trim().slice(0, 40), badgeLabel: String(updates[key].shortLabel).trim().slice(0, 40) } : {}),
+        ...(updates[key].ruleLabel ? { ruleLabel: String(updates[key].ruleLabel).trim().slice(0, 140) } : {})
+      };
+    }
+  }
+  cfg.weightCategories = next;
+  cfg.updatedAt = new Date().toISOString();
+  cfg.updatedBy = adminEmail;
+  const saved = await persistControlConfig(cfg);
+  await writeAuditEvent("SHIPGLOBAL_UPDATE_WEIGHT_CATEGORIES", "weightCategories", next, adminEmail);
+  return saved;
 }
 
 async function deleteCountryPricing(countryCode, adminEmail = "Admin") {
@@ -1036,8 +1377,14 @@ function extractUnitShippingAudit(prod = {}) {
   const hasDimensions = lengthCm > 0 && breadthCm > 0 && heightCm > 0;
   const inferredGroup = hasWeight ? classifyWeightGroup(packedWeightKg) : null;
   const explicitGroup = prod.weightGroup && WEIGHT_GROUPS[prod.weightGroup] ? prod.weightGroup : null;
-  const weightGroup = explicitGroup || inferredGroup || null;
+  const explicitlyUnassigned = prod.weightGroup === null && Boolean(prod.weightGroupUpdatedAt);
+  const weightGroup = explicitGroup || (explicitlyUnassigned ? null : inferredGroup) || null;
   const groupMatchesWeight = hasWeight && weightGroup ? doesWeightMatchGroup(packedWeightKg, weightGroup) : true;
+
+  let weightVerificationStatus = "VERIFIED";
+  if (!hasWeight && !explicitGroup) weightVerificationStatus = "MISSING";
+  else if (!hasWeight || !hasDimensions) weightVerificationStatus = "NEEDS_VERIFICATION";
+  else if (explicitGroup && !groupMatchesWeight) weightVerificationStatus = "MISMATCH";
 
   const warnings = [];
   if (!hasWeight) warnings.push("Missing packed weight");
@@ -1048,11 +1395,20 @@ function extractUnitShippingAudit(prod = {}) {
 
   const divisor = Number(sc.volumetricDivisor || memoryControlConfig.packagingRules?.volumetricDivisor || 5000);
   const volumetricWeightKg = hasDimensions ? Number(((lengthCm * breadthCm * heightCm) / divisor).toFixed(3)) : 0;
+  const isCategoryC = weightGroup === "GROUP_C";
+  const chargeableWeightKg = hasWeight
+    ? isCategoryC
+      ? Number(Math.max(packedWeightKg, volumetricWeightKg).toFixed(3))
+      : volumetricWeightKg > Number(memoryControlConfig.packagingRules?.volumetricThresholdKg ?? 5)
+      ? Number(Math.max(packedWeightKg, volumetricWeightKg).toFixed(3))
+      : Number(packedWeightKg.toFixed(3))
+    : null;
 
   return {
     productId: prod.id,
     title: prod.title || prod.productName || prod.id,
     sku: prod.sku || "",
+    modelNumber: prod.modelNumber || "",
     category: prod.categoryName || prod.category || "General",
     categorySlug: prod.category || "",
     status: prod.status || "ACTIVE",
@@ -1061,18 +1417,23 @@ function extractUnitShippingAudit(prod = {}) {
     lengthCm: hasDimensions ? Number(lengthCm.toFixed(2)) : null,
     breadthCm: hasDimensions ? Number(breadthCm.toFixed(2)) : null,
     heightCm: hasDimensions ? Number(heightCm.toFixed(2)) : null,
+    weightUnit,
+    dimensionUnit: dimUnit,
     volumetricWeightKg: hasDimensions ? volumetricWeightKg : null,
+    chargeableWeightKg,
     hasWeight,
     hasDimensions,
     isMetadataComplete: hasWeight && hasDimensions,
     weightGroup,
     weightGroupLabel: weightGroup ? WEIGHT_GROUPS[weightGroup].name : "Unassigned",
+    weightCategoryBadge: weightGroup ? WEIGHT_GROUPS[weightGroup].badgeLabel : "Not Assigned",
+    weightVerificationStatus,
     groupMatchesWeight,
     warnings
   };
 }
 
-async function listProductsWithShippingAudit({ search = "", category = "ALL", group = "ALL", incompleteOnly = false } = {}) {
+async function listProductsWithShippingAudit({ search = "", category = "ALL", group = "ALL", incompleteOnly = false, assignedStatus = "ALL", page, limit } = {}) {
   let products = store.getProducts(true);
   if (process.env.NODE_ENV !== "test" && mongoService.isConfigured()) {
     try {
@@ -1090,6 +1451,7 @@ async function listProductsWithShippingAudit({ search = "", category = "ALL", gr
   const q = String(search || "").trim().toLowerCase();
   const cat = String(category || "ALL").trim().toLowerCase();
   const grp = String(group || "ALL").trim().toUpperCase();
+  const assignFilter = String(assignedStatus || "ALL").trim().toUpperCase();
 
   const audited = products
     .filter((p) => p && !p.isDeleted && p.status !== "ARCHIVED")
@@ -1097,6 +1459,7 @@ async function listProductsWithShippingAudit({ search = "", category = "ALL", gr
 
   const summary = {
     totalProducts: audited.length,
+    assigned: audited.filter((p) => Boolean(p.weightGroup)).length,
     groupA: audited.filter((p) => p.weightGroup === "GROUP_A").length,
     groupB: audited.filter((p) => p.weightGroup === "GROUP_B").length,
     groupC: audited.filter((p) => p.weightGroup === "GROUP_C").length,
@@ -1108,26 +1471,45 @@ async function listProductsWithShippingAudit({ search = "", category = "ALL", gr
 
   const filtered = audited.filter((item) => {
     if (cat !== "all" && item.categorySlug.toLowerCase() !== cat && item.category.toLowerCase() !== cat) return false;
+    if (assignFilter === "ASSIGNED" && !item.weightGroup) return false;
+    if (assignFilter === "UNASSIGNED" && item.weightGroup) return false;
     if (grp === "UNASSIGNED" && item.weightGroup) return false;
     if (grp !== "ALL" && grp !== "UNASSIGNED" && item.weightGroup !== grp) return false;
     if (incompleteOnly && item.isMetadataComplete) return false;
     if (q) {
-      const hay = `${item.title} ${item.sku} ${item.productId} ${item.category}`.toLowerCase();
+      const hay = `${item.title} ${item.sku} ${item.modelNumber} ${item.productId} ${item.category}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
+  if (limit !== undefined && Number(limit) > 0) {
+    const perPage = Math.max(1, Math.min(200, Number(limit) || 25));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    const curPage = Math.max(1, Math.min(totalPages, Number(page) || 1));
+    const pagedProducts = filtered.slice((curPage - 1) * perPage, curPage * perPage);
+    return {
+      summary,
+      products: pagedProducts,
+      pagination: { page: curPage, limit: perPage, total, totalPages }
+    };
+  }
+
   return { summary, products: filtered };
 }
 
-async function assignProductsToWeightGroup({ productIds = [], weightGroup, adminEmail = "Admin" } = {}) {
+async function assignProductsToWeightGroup({ productIds = [], weightGroup, allowInlineCategoryOverride = false, adminEmail = "Admin" } = {}) {
   const cleanGroup = weightGroup === null || weightGroup === "" || weightGroup === "UNASSIGNED" ? null : String(weightGroup).trim().toUpperCase();
   if (cleanGroup !== null && !WEIGHT_GROUPS[cleanGroup]) {
-    throw new Error(`Invalid weight group "${weightGroup}". Expected GROUP_A, GROUP_B, GROUP_C, or UNASSIGNED.`);
+    const err = new Error(`Invalid weight group "${weightGroup}". Expected GROUP_A, GROUP_B, GROUP_C, or UNASSIGNED.`);
+    err.httpStatus = 400;
+    throw err;
   }
   if (!Array.isArray(productIds) || productIds.length === 0) {
-    throw new Error("Select at least one product to assign.");
+    const err = new Error("Select at least one product to assign.");
+    err.httpStatus = 400;
+    throw err;
   }
 
   const assigned = [];
@@ -1143,7 +1525,7 @@ async function assignProductsToWeightGroup({ productIds = [], weightGroup, admin
       continue;
     }
     const audit = extractUnitShippingAudit(prod);
-    if (cleanGroup && audit.hasWeight && !doesWeightMatchGroup(audit.packedWeightKg, cleanGroup)) {
+    if (cleanGroup && audit.hasWeight && !doesWeightMatchGroup(audit.packedWeightKg, cleanGroup) && !allowInlineCategoryOverride) {
       rejected.push({
         productId: pid,
         title: audit.title,
@@ -1152,8 +1534,20 @@ async function assignProductsToWeightGroup({ productIds = [], weightGroup, admin
       continue;
     }
 
+    const nextVerification =
+      cleanGroup === null
+        ? audit.hasWeight
+          ? "NEEDS_VERIFICATION"
+          : "MISSING"
+        : !audit.hasWeight || !audit.hasDimensions
+        ? "NEEDS_VERIFICATION"
+        : !doesWeightMatchGroup(audit.packedWeightKg, cleanGroup)
+        ? "MISMATCH"
+        : "VERIFIED";
+
     const updates = {
       weightGroup: cleanGroup,
+      weightVerificationStatus: nextVerification,
       weightGroupUpdatedAt: now,
       weightGroupUpdatedBy: adminEmail,
       updatedAt: now,
@@ -1168,11 +1562,23 @@ async function assignProductsToWeightGroup({ productIds = [], weightGroup, admin
         productId: prod.id,
         title: audit.title,
         warning: !audit.hasWeight
-          ? "Assigned to group, but packed weight is missing. Configure weight before international checkout calculation."
-          : "Assigned to group, but package dimensions (L×B×H) are missing."
+          ? "Assigned to category, but packed weight is missing. Configure weight in Product Weight Assignment."
+          : "Assigned to category, but package dimensions (L×B×H) are missing."
+      });
+    } else if (cleanGroup && audit.hasWeight && !doesWeightMatchGroup(audit.packedWeightKg, cleanGroup)) {
+      warnings.push({
+        productId: prod.id,
+        title: audit.title,
+        warning: `Assigned to ${WEIGHT_GROUPS[cleanGroup].badgeLabel}, while current packed weight is ${audit.packedWeightKg} kg.`
       });
     }
-    assigned.push({ productId: prod.id, title: audit.title, weightGroup: cleanGroup });
+    assigned.push({
+      productId: prod.id,
+      title: audit.title,
+      weightGroup: cleanGroup,
+      weightCategoryBadge: cleanGroup ? WEIGHT_GROUPS[cleanGroup].badgeLabel : "Not Assigned",
+      weightVerificationStatus: nextVerification
+    });
   }
 
   if (db && assigned.length > 0) {
@@ -1316,7 +1722,16 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
 
   let billableWeightKg = deadWeightKg;
   let weightRuleApplied = "DEAD_WEIGHT";
-  if (ruleMode === "THRESHOLD_5KG") {
+  if (weightGroups.has("GROUP_C") || ruleMode === "ALWAYS_MAX") {
+    billableWeightKg = Math.max(deadWeightKg, volumetricWeightKg);
+    weightRuleApplied = weightGroups.has("GROUP_C")
+      ? volumetricWeightKg > deadWeightKg
+        ? "CATEGORY_C_VOLUMETRIC_HIGHER_APPLIED"
+        : "CATEGORY_C_ACTUAL_PACKED_APPLIED"
+      : volumetricWeightKg > deadWeightKg
+      ? "VOLUMETRIC_HIGHER_APPLIED"
+      : "DEAD_WEIGHT_HIGHER_APPLIED";
+  } else if (ruleMode === "THRESHOLD_5KG") {
     if (volumetricWeightKg > thresholdKg) {
       billableWeightKg = Math.max(deadWeightKg, volumetricWeightKg);
       weightRuleApplied =
@@ -1327,10 +1742,6 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
       billableWeightKg = deadWeightKg;
       weightRuleApplied = "DEAD_WEIGHT_UP_TO_5KG_THRESHOLD";
     }
-  } else if (ruleMode === "ALWAYS_MAX") {
-    billableWeightKg = Math.max(deadWeightKg, volumetricWeightKg);
-    weightRuleApplied =
-      volumetricWeightKg > deadWeightKg ? "VOLUMETRIC_HIGHER_APPLIED" : "DEAD_WEIGHT_HIGHER_APPLIED";
   } else if (ruleMode === "DEAD_WEIGHT_ONLY") {
     billableWeightKg = deadWeightKg;
     weightRuleApplied = "DEAD_WEIGHT_ONLY";
@@ -1499,12 +1910,26 @@ async function calculateBusinessShipping({
     };
   }
 
-  const ratePerKgINR = Number(effectiveRow.ratePerKgINR || 0);
+  const effectiveCategoryKey = metrics.weightGroups.includes("GROUP_C")
+    ? "GROUP_C"
+    : metrics.weightGroups.includes("GROUP_B")
+    ? "GROUP_B"
+    : metrics.weightGroups[0] || classifyWeightGroup(metrics.billableWeightKg) || null;
+  const catOverrideRate =
+    effectiveCategoryKey &&
+    effectiveRow.categoryRates &&
+    effectiveRow.categoryRates[effectiveCategoryKey] !== null &&
+    effectiveRow.categoryRates[effectiveCategoryKey] !== undefined
+      ? Number(effectiveRow.categoryRates[effectiveCategoryKey])
+      : null;
+
+  const ratePerKgINR = catOverrideRate !== null && Number.isFinite(catOverrideRate) ? catOverrideRate : Number(effectiveRow.ratePerKgINR || 0);
   const weightCostINR = Number((ratePerKgINR * metrics.billableWeightKg).toFixed(2));
-  const minChargeINR = Number(effectiveRow.minimumChargeINR || 0);
+  const minChargeINR = Number(effectiveRow.minimumRecoveryINR ?? effectiveRow.minimumChargeINR ?? 0);
   const handlingINR = Number(effectiveRow.additionalHandlingChargeINR || 0);
-  const baseShippingINR = Math.max(weightCostINR, minChargeINR);
-  const finalShippingINR = Number((baseShippingINR + handlingINR).toFixed(2));
+  const rawTotalINR = Math.max(weightCostINR, minChargeINR) + handlingINR;
+  const roundingRule = effectiveRow.roundingRule || "NONE";
+  const finalShippingINR = applyRoundingRule(rawTotalINR, roundingRule);
 
   const targetCurrency = String(currency || "INR").toUpperCase();
   const convertedDisplay = currencyService.convertPrice(finalShippingINR, targetCurrency);
@@ -1519,11 +1944,15 @@ async function calculateBusinessShipping({
     countryCode: cleanCountry,
     countryName: effectiveRow.countryName,
     pricingGroup: effectiveRow.pricingGroup,
+    rateGroup: effectiveRow.rateGroup || toRateGroupId(effectiveRow.pricingGroup),
     rateSource: rateSourceUsed,
     ratePerKgINR,
+    categoryRateApplied: catOverrideRate !== null ? effectiveCategoryKey : null,
     weightCostINR,
     minimumChargeINR: minChargeINR,
+    minimumRecoveryINR: minChargeINR,
     additionalHandlingChargeINR: handlingINR,
+    roundingRule,
     shippingINR: finalShippingINR,
     displayCurrency: targetCurrency,
     shippingDisplayAmount: convertedDisplay !== null ? convertedDisplay : finalShippingINR,
@@ -1580,12 +2009,15 @@ function resetInMemoryStateForTests() {
   memoryCountryPricing = new Map(buildInitialSeedCountries().map((c) => [c.countryCode, c]));
   memoryCountriesLoaded = true;
   memoryApiLogs = [];
+  memoryRateHistory = [];
+  memoryAuditLogs = [];
 }
 
 module.exports = {
   OFFICIAL_RESEARCH_METADATA,
   REFERENCE_HANDWRITTEN_NOTES,
   WEIGHT_GROUPS,
+  RATE_GROUPS,
   API_KEYS,
   API_LABELS,
   PRICING_GROUPS,
@@ -1596,12 +2028,17 @@ module.exports = {
   setMasterEnabled,
   setApiSwitch,
   updatePackagingRules,
+  updateRateGroupDefaults,
+  updateWeightCategoryConfig,
   getEffectiveApiAvailability,
   assertApiAllowed,
   recordApiOperationLog,
   getApiLogs,
+  getRateHistory,
+  getAuditEvents,
   getApiHealthMatrix,
   listCountryPricing,
+  listAllShippableCountries,
   getCountryPricing,
   upsertCountryPricing,
   deleteCountryPricing,

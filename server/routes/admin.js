@@ -4664,6 +4664,44 @@ router.put("/product-config/products/:id/shipping", requireAdmin, async (req, re
   }
 });
 
+router.put("/products/:id/weight-category", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const result = await shipglobalControlService.assignProductsToWeightGroup({
+      productIds: [req.params.id],
+      weightGroup: req.body?.weightGroup ?? null,
+      allowInlineCategoryOverride: true,
+      adminEmail: adminActor
+    });
+    if (!result.assigned || result.assigned.length === 0) {
+      const reason = result.rejected?.[0]?.reason || `Product #${req.params.id} not found.`;
+      return res.status(404).json({ success: false, message: reason });
+    }
+    const entry = result.assigned[0];
+    const updatedProduct = store.getProductById(req.params.id, true) || {
+      id: req.params.id,
+      weightGroup: entry.weightGroup,
+      weightVerificationStatus: entry.weightVerificationStatus
+    };
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "PRODUCT_WEIGHT_CATEGORY_UPDATED", req.params.id, {
+        weightGroup: entry.weightGroup,
+        weightVerificationStatus: entry.weightVerificationStatus
+      });
+    }
+    res.json({
+      success: true,
+      weightGroup: entry.weightGroup,
+      weightCategoryBadge: entry.weightCategoryBadge,
+      weightVerificationStatus: entry.weightVerificationStatus,
+      warnings: result.warnings || [],
+      product: updatedProduct
+    });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, message: err.message });
+  }
+});
+
 router.put("/product-config/products/:id/media", requireAdmin, async (req, res) => {
   try {
     const result = await productConfigService.updateProductMediaOrder(req.params.id, req.body || {}, req.admin?.email || "Admin");
@@ -5184,12 +5222,15 @@ router.put("/integrations/settings", requireAdmin, async (req, res) => {
 
 router.get("/shipglobal/overview", requireAdmin, async (req, res) => {
   try {
-    const [config, countries, productAudit, shipments, logs] = await Promise.all([
+    const [config, countries, allCountries, productAudit, shipments, logs, rateHistory, auditLogs] = await Promise.all([
       shipglobalControlService.getControlConfig(),
       shipglobalControlService.listCountryPricing(),
+      shipglobalControlService.listAllShippableCountries(),
       shipglobalControlService.listProductsWithShippingAudit(),
       orderService.getShipmentsDashboardAdmin(req.query || {}),
-      shipglobalControlService.getApiLogs({ limit: 100 })
+      shipglobalControlService.getApiLogs({ limit: 100 }),
+      shipglobalControlService.getRateHistory({ limit: 100 }),
+      shipglobalControlService.getAuditEvents({ limit: 100 })
     ]);
     res.json({
       success: true,
@@ -5198,12 +5239,17 @@ router.get("/shipglobal/overview", requireAdmin, async (req, res) => {
       apiHealthMatrix: shipglobalControlService.getApiHealthMatrix(),
       research: shipglobalControlService.OFFICIAL_RESEARCH_METADATA,
       referenceNotes: shipglobalControlService.REFERENCE_HANDWRITTEN_NOTES,
-      weightGroups: shipglobalControlService.WEIGHT_GROUPS,
+      weightGroups: config.weightCategories || shipglobalControlService.WEIGHT_GROUPS,
+      weightCategories: config.weightCategories || shipglobalControlService.WEIGHT_GROUPS,
+      rateGroups: config.rateGroups || shipglobalControlService.RATE_GROUPS,
       pricingGroups: shipglobalControlService.PRICING_GROUPS,
       countryPricing: countries,
+      allCountries,
       productSummary: productAudit.summary,
       shipmentsDashboard: shipments,
-      recentLogs: logs
+      recentLogs: logs,
+      rateHistory,
+      auditLogs
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -5470,6 +5516,86 @@ router.post("/shipglobal/products/assign-group", requireAdmin, async (req, res) 
     res.json(result);
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/products/:id/shipping", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const body = req.body || {};
+    const weightUnit = body.weightUnit === "g" ? "g" : "kg";
+    const dimensionUnit = body.dimensionUnit === "in" ? "in" : "cm";
+    const payload = {
+      weightUnit,
+      dimensionUnit,
+      ...(body.actualWeight !== undefined ? { actualWeight: Number(body.actualWeight) } : {}),
+      ...(body.packedWeight !== undefined ? { packedWeight: Number(body.packedWeight) } : {}),
+      ...(body.length !== undefined ? { length: Number(body.length) } : {}),
+      ...(body.width !== undefined ? { width: Number(body.width) } : {}),
+      ...(body.height !== undefined ? { height: Number(body.height) } : {})
+    };
+    const updated = await productConfigService.updateProductShippingConfig(req.params.id, payload, adminActor);
+    if (body.weightGroup !== undefined) {
+      await shipglobalControlService.assignProductsToWeightGroup({
+        productIds: [req.params.id],
+        weightGroup: body.weightGroup,
+        allowInlineCategoryOverride: true,
+        adminEmail: adminActor
+      });
+    }
+    const prod = store.getProductById(req.params.id, true);
+    const audit = prod ? shipglobalControlService.extractUnitShippingAudit(prod) : null;
+    if (typeof auditService.logAction === "function") {
+      auditService.logAction(adminActor, "SHIPGLOBAL_PRODUCT_SHIPPING_UPDATED", req.params.id, {
+        ...(updated.shippingConfig || {}),
+        weightGroup: audit?.weightGroup || body.weightGroup || null
+      });
+    }
+    res.json({ success: true, shippingConfig: updated.shippingConfig, product: audit });
+  } catch (err) {
+    res.status(err.httpStatus || 400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/countries/all", requireAdmin, async (req, res) => {
+  try {
+    const countries = await shipglobalControlService.listAllShippableCountries(req.query || {});
+    res.json({ success: true, countries });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/rate-groups", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const config = await shipglobalControlService.updateRateGroupDefaults({ ...(req.body || {}), adminEmail: adminActor });
+    res.json({ success: true, config, rateGroups: config.rateGroups });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put("/shipglobal/weight-categories", requireAdmin, async (req, res) => {
+  try {
+    const adminActor = req.admin?.email || "Admin";
+    const config = await shipglobalControlService.updateWeightCategoryConfig(req.body || {}, adminActor);
+    res.json({ success: true, config, weightCategories: config.weightCategories });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/rate-history", requireAdmin, async (req, res) => {
+  try {
+    const limit = Number(req.query?.limit) || 100;
+    const [rateHistory, auditLogs] = await Promise.all([
+      shipglobalControlService.getRateHistory({ limit, targetCode: req.query?.countryCode || "" }),
+      shipglobalControlService.getAuditEvents({ limit })
+    ]);
+    res.json({ success: true, rateHistory, auditLogs });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 

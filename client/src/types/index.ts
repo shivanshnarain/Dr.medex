@@ -85,6 +85,8 @@ export interface Product {
     countryRestrictions?: string;
     exportDocsRequired?: string | boolean;
   };
+  weightGroup?: string | null;
+  weightVerificationStatus?: string;
   rating: number;
   reviewCount: number;
   isFeatured?: boolean;

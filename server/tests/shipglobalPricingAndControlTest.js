@@ -90,14 +90,19 @@ async function run() {
 
   try {
     // 1. Seeded countries & owner reference notes
-    await test("Seeded 6 countries match exact initial business rates + owner handwritten reference notes preserved", async () => {
+    await test("Seeded 7 countries (incl. Saudi Arabia Special) match initial business rates + owner notes preserved", async () => {
       shipglobalControlService.resetInMemoryStateForTests();
       const countries = await shipglobalControlService.listCountryPricing();
       const byCode = Object.fromEntries(countries.map((c) => [c.countryCode, c]));
+      assert.strictEqual(countries.length, 7);
       assert.strictEqual(byCode.US.ratePerKgINR, 2300);
       assert.strictEqual(byCode.US.pricingGroup, "HIGH_COST");
+      assert.strictEqual(byCode.US.rateGroup, "PREMIUM");
       assert.strictEqual(byCode.FR.ratePerKgINR, 2300);
       assert.strictEqual(byCode.FR.pricingGroup, "HIGH_COST");
+      assert.strictEqual(byCode.SA.ratePerKgINR, 4103);
+      assert.strictEqual(byCode.SA.pricingGroup, "CUSTOM");
+      assert.strictEqual(byCode.SA.rateGroup, "SPECIAL");
       assert.strictEqual(byCode.CA.ratePerKgINR, 1600);
       assert.strictEqual(byCode.CA.pricingGroup, "MEDIUM_COST");
       assert.strictEqual(byCode.DE.ratePerKgINR, 1600);
@@ -633,7 +638,8 @@ async function run() {
       });
       assert.strictEqual(overviewRes.status, 200);
       const overviewJson = await overviewRes.json();
-      assert.strictEqual(overviewJson.countryPricing.length, 6);
+      assert.strictEqual(overviewJson.countryPricing.length, 7);
+      assert(Array.isArray(overviewJson.allCountries) && overviewJson.allCountries.length >= 190, "All shippable countries list should cover global destinations");
       assert(!JSON.stringify(overviewJson).includes("sb-mock-secret-password"), "Sandbox password must never leak in overview");
       assert(!JSON.stringify(overviewJson).includes("prod-mock-secret-password"), "Prod password must never leak in overview");
 
@@ -725,6 +731,138 @@ async function run() {
       const intJson = await intOverview.json();
       const sgProv = (intJson.integrations || []).find((p) => p.id === "shipglobal");
       assert(sgProv && sgProv.name.includes("ShipGlobal"), "ShipGlobal provider must exist in API & Integration Center");
+    });
+
+    // 10. Phase 1 Additions: 195-country registry, Saudi Arabia, Rate Groups, Weight Categories, Inline Product Category & Dims Editor, Rate History
+    await test("Phase 1 refinement: Saudi Arabia, 195-country warnings, category rates, min recovery, rounding, inline All Products category & rate history", async () => {
+      shipglobalControlService.resetInMemoryStateForTests();
+
+      // Saudi Arabia calculation (1 kg = 4103 INR)
+      const sa1 = await shipglobalControlService.previewShippingCalculation({
+        countryCode: "SA",
+        packedWeightKg: 1,
+        quantity: 1
+      });
+      assert.strictEqual(sa1.ratePerKgINR, 4103);
+      assert.strictEqual(sa1.rateGroup, "SPECIAL");
+      assert.strictEqual(sa1.shippingINR, 4103);
+
+      // Category-specific rates, minimum recovery & rounding rule
+      await shipglobalControlService.upsertCountryPricing({
+        countryCode: "JP",
+        countryName: "Japan",
+        rateGroup: "SPECIAL",
+        ratePerKgINR: 1500,
+        categoryRates: { GROUP_A: 1200, GROUP_B: 1400, GROUP_C: 1800 },
+        minimumRecoveryINR: 2500,
+        roundingRule: "CEIL_100",
+        enabled: true
+      });
+      const jpMin = await shipglobalControlService.previewShippingCalculation({ countryCode: "JP", packedWeightKg: 1, quantity: 1 });
+      assert.strictEqual(jpMin.ratePerKgINR, 1200);
+      assert.strictEqual(jpMin.shippingINR, 2500);
+      const jpRound = await shipglobalControlService.previewShippingCalculation({ countryCode: "JP", packedWeightKg: 6, quantity: 1 });
+      assert.strictEqual(jpRound.shippingINR, 10800);
+      // 6.02 kg * 1800 = 10836 -> CEIL_100 = 10900
+      const jpCeil = await shipglobalControlService.previewShippingCalculation({ countryCode: "JP", packedWeightKg: 6.02, weightGroup: "GROUP_C", quantity: 1 });
+      assert.strictEqual(jpCeil.shippingINR, 10900);
+
+      // All 195 destinations with explicit unconfigured warning
+      const allRes = await origFetch(`${baseUrl}/api/admin/shipglobal/countries/all?status=UNCONFIGURED`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(allRes.status, 200);
+      const allJson = await allRes.json();
+      assert(allJson.countries.length > 180);
+      assert(allJson.countries.every((c) => c.configured === false && Boolean(c.warning)));
+
+      // Rate group baseline update & propagation + Rate History
+      const rgRes = await origFetch(`${baseUrl}/api/admin/shipglobal/rate-groups`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ groupId: "ECONOMY", defaultRatePerKgINR: 1100, propagateToCountries: true })
+      });
+      assert.strictEqual(rgRes.status, 200);
+      const aeUpdated = await shipglobalControlService.getCountryPricing("AE");
+      assert.strictEqual(aeUpdated.ratePerKgINR, 1100);
+
+      const histRes = await origFetch(`${baseUrl}/api/admin/shipglobal/rate-history`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(histRes.status, 200);
+      const histJson = await histRes.json();
+      assert(histJson.rateHistory.some((h) => h.targetId === "ECONOMY"));
+      assert(histJson.auditLogs.some((a) => a.action === "SHIPGLOBAL_UPDATE_RATE_GROUP"));
+
+      // Weight categories customization endpoint
+      const wcRes = await origFetch(`${baseUrl}/api/admin/shipglobal/weight-categories`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ GROUP_A: { shortLabel: "Up to 2 kg" } })
+      });
+      assert.strictEqual(wcRes.status, 200);
+
+      // All Products inline weight-category validation + save + clear
+      const invalidCatRes = await origFetch(`${baseUrl}/api/admin/products/${encodeURIComponent(sampleProduct.id)}/weight-category`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ weightGroup: "INVALID_GROUP" })
+      });
+      assert.strictEqual(invalidCatRes.status, 400);
+
+      const missingProdRes = await origFetch(`${baseUrl}/api/admin/products/non-existent-id-xyz/weight-category`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ weightGroup: "GROUP_A" })
+      });
+      assert.strictEqual(missingProdRes.status, 404);
+
+      const inlineSaveRes = await origFetch(`${baseUrl}/api/admin/products/${encodeURIComponent(sampleProduct.id)}/weight-category`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ weightGroup: "GROUP_C" })
+      });
+      assert.strictEqual(inlineSaveRes.status, 200);
+      const inlineSaveJson = await inlineSaveRes.json();
+      assert.strictEqual(inlineSaveJson.weightGroup, "GROUP_C");
+      assert.strictEqual(inlineSaveJson.weightCategoryBadge, "Above 5 kg");
+
+      // Individual product shipping metrics edit (actualWeight, packedWeight, LxBxH + category)
+      const editShipRes = await origFetch(`${baseUrl}/api/admin/shipglobal/products/${encodeURIComponent(sampleProduct.id)}/shipping`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          actualWeight: 1.8,
+          packedWeight: 2.0,
+          length: 35,
+          width: 30,
+          height: 5,
+          weightGroup: "GROUP_A"
+        })
+      });
+      assert.strictEqual(editShipRes.status, 200);
+      const editShipJson = await editShipRes.json();
+      assert.strictEqual(editShipJson.product.weightGroup, "GROUP_A");
+      assert.strictEqual(editShipJson.product.volumetricWeightKg, 1.05);
+
+      // Clear inline weight category explicitly -> stays Not Assigned even with 2kg weight
+      const clearInlineRes = await origFetch(`${baseUrl}/api/admin/products/${encodeURIComponent(sampleProduct.id)}/weight-category`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ weightGroup: "UNASSIGNED" })
+      });
+      assert.strictEqual(clearInlineRes.status, 200);
+      const clearInlineJson = await clearInlineRes.json();
+      assert.strictEqual(clearInlineJson.weightGroup, null);
+      assert.strictEqual(clearInlineJson.weightCategoryBadge, "Not Assigned");
+
+      const clsPageRes = await origFetch(`${baseUrl}/api/admin/shipglobal/products/classification?assignedStatus=UNASSIGNED&page=1&limit=10`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.strictEqual(clsPageRes.status, 200);
+      const clsPageJson = await clsPageRes.json();
+      assert(clsPageJson.pagination && clsPageJson.pagination.limit === 10);
+      assert(clsPageJson.products.some((p) => p.productId === sampleProduct.id));
     });
 
     console.log(`\nSummary: ${passed} passed, ${failed} failed`);

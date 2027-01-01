@@ -28,7 +28,7 @@ import {
   XCircle
 } from "lucide-react";
 
-type SectionKey = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J";
+type SectionKey = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11";
 
 interface Props {
   adminFetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -37,17 +37,45 @@ interface Props {
 }
 
 const SECTIONS: { key: SectionKey; code: string; label: string; icon: React.ReactNode }[] = [
-  { key: "A", code: "A", label: "Overview", icon: <Activity size={13} /> },
-  { key: "B", code: "B", label: "Environments", icon: <Server size={13} /> },
-  { key: "C", code: "C", label: "5 API Controls", icon: <Power size={13} /> },
-  { key: "D", code: "D", label: "Country Pricing", icon: <Globe size={13} /> },
-  { key: "E", code: "E", label: "Weight Groups", icon: <Layers size={13} /> },
-  { key: "F", code: "F", label: "Dimensions & Rules", icon: <Box size={13} /> },
-  { key: "G", code: "G", label: "Rate Logs", icon: <Calculator size={13} /> },
-  { key: "H", code: "H", label: "Shipment Operations", icon: <Truck size={13} /> },
-  { key: "I", code: "I", label: "Error Logs", icon: <Terminal size={13} /> },
-  { key: "J", code: "J", label: "API Health & Tests", icon: <ShieldCheck size={13} /> }
+  { key: "1", code: "1", label: "Overview & Connection", icon: <Activity size={13} /> },
+  { key: "2", code: "2", label: "Country Pricing", icon: <Globe size={13} /> },
+  { key: "3", code: "3", label: "Weight Categories", icon: <Layers size={13} /> },
+  { key: "4", code: "4", label: "Product Assignment", icon: <Package size={13} /> },
+  { key: "5", code: "5", label: "Rate Groups", icon: <ShieldCheck size={13} /> },
+  { key: "6", code: "6", label: "Package Dimensions", icon: <Box size={13} /> },
+  { key: "7", code: "7", label: "Pricing Rules", icon: <FileText size={13} /> },
+  { key: "8", code: "8", label: "API Management", icon: <Power size={13} /> },
+  { key: "9", code: "9", label: "Pricing Simulator", icon: <Calculator size={13} /> },
+  { key: "10", code: "10", label: "Rate History & Audit", icon: <Terminal size={13} /> },
+  { key: "11", code: "11", label: "Shipment Operations", icon: <Truck size={13} /> }
 ];
+
+const RATE_GROUP_META: Record<string, { label: string; legacy: string; defaultRate: number; badgeClass: string }> = {
+  ECONOMY: { label: "Economy", legacy: "LOW_COST", defaultRate: 1000, badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" },
+  STANDARD: { label: "Standard", legacy: "MEDIUM_COST", defaultRate: 1600, badgeClass: "bg-sky-50 text-sky-800 border-sky-200" },
+  PREMIUM: { label: "Premium", legacy: "HIGH_COST", defaultRate: 2300, badgeClass: "bg-violet-50 text-violet-800 border-violet-200" },
+  SPECIAL: { label: "Special", legacy: "CUSTOM", defaultRate: 0, badgeClass: "bg-amber-50 text-amber-900 border-amber-300" }
+};
+
+function resolveGroupLabel(c: any): string {
+  const rg = String(c?.rateGroup || "").toUpperCase();
+  if (RATE_GROUP_META[rg]) return RATE_GROUP_META[rg].label;
+  const pg = String(c?.pricingGroup || "").toUpperCase();
+  if (pg === "LOW_COST") return "Economy";
+  if (pg === "MEDIUM_COST") return "Standard";
+  if (pg === "HIGH_COST") return "Premium";
+  return "Special";
+}
+
+function resolveGroupClass(c: any): string {
+  const rg = String(c?.rateGroup || "").toUpperCase();
+  if (RATE_GROUP_META[rg]) return RATE_GROUP_META[rg].badgeClass;
+  const pg = String(c?.pricingGroup || "").toUpperCase();
+  if (pg === "LOW_COST") return RATE_GROUP_META.ECONOMY.badgeClass;
+  if (pg === "MEDIUM_COST") return RATE_GROUP_META.STANDARD.badgeClass;
+  if (pg === "HIGH_COST") return RATE_GROUP_META.PREMIUM.badgeClass;
+  return RATE_GROUP_META.SPECIAL.badgeClass;
+}
 
 const API_LIST: { key: "rateCalculator" | "addOrder" | "getLabel" | "cancelOrder" | "tracking"; name: string; endpoint: string; note: string }[] = [
   { key: "rateCalculator", name: "1. Rate Calculator", endpoint: "POST /apiv1/rates/calculate", note: "Read-only carrier rate quotes (retry-safe, 15m cache)" },
@@ -71,7 +99,7 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
   providerIncidents = [],
   onRefreshParent
 }) => {
-  const [activeSection, setActiveSection] = useState<SectionKey>("A");
+  const [activeSection, setActiveSection] = useState<SectionKey>("1");
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: "success" | "error" | "warn"; text: string } | null>(null);
@@ -83,6 +111,7 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
   const [logSearch, setLogSearch] = useState<string>("");
 
   // Country pricing state
+  const [countryViewMode, setCountryViewMode] = useState<"CONFIGURED" | "ALL_195">("CONFIGURED");
   const [countrySearch, setCountrySearch] = useState("");
   const [countryGroupFilter, setCountryGroupFilter] = useState("ALL");
   const [countryEnabledFilter, setCountryEnabledFilter] = useState("ALL");
@@ -96,11 +125,21 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
     CA: "M5V2T6",
     DE: "10115",
     GB: "SW1A1AA",
-    AE: "00000"
+    AE: "00000",
+    SA: "11564"
   });
   const [probeResults, setProbeResults] = useState<any | null>(null);
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [csvImportText, setCsvImportText] = useState("");
+
+  // Weight categories & Rate groups config state
+  const [weightCatDraft, setWeightCatDraft] = useState<any>(null);
+  const [rateGroupInputs, setRateGroupInputs] = useState<Record<string, string>>({
+    ECONOMY: "1000",
+    STANDARD: "1600",
+    PREMIUM: "2300"
+  });
+  const [propagateGroup, setPropagateGroup] = useState<boolean>(false);
 
   // Pricing Preview tool
   const [previewCountry, setPreviewCountry] = useState("US");
@@ -119,10 +158,13 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
   const [prodSearch, setProdSearch] = useState("");
   const [prodCategory, setProdCategory] = useState("ALL");
   const [prodGroup, setProdGroup] = useState("ALL");
+  const [prodAssignedFilter, setProdAssignedFilter] = useState<"ALL" | "ASSIGNED" | "UNASSIGNED">("ALL");
   const [prodIncompleteOnly, setProdIncompleteOnly] = useState(false);
+  const [prodPage, setProdPage] = useState(1);
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [assignTargetGroup, setAssignTargetGroup] = useState<"GROUP_A" | "GROUP_B" | "GROUP_C" | "UNASSIGNED">("GROUP_A");
   const [assignFeedback, setAssignFeedback] = useState<any | null>(null);
+  const [editingProdShipping, setEditingProdShipping] = useState<any | null>(null);
 
   // Packaging rules draft
   const [pkgDraft, setPkgDraft] = useState<any>(null);
@@ -167,6 +209,14 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
       if (ovRes.ok && ovJson.success) {
         setOverview(ovJson);
         setPkgDraft(ovJson.config?.packagingRules || null);
+        setWeightCatDraft(ovJson.weightCategories || ovJson.weightGroups || null);
+        if (ovJson.rateGroups) {
+          setRateGroupInputs({
+            ECONOMY: String(ovJson.rateGroups.ECONOMY?.defaultRatePerKgINR ?? 1000),
+            STANDARD: String(ovJson.rateGroups.STANDARD?.defaultRatePerKgINR ?? 1600),
+            PREMIUM: String(ovJson.rateGroups.PREMIUM?.defaultRatePerKgINR ?? 2300)
+          });
+        }
         if (ovJson.shipmentsDashboard) setShipmentsData(ovJson.shipmentsDashboard);
       }
       if (prRes.ok && prJson.success) {
@@ -210,7 +260,7 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
   }, [adminFetch, shipSearch, shipQueue, shipType, shipStatus, shipCountry, shipEnv, shipGroup, shipDateFrom, shipDateTo]);
 
   useEffect(() => {
-    if (activeSection === "H") {
+    if (activeSection === "11") {
       loadShipmentsFiltered();
     }
   }, [activeSection, loadShipmentsFiltered]);
@@ -485,7 +535,91 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) throw new Error(json.message || "Failed to save packaging rules.");
-      notify("success", "Package dimensions & volumetric weight billing rules saved.");
+      notify("success", "Package dimensions & pricing rules saved.");
+      await loadOverview();
+    } catch (err: any) {
+      notify("error", err.message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveWeightCategories = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!weightCatDraft) return;
+    setBusyKey("saveWeightCats");
+    try {
+      const res = await adminFetch("/api/admin/shipglobal/weight-categories", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(weightCatDraft)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.message || "Failed to update weight categories.");
+      notify("success", "Weight categories configuration saved.");
+      await loadOverview();
+    } catch (err: any) {
+      notify("error", err.message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveRateGroup = async (groupId: "ECONOMY" | "STANDARD" | "PREMIUM") => {
+    const val = Number(rateGroupInputs[groupId]);
+    if (!Number.isFinite(val) || val < 0) {
+      return notify("error", `Enter a valid INR/kg rate for ${groupId}.`);
+    }
+    setBusyKey(`rg:${groupId}`);
+    try {
+      const res = await adminFetch("/api/admin/shipglobal/rate-groups", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupId,
+          defaultRatePerKgINR: val,
+          propagateToCountries: propagateGroup
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.message || "Failed to save rate group baseline.");
+      notify(
+        "success",
+        propagateGroup
+          ? `Saved ${groupId} baseline (₹${val}/kg) and propagated to linked countries.`
+          : `Saved ${groupId} default baseline (₹${val}/kg).`
+      );
+      await loadOverview();
+    } catch (err: any) {
+      notify("error", err.message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveSingleProductShipping = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProdShipping) return;
+    setBusyKey("saveSingleProd");
+    try {
+      const res = await adminFetch(`/api/admin/shipglobal/products/${encodeURIComponent(editingProdShipping.productId)}/shipping`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actualWeight: Number(editingProdShipping.actualWeight || 0),
+          packedWeight: Number(editingProdShipping.packedWeight || 0),
+          length: Number(editingProdShipping.length || 0),
+          width: Number(editingProdShipping.width || 0),
+          height: Number(editingProdShipping.height || 0),
+          weightUnit: editingProdShipping.weightUnit || "kg",
+          dimensionUnit: editingProdShipping.dimensionUnit || "cm",
+          weightGroup: editingProdShipping.weightGroup || "UNASSIGNED"
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.message || "Failed to update product shipping configuration.");
+      setEditingProdShipping(null);
+      notify("success", `Saved shipping weight & dimensions for "${editingProdShipping.title}".`);
       await loadOverview();
     } catch (err: any) {
       notify("error", err.message);
@@ -610,16 +744,20 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
   };
 
   const filteredCountries = useMemo(() => {
-    const list: any[] = overview?.countryPricing || [];
+    const list: any[] =
+      countryViewMode === "ALL_195" ? overview?.allCountries || overview?.countryPricing || [] : overview?.countryPricing || [];
     const q = countrySearch.trim().toLowerCase();
     return list.filter((c) => {
-      if (countryGroupFilter !== "ALL" && c.pricingGroup !== countryGroupFilter) return false;
+      if (countryGroupFilter !== "ALL" && c.pricingGroup !== countryGroupFilter && c.rateGroup !== countryGroupFilter) {
+        return false;
+      }
       if (countryEnabledFilter === "ENABLED" && !c.enabled) return false;
       if (countryEnabledFilter === "DISABLED" && c.enabled) return false;
+      if (countryEnabledFilter === "UNCONFIGURED" && c.configured !== false) return false;
       if (q && !`${c.countryName} ${c.countryCode} ${c.adminNotes || ""}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [overview?.countryPricing, countrySearch, countryGroupFilter, countryEnabledFilter]);
+  }, [overview?.countryPricing, overview?.allCountries, countryViewMode, countrySearch, countryGroupFilter, countryEnabledFilter]);
 
   const productCategories = useMemo(() => {
     const set = new Set<string>();
@@ -633,13 +771,23 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
     const q = prodSearch.trim().toLowerCase();
     return prodAudit.products.filter((p) => {
       if (prodCategory !== "ALL" && p.category !== prodCategory) return false;
+      if (prodAssignedFilter === "ASSIGNED" && !p.weightGroup) return false;
+      if (prodAssignedFilter === "UNASSIGNED" && p.weightGroup) return false;
       if (prodGroup === "UNASSIGNED" && p.weightGroup) return false;
       if (prodGroup !== "ALL" && prodGroup !== "UNASSIGNED" && p.weightGroup !== prodGroup) return false;
       if (prodIncompleteOnly && p.isMetadataComplete) return false;
-      if (q && !`${p.title} ${p.sku} ${p.productId}`.toLowerCase().includes(q)) return false;
+      if (q && !`${p.title} ${p.sku} ${p.modelNumber || ""} ${p.productId}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [prodAudit.products, prodSearch, prodCategory, prodGroup, prodIncompleteOnly]);
+  }, [prodAudit.products, prodSearch, prodCategory, prodAssignedFilter, prodGroup, prodIncompleteOnly]);
+
+  const prodPageSize = 15;
+  const prodTotalPages = Math.max(1, Math.ceil(filteredProducts.length / prodPageSize));
+  const clampedProdPage = Math.min(Math.max(1, prodPage), prodTotalPages);
+  const paginatedProductsAudit = useMemo(() => {
+    const start = (clampedProdPage - 1) * prodPageSize;
+    return filteredProducts.slice(start, start + prodPageSize);
+  }, [filteredProducts, clampedProdPage]);
 
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
@@ -726,8 +874,8 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* SECTION A: OVERVIEW DASHBOARD */}
-      {activeSection === "A" && (
+      {/* SECTION 1: OVERVIEW & CONNECTION STATUS */}
+      {activeSection === "1" && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
             <div className="border border-neutral-200 rounded-xl p-3.5 bg-white">
@@ -743,17 +891,17 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
             <div className="border border-neutral-200 rounded-xl p-3.5 bg-white">
               <div className="text-[10px] font-bold uppercase text-neutral-500">Configured Countries</div>
               <div className="text-lg font-black font-mono text-black mt-1">
-                {(overview?.countryPricing || []).filter((c: any) => c.enabled).length} / {(overview?.countryPricing || []).length}
+                {(overview?.countryPricing || []).filter((c: any) => c.enabled).length} / {(overview?.allCountries || overview?.countryPricing || []).length}
               </div>
-              <div className="text-[11px] text-neutral-500">Active business rates</div>
+              <div className="text-[11px] text-neutral-500">Enabled of total destinations</div>
             </div>
             <div className="border border-neutral-200 rounded-xl p-3.5 bg-white">
               <div className="text-[10px] font-bold uppercase text-neutral-500">Classified Products</div>
               <div className="text-lg font-black font-mono text-black mt-1">
-                {(prodAudit.summary?.groupA || 0) + (prodAudit.summary?.groupB || 0) + (prodAudit.summary?.groupC || 0)} / {prodAudit.summary?.totalProducts || 0}
+                {(prodAudit.summary?.assigned ?? ((prodAudit.summary?.groupA || 0) + (prodAudit.summary?.groupB || 0) + (prodAudit.summary?.groupC || 0)))} / {prodAudit.summary?.totalProducts || 0}
               </div>
               <div className="text-[11px] text-amber-700 font-semibold">
-                {prodAudit.summary?.incompleteMetadata || 0} incomplete weight/dims
+                {prodAudit.summary?.unassigned || 0} unassigned • {prodAudit.summary?.incompleteMetadata || 0} incomplete
               </div>
             </div>
             <div className="border border-neutral-200 rounded-xl p-3.5 bg-white">
@@ -768,6 +916,47 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               <div className="text-lg font-black font-mono text-[#2D5A4A] mt-1">{shipmentsData.metrics?.pendingCreation || 0}</div>
               <div className="text-[11px] text-neutral-500">Booked: {shipmentsData.metrics?.booked || 0}</div>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {(["sandbox", "production"] as const).map((envKey) => {
+              const info = envMatrix[envKey] || {};
+              const isActive = activeEnv === envKey;
+              return (
+                <div key={envKey} className={`border rounded-xl p-4 bg-white space-y-2 ${isActive ? "border-[#2D5A4A] ring-1 ring-[#2D5A4A]/20" : "border-neutral-200"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-extrabold uppercase flex items-center gap-1.5">
+                      <Server size={14} className="text-[#2D5A4A]" />
+                      <span>{envKey} Connection</span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${info.configured ? "bg-[#F3F8EE] text-[#2D5A4A]" : "bg-neutral-100 text-neutral-600"}`}>
+                      {info.configured ? "Credentials Ready" : "Not Configured"}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-neutral-500">{info.baseUrl || "—"}</div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-neutral-600">User: <strong className="font-mono text-black">{info.usernameMasked || "—"}</strong></span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busyKey === `test:rateCalculator:${envKey}`}
+                        onClick={() => handleTestApi("rateCalculator", envKey)}
+                        className="px-2.5 py-1 rounded border border-neutral-300 hover:border-[#2D5A4A] font-bold cursor-pointer"
+                      >
+                        Test API
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("8")}
+                        className="px-2.5 py-1 rounded bg-[#2D5A4A] text-white font-bold cursor-pointer"
+                      >
+                        Manage APIs
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3 text-xs">
@@ -816,8 +1005,8 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
         </div>
       )}
 
-      {/* SECTION B: SANDBOX / PRODUCTION ENVIRONMENT */}
-      {activeSection === "B" && (
+      {/* SECTION 8: API MANAGEMENT (SANDBOX/PROD, 5 SWITCHES, TESTER & ERROR LOGS) */}
+      {activeSection === "8" && (
         <div className="space-y-5 text-xs">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {(["sandbox", "production"] as const).map((envKey) => {
@@ -834,7 +1023,9 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                   <div className="flex items-center justify-between gap-2 border-b border-neutral-200 pb-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-extrabold uppercase">{envKey} Environment</h3>
+                        <h3 className="text-sm font-extrabold uppercase flex items-center gap-1.5">
+                          <Server size={14} /> {envKey} Environment
+                        </h3>
                         {isActive && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#2D5A4A] text-white">
                             ACTIVE SERVER ENV
@@ -921,12 +1112,7 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               );
             })}
           </div>
-        </div>
-      )}
 
-      {/* SECTION C: 5 INDEPENDENT API CONTROLS */}
-      {activeSection === "C" && (
-        <div className="space-y-4 text-xs">
           <div className="border border-neutral-200 rounded-xl p-4 bg-white flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-extrabold text-black">Global ShipGlobal Master Switch</h3>
@@ -1043,11 +1229,107 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               );
             })}
           </div>
+
+          {/* Non-Destructive Connection Tester */}
+          <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+            <div>
+              <h3 className="text-sm font-extrabold text-black">Non-Destructive API Health &amp; Connection Tester</h3>
+              <p className="text-neutral-600">
+                Production destructive operations (Add Order, Cancel) are never synthesized automatically. Use Rate Calculator or an authorized Tracking number for Production read-only probes, and Sandbox for full lifecycle testing.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block font-bold mb-1">Country ISO-2</label>
+                <input type="text" maxLength={2} value={testCountryInput} onChange={(e) => setTestCountryInput(e.target.value.toUpperCase())} className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono uppercase" />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Postcode</label>
+                <input type="text" value={testPostcodeInput} onChange={(e) => setTestPostcodeInput(e.target.value)} className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Weight (kg)</label>
+                <input type="number" step="0.1" value={testWeightInput} onChange={(e) => setTestWeightInput(e.target.value)} className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Tracking # (for Tracking / Label test)</label>
+                <input type="text" value={testTrackingInput} onChange={(e) => setTestTrackingInput(e.target.value)} placeholder="Authorized tracking #" className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => handleTestApi("rateCalculator", "sandbox")} className="px-3.5 py-2 rounded-lg border border-neutral-300 font-bold cursor-pointer">
+                Test Rate Calculator (Sandbox)
+              </button>
+              <button type="button" onClick={() => handleTestApi("rateCalculator", "production")} className="px-3.5 py-2 rounded-lg bg-[#2D5A4A] text-white font-bold cursor-pointer">
+                Test Rate Calculator (Production Read-Only)
+              </button>
+              <button type="button" onClick={() => handleTestApi("tracking", "sandbox")} className="px-3.5 py-2 rounded-lg border border-neutral-300 font-bold cursor-pointer">
+                Test Tracking (Sandbox)
+              </button>
+              <button type="button" onClick={() => handleTestApi("tracking", "production")} className="px-3.5 py-2 rounded-lg border border-neutral-300 font-bold cursor-pointer">
+                Test Tracking (Production Read-Only)
+              </button>
+            </div>
+            {apiTestResult && (
+              <pre className="bg-neutral-950 text-emerald-300 rounded-xl p-4 font-mono text-[11px] overflow-x-auto max-h-72">
+                {JSON.stringify(apiTestResult, null, 2)}
+              </pre>
+            )}
+          </div>
+
+          {/* API Error Logs & Diagnostics */}
+          <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-black flex items-center gap-2">
+                <Terminal size={15} className="text-[#2D5A4A]" />
+                ShipGlobal Error Logs &amp; API Diagnostics (Secrets Redacted)
+              </h3>
+              <div className="flex gap-2">
+                <select value={logEnvFilter} onChange={(e) => setLogEnvFilter(e.target.value)} className="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white">
+                  <option value="ALL">All Environments</option>
+                  <option value="sandbox">Sandbox</option>
+                  <option value="production">Production</option>
+                </select>
+                <select value={logOpFilter} onChange={(e) => setLogOpFilter(e.target.value)} className="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white">
+                  <option value="ALL">All Operations</option>
+                  {API_LIST.map((a) => (
+                    <option key={a.key} value={a.key}>{a.name}</option>
+                  ))}
+                </select>
+                <input type="text" value={logSearch} onChange={(e) => setLogSearch(e.target.value)} placeholder="Filter logs..." className="px-2.5 py-1.5 border border-neutral-300 rounded-lg" />
+              </div>
+            </div>
+            <div className="bg-neutral-950 text-neutral-200 rounded-xl p-4 font-mono text-xs space-y-2.5 max-h-72 overflow-y-auto">
+              {filteredLogs.filter((l) => l.status !== "SUCCESS").length === 0 && providerIncidents.length === 0 ? (
+                <div className="text-emerald-400">[OK] No ShipGlobal failed or blocked operations logged.</div>
+              ) : (
+                <>
+                  {filteredLogs
+                    .filter((l) => l.status !== "SUCCESS")
+                    .map((l) => (
+                      <div key={l.id} className="border-b border-neutral-800 pb-2">
+                        <div className="text-red-400 font-bold">
+                          [{fmtDate(l.timestamp)}] [{l.environment.toUpperCase()}] {l.operation} • {l.status} (HTTP {l.httpStatus ?? "—"}) {l.errorCode || ""}
+                        </div>
+                        <div className="text-red-300">{l.errorMessage}</div>
+                      </div>
+                    ))}
+                  {providerIncidents.map((inc) => (
+                    <div key={inc.incidentId} className="border-b border-neutral-800 pb-2">
+                      <div className="text-amber-400 font-bold">
+                        [{fmtDate(inc.latestOccurrenceAt)}] INCIDENT {inc.errorCode}: {inc.message}
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
-      {/* SECTION D: COUNTRY-WISE SHIPPING PRICING + PREVIEW */}
-      {activeSection === "D" && (
+      {/* SECTION 2: COUNTRY-WISE SHIPPING PRICING */}
+      {activeSection === "2" && (
         <div className="space-y-5 text-xs">
           {/* Reference Notes Banner */}
           <div className="border border-amber-300 bg-amber-50/70 rounded-xl p-4 space-y-2">
@@ -1071,6 +1353,22 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
           <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 flex-1">
+                <div className="inline-flex rounded-lg border border-neutral-300 bg-neutral-50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setCountryViewMode("CONFIGURED")}
+                    className={`px-2.5 py-1 rounded-md font-bold cursor-pointer ${countryViewMode === "CONFIGURED" ? "bg-[#2D5A4A] text-white" : "text-neutral-700"}`}
+                  >
+                    Configured ({(overview?.countryPricing || []).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCountryViewMode("ALL_195")}
+                    className={`px-2.5 py-1 rounded-md font-bold cursor-pointer ${countryViewMode === "ALL_195" ? "bg-[#2D5A4A] text-white" : "text-neutral-700"}`}
+                  >
+                    All Destinations ({(overview?.allCountries || []).length})
+                  </button>
+                </div>
                 <div className="relative min-w-[200px] flex-1 max-w-xs">
                   <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                   <input
@@ -1086,11 +1384,11 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                   onChange={(e) => setCountryGroupFilter(e.target.value)}
                   className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
                 >
-                  <option value="ALL">All Pricing Groups</option>
-                  <option value="HIGH_COST">High Cost (₹2,300/kg)</option>
-                  <option value="MEDIUM_COST">Medium Cost (₹1,600/kg)</option>
-                  <option value="LOW_COST">Low Cost (₹1,000/kg)</option>
-                  <option value="CUSTOM">Custom Group</option>
+                  <option value="ALL">All Rate Groups</option>
+                  <option value="ECONOMY">Economy (₹1,000/kg)</option>
+                  <option value="STANDARD">Standard (₹1,600/kg)</option>
+                  <option value="PREMIUM">Premium (₹2,300/kg)</option>
+                  <option value="SPECIAL">Special / Custom</option>
                 </select>
                 <select
                   value={countryEnabledFilter}
@@ -1100,6 +1398,7 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                   <option value="ALL">All Statuses</option>
                   <option value="ENABLED">Enabled</option>
                   <option value="DISABLED">Disabled</option>
+                  <option value="UNCONFIGURED">Unconfigured</option>
                 </select>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1110,12 +1409,16 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                       countryCode: "",
                       countryName: "",
                       pricingGroup: "MEDIUM_COST",
+                      rateGroup: "STANDARD",
                       ratePerKgINR: 1600,
                       currency: "INR",
                       effectiveDate: new Date().toISOString().slice(0, 10),
                       enabled: true,
                       minimumChargeINR: 0,
+                      minimumRecoveryINR: 0,
                       additionalHandlingChargeINR: 0,
+                      roundingRule: "NONE",
+                      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null },
                       rateSource: "Manual",
                       lastVerifiedDate: new Date().toISOString().slice(0, 10),
                       adminNotes: ""
@@ -1238,20 +1541,21 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">Pricing Group</label>
+                    <label className="block font-bold mb-1">Rate Group</label>
                     <select
-                      value={editingCountry.pricingGroup}
+                      value={editingCountry.pricingGroup || "MEDIUM_COST"}
                       onChange={(e) => {
                         const grp = e.target.value;
                         const suggested = grp === "HIGH_COST" ? 2300 : grp === "MEDIUM_COST" ? 1600 : grp === "LOW_COST" ? 1000 : editingCountry.ratePerKgINR;
-                        setEditingCountry({ ...editingCountry, pricingGroup: grp, ratePerKgINR: suggested });
+                        const rg = grp === "LOW_COST" ? "ECONOMY" : grp === "MEDIUM_COST" ? "STANDARD" : grp === "HIGH_COST" ? "PREMIUM" : "SPECIAL";
+                        setEditingCountry({ ...editingCountry, pricingGroup: grp, rateGroup: rg, ratePerKgINR: suggested });
                       }}
                       className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white"
                     >
-                      <option value="HIGH_COST">High Cost</option>
-                      <option value="MEDIUM_COST">Medium Cost</option>
-                      <option value="LOW_COST">Low Cost</option>
-                      <option value="CUSTOM">Custom</option>
+                      <option value="LOW_COST">Economy (₹1,000/kg)</option>
+                      <option value="MEDIUM_COST">Standard (₹1,600/kg)</option>
+                      <option value="HIGH_COST">Premium (₹2,300/kg)</option>
+                      <option value="CUSTOM">Special / Custom</option>
                     </select>
                   </div>
                   <div>
@@ -1261,19 +1565,25 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                       min={0}
                       step="0.01"
                       required
-                      value={editingCountry.ratePerKgINR}
+                      value={editingCountry.ratePerKgINR ?? 0}
                       onChange={(e) => setEditingCountry({ ...editingCountry, ratePerKgINR: Number(e.target.value) })}
                       className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">Minimum Charge (INR)</label>
+                    <label className="block font-bold mb-1">Min Shipping Recovery (INR)</label>
                     <input
                       type="number"
                       min={0}
                       step="0.01"
-                      value={editingCountry.minimumChargeINR ?? 0}
-                      onChange={(e) => setEditingCountry({ ...editingCountry, minimumChargeINR: Number(e.target.value) })}
+                      value={editingCountry.minimumRecoveryINR ?? editingCountry.minimumChargeINR ?? 0}
+                      onChange={(e) =>
+                        setEditingCountry({
+                          ...editingCountry,
+                          minimumRecoveryINR: Number(e.target.value),
+                          minimumChargeINR: Number(e.target.value)
+                        })
+                      }
                       className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
                     />
                   </div>
@@ -1285,6 +1595,80 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                       step="0.01"
                       value={editingCountry.additionalHandlingChargeINR ?? 0}
                       onChange={(e) => setEditingCountry({ ...editingCountry, additionalHandlingChargeINR: Number(e.target.value) })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Rounding Rule</label>
+                    <select
+                      value={editingCountry.roundingRule || "NONE"}
+                      onChange={(e) => setEditingCountry({ ...editingCountry, roundingRule: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white"
+                    >
+                      <option value="NONE">Exact (No Extra Rounding)</option>
+                      <option value="CEIL_10">Ceil to Nearest ₹10</option>
+                      <option value="CEIL_50">Ceil to Nearest ₹50</option>
+                      <option value="CEIL_100">Ceil to Nearest ₹100</option>
+                      <option value="ROUND_NEAREST_1">Nearest ₹1</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Cat A (≤2kg) INR/kg (Opt.)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={editingCountry.categoryRates?.GROUP_A ?? ""}
+                      onChange={(e) =>
+                        setEditingCountry({
+                          ...editingCountry,
+                          categoryRates: {
+                            ...(editingCountry.categoryRates || {}),
+                            GROUP_A: e.target.value === "" ? null : Number(e.target.value)
+                          }
+                        })
+                      }
+                      placeholder="Use base rate"
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Cat B (2–5kg) INR/kg (Opt.)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={editingCountry.categoryRates?.GROUP_B ?? ""}
+                      onChange={(e) =>
+                        setEditingCountry({
+                          ...editingCountry,
+                          categoryRates: {
+                            ...(editingCountry.categoryRates || {}),
+                            GROUP_B: e.target.value === "" ? null : Number(e.target.value)
+                          }
+                        })
+                      }
+                      placeholder="Use base rate"
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Cat C (&gt;5kg) INR/kg (Opt.)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={editingCountry.categoryRates?.GROUP_C ?? ""}
+                      onChange={(e) =>
+                        setEditingCountry({
+                          ...editingCountry,
+                          categoryRates: {
+                            ...(editingCountry.categoryRates || {}),
+                            GROUP_C: e.target.value === "" ? null : Number(e.target.value)
+                          }
+                        })
+                      }
+                      placeholder="Use base rate"
                       className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
                     />
                   </div>
@@ -1380,14 +1764,24 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                       </td>
                       <td className="p-2.5">
                         <div className="font-bold text-black">{c.countryName}</div>
-                        <div className="font-mono text-[11px] text-neutral-500">{c.countryCode} • {c.effectiveDate}</div>
+                        <div className="font-mono text-[11px] text-neutral-500">
+                          {c.countryCode} {c.effectiveDate ? `• ${c.effectiveDate}` : "• Unconfigured"}
+                        </div>
+                        {c.warning && (
+                          <div className="text-[10px] text-amber-800 font-semibold mt-0.5">{c.warning}</div>
+                        )}
                       </td>
-                      <td className="p-2.5 font-semibold">{c.pricingGroup}</td>
+                      <td className="p-2.5">
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${resolveGroupClass(c)}`}>
+                          {resolveGroupLabel(c)}
+                        </span>
+                      </td>
                       <td className="p-2.5 font-mono font-black text-[#2D5A4A]">
-                        ₹{Number(c.ratePerKgINR).toLocaleString()}
-                        {(c.minimumChargeINR > 0 || c.additionalHandlingChargeINR > 0) && (
+                        {c.ratePerKgINR != null ? `₹${Number(c.ratePerKgINR).toLocaleString()}` : <span className="text-amber-700 font-normal">Not Set</span>}
+                        {((c.minimumRecoveryINR || c.minimumChargeINR) > 0 || c.additionalHandlingChargeINR > 0 || (c.roundingRule && c.roundingRule !== "NONE")) && (
                           <div className="text-[10px] text-neutral-500 font-normal">
-                            Min ₹{c.minimumChargeINR} + Hand ₹{c.additionalHandlingChargeINR}
+                            Min ₹{c.minimumRecoveryINR ?? c.minimumChargeINR ?? 0} • Hand ₹{c.additionalHandlingChargeINR ?? 0}
+                            {c.roundingRule && c.roundingRule !== "NONE" ? ` • ${c.roundingRule}` : ""}
                           </div>
                         )}
                       </td>
@@ -1418,29 +1812,43 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                         </span>
                       </td>
                       <td className="p-2.5 text-right whitespace-nowrap space-x-1.5">
+                        {!c.sanctioned && (
+                          <button
+                            type="button"
+                            disabled={busyKey === `probe:${c.countryCode}`}
+                            onClick={() => handleProbeCountryRate(c.countryCode)}
+                            className="px-2 py-1 rounded border border-neutral-300 hover:border-[#2D5A4A] font-bold cursor-pointer"
+                          >
+                            Probe API
+                          </button>
+                        )}
                         <button
                           type="button"
-                          disabled={busyKey === `probe:${c.countryCode}`}
-                          onClick={() => handleProbeCountryRate(c.countryCode)}
-                          className="px-2 py-1 rounded border border-neutral-300 hover:border-[#2D5A4A] font-bold cursor-pointer"
-                        >
-                          Probe API
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingCountry({ ...c })}
+                          onClick={() =>
+                            setEditingCountry({
+                              ...c,
+                              ratePerKgINR: c.ratePerKgINR ?? 1600,
+                              pricingGroup: c.configured ? c.pricingGroup : "CUSTOM",
+                              rateGroup: c.configured ? c.rateGroup : "SPECIAL",
+                              effectiveDate: c.effectiveDate || new Date().toISOString().slice(0, 10),
+                              enabled: c.configured ? c.enabled !== false : true,
+                              rateSource: c.rateSource === "Unconfigured" ? "Manual" : c.rateSource || "Manual"
+                            })
+                          }
                           className="px-2 py-1 rounded border border-neutral-300 font-bold cursor-pointer"
                         >
-                          Edit
+                          {c.configured === false ? "Configure" : "Edit"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCountry(c.countryCode)}
-                          className="px-2 py-1 rounded border border-red-200 text-red-700 font-bold cursor-pointer"
-                          aria-label={`Delete ${c.countryCode}`}
-                        >
-                          <Trash2 size={12} className="inline" />
-                        </button>
+                        {c.configured !== false && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCountry(c.countryCode)}
+                            className="px-2 py-1 rounded border border-red-200 text-red-700 font-bold cursor-pointer"
+                            aria-label={`Delete ${c.countryCode}`}
+                          >
+                            <Trash2 size={12} className="inline" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1463,138 +1871,138 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               </div>
             )}
           </div>
-
-          {/* Country Pricing Preview Tool */}
-          <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
-            <h3 className="text-sm font-extrabold text-black flex items-center gap-2">
-              <Calculator size={15} className="text-[#2D5A4A]" />
-              Country Shipping Pricing Preview Calculator
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-              <div>
-                <label className="block font-bold mb-1">Country</label>
-                <input
-                  type="text"
-                  maxLength={2}
-                  value={previewCountry}
-                  onChange={(e) => setPreviewCountry(e.target.value.toUpperCase())}
-                  className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono uppercase"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block font-bold mb-1">Product (Optional)</label>
-                <select
-                  value={previewProductId}
-                  onChange={(e) => setPreviewProductId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white"
-                >
-                  <option value="">Custom Weight / Group</option>
-                  {prodAudit.products.map((p) => (
-                    <option key={p.productId} value={p.productId}>
-                      {p.title} ({p.packedWeightKg ? `${p.packedWeightKg} kg` : "No weight"})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Weight (kg)</label>
-                <input type="number" step="0.1" value={previewWeightKg} onChange={(e) => setPreviewWeightKg(e.target.value)} className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono" />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Weight Group</label>
-                <select value={previewWeightGroup} onChange={(e) => setPreviewWeightGroup(e.target.value)} className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white">
-                  <option value="">Auto</option>
-                  <option value="GROUP_A">Group A (≤2kg)</option>
-                  <option value="GROUP_B">Group B (2-5kg)</option>
-                  <option value="GROUP_C">Group C (&gt;5kg)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Qty</label>
-                <input type="number" min={1} value={previewQty} onChange={(e) => setPreviewQty(e.target.value)} className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono" />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Dims (L×B×H cm)</label>
-                <div className="flex gap-1">
-                  <input type="number" value={previewLen} onChange={(e) => setPreviewLen(e.target.value)} className="w-1/3 px-1 py-1.5 border border-neutral-300 rounded font-mono text-center" />
-                  <input type="number" value={previewBrd} onChange={(e) => setPreviewBrd(e.target.value)} className="w-1/3 px-1 py-1.5 border border-neutral-300 rounded font-mono text-center" />
-                  <input type="number" value={previewHgt} onChange={(e) => setPreviewHgt(e.target.value)} className="w-1/3 px-1 py-1.5 border border-neutral-300 rounded font-mono text-center" />
-                </div>
-              </div>
-              <div className="flex items-end gap-1.5">
-                <select value={previewCurr} onChange={(e) => setPreviewCurr(e.target.value)} className="px-2 py-1.5 border border-neutral-300 rounded bg-white font-mono">
-                  <option value="USD">USD</option>
-                  <option value="INR">INR</option>
-                  <option value="EUR">EUR</option>
-                  <option value="GBP">GBP</option>
-                  <option value="CAD">CAD</option>
-                  <option value="AED">AED</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={handleRunPreview}
-                  disabled={busyKey === "preview"}
-                  className="px-3 py-1.5 rounded bg-[#2D5A4A] text-white font-bold cursor-pointer whitespace-nowrap"
-                >
-                  Calculate
-                </button>
-              </div>
-            </div>
-
-            {previewResult && (
-              <div className={`p-3.5 rounded-lg border ${previewResult.blocked ? "bg-red-50 border-red-200 text-red-900" : "bg-[#F3F8EE] border-[#7AA05A] text-[#2D5A4A]"}`}>
-                {previewResult.blocked ? (
-                  <div>
-                    <strong>Blocked ({previewResult.errorCode}):</strong> {previewResult.message}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <span className="text-[10px] uppercase font-bold block">Destination / Group</span>
-                      <strong>{previewResult.countryName} ({previewResult.pricingGroup})</strong>
-                    </div>
-                    <div>
-                      <span className="text-[10px] uppercase font-bold block">Weight Breakdown</span>
-                      <strong>
-                        Packed {previewResult.metrics?.packedWeightKg} kg • Vol {previewResult.metrics?.volumetricWeightKg} kg → Billable {previewResult.metrics?.billableWeightKg} kg
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="text-[10px] uppercase font-bold block">Rule Applied</span>
-                      <strong className="font-mono">{previewResult.metrics?.weightRuleApplied}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[10px] uppercase font-bold block">Calculated Shipping</span>
-                      <strong className="text-base font-mono">
-                        ₹{Number(previewResult.shippingINR || 0).toLocaleString()} INR ({previewResult.displayCurrency} {Number(previewResult.shippingDisplayAmount || 0).toFixed(2)})
-                      </strong>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
         </div>
       )}
 
-      {/* SECTION E: PRODUCT WEIGHT CLASSIFICATION */}
-      {activeSection === "E" && (
+      {/* SECTION 3: WEIGHT CATEGORIES */}
+      {activeSection === "3" && (
         <div className="space-y-4 text-xs">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <form onSubmit={handleSaveWeightCategories} className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-black">Configurable Product Weight Categories</h3>
+                <p className="text-neutral-600">
+                  Inclusive/exclusive weight bands prevent overlapping assignments. Category C automatically applies chargeable weight = max(packed, volumetric).
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={busyKey === "saveWeightCats" || !weightCatDraft}
+                className="px-4 py-2 rounded-lg bg-[#2D5A4A] text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyKey === "saveWeightCats" ? "Saving..." : "Save Weight Categories"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {(["GROUP_A", "GROUP_B", "GROUP_C"] as const).map((gKey) => {
+                const wc = (weightCatDraft && weightCatDraft[gKey]) || {};
+                const count =
+                  gKey === "GROUP_A"
+                    ? prodAudit.summary?.groupA || 0
+                    : gKey === "GROUP_B"
+                    ? prodAudit.summary?.groupB || 0
+                    : prodAudit.summary?.groupC || 0;
+                const band =
+                  gKey === "GROUP_A"
+                    ? "> 0 kg to ≤ 2 kg"
+                    : gKey === "GROUP_B"
+                    ? "> 2 kg to ≤ 5 kg"
+                    : "> 5 kg (Special dimensional/chargeable weight)";
+                return (
+                  <div key={gKey} className="border border-neutral-200 rounded-xl p-4 bg-neutral-50/70 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-bold text-[#2D5A4A]">{gKey}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-neutral-300 font-mono text-[11px] font-bold">
+                        {count} product(s)
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-neutral-700">Boundary: {band}</div>
+                    <div>
+                      <label className="block font-bold mb-1">Display Name</label>
+                      <input
+                        type="text"
+                        value={wc.name || ""}
+                        onChange={(e) =>
+                          setWeightCatDraft({
+                            ...(weightCatDraft || {}),
+                            [gKey]: { ...wc, name: e.target.value }
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Badge Label (All Products Table)</label>
+                      <input
+                        type="text"
+                        value={wc.shortLabel || wc.badgeLabel || ""}
+                        onChange={(e) =>
+                          setWeightCatDraft({
+                            ...(weightCatDraft || {}),
+                            [gKey]: { ...wc, shortLabel: e.target.value, badgeLabel: e.target.value }
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Policy / Calculation Note</label>
+                      <input
+                        type="text"
+                        value={wc.ruleLabel || ""}
+                        onChange={(e) =>
+                          setWeightCatDraft({
+                            ...(weightCatDraft || {}),
+                            [gKey]: { ...wc, ruleLabel: e.target.value }
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProdGroup(gKey);
+                        setProdPage(1);
+                        setActiveSection("4");
+                      }}
+                      className="w-full px-3 py-1.5 rounded-lg border border-[#2D5A4A] text-[#2D5A4A] bg-white font-bold hover:bg-[#F3F8EE] cursor-pointer"
+                    >
+                      View &amp; Assign Products →
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* SECTION 4: PRODUCT WEIGHT ASSIGNMENT */}
+      {activeSection === "4" && (
+        <div className="space-y-4 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
             <div className="border border-neutral-200 rounded-xl p-3 bg-white">
-              <div className="text-[10px] font-bold uppercase text-neutral-500">Group A (≤ 2 kg)</div>
+              <div className="text-[10px] font-bold uppercase text-neutral-500">Assigned Total</div>
+              <div className="text-lg font-black font-mono text-black">
+                {prodAudit.summary?.assigned ?? ((prodAudit.summary?.groupA || 0) + (prodAudit.summary?.groupB || 0) + (prodAudit.summary?.groupC || 0))} / {prodAudit.summary?.totalProducts || 0}
+              </div>
+            </div>
+            <div className="border border-neutral-200 rounded-xl p-3 bg-white">
+              <div className="text-[10px] font-bold uppercase text-neutral-500">Up to 2 kg (Cat A)</div>
               <div className="text-lg font-black font-mono text-[#2D5A4A]">{prodAudit.summary?.groupA || 0}</div>
             </div>
             <div className="border border-neutral-200 rounded-xl p-3 bg-white">
-              <div className="text-[10px] font-bold uppercase text-neutral-500">Group B (&gt; 2 – 5 kg)</div>
+              <div className="text-[10px] font-bold uppercase text-neutral-500">2–5 kg (Cat B)</div>
               <div className="text-lg font-black font-mono text-[#2D5A4A]">{prodAudit.summary?.groupB || 0}</div>
             </div>
             <div className="border border-neutral-200 rounded-xl p-3 bg-white">
-              <div className="text-[10px] font-bold uppercase text-neutral-500">Group C (&gt; 5 kg)</div>
+              <div className="text-[10px] font-bold uppercase text-neutral-500">Above 5 kg (Cat C)</div>
               <div className="text-lg font-black font-mono text-[#2D5A4A]">{prodAudit.summary?.groupC || 0}</div>
             </div>
             <div className="border border-neutral-200 rounded-xl p-3 bg-white">
-              <div className="text-[10px] font-bold uppercase text-neutral-500">Unassigned</div>
+              <div className="text-[10px] font-bold uppercase text-neutral-500">Not Assigned</div>
               <div className="text-lg font-black font-mono text-neutral-700">{prodAudit.summary?.unassigned || 0}</div>
             </div>
             <div className="border border-amber-300 rounded-xl p-3 bg-amber-50">
@@ -1611,26 +2019,63 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                   <input
                     type="text"
                     value={prodSearch}
-                    onChange={(e) => setProdSearch(e.target.value)}
-                    placeholder="Search product name or SKU..."
+                    onChange={(e) => {
+                      setProdSearch(e.target.value);
+                      setProdPage(1);
+                    }}
+                    placeholder="Search name, SKU, or model..."
                     className="w-full pl-8 pr-3 py-2 border border-neutral-300 rounded-lg"
                   />
                 </div>
-                <select value={prodCategory} onChange={(e) => setProdCategory(e.target.value)} className="px-3 py-2 border border-neutral-300 rounded-lg bg-white">
-                  <option value="ALL">All Categories</option>
+                <select
+                  value={prodCategory}
+                  onChange={(e) => {
+                    setProdCategory(e.target.value);
+                    setProdPage(1);
+                  }}
+                  className="px-3 py-2 border border-neutral-300 rounded-lg bg-white"
+                >
+                  <option value="ALL">All Store Categories</option>
                   {productCategories.map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
-                <select value={prodGroup} onChange={(e) => setProdGroup(e.target.value)} className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold">
-                  <option value="ALL">All Weight Groups</option>
-                  <option value="GROUP_A">Group A — Up to 2 kg</option>
-                  <option value="GROUP_B">Group B — Above 2 kg to 5 kg</option>
-                  <option value="GROUP_C">Group C — Above 5 kg</option>
-                  <option value="UNASSIGNED">Unassigned</option>
+                <select
+                  value={prodGroup}
+                  onChange={(e) => {
+                    setProdGroup(e.target.value);
+                    setProdPage(1);
+                  }}
+                  className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+                >
+                  <option value="ALL">All Weight Categories</option>
+                  <option value="GROUP_A">Up to 2 kg (Category A)</option>
+                  <option value="GROUP_B">2–5 kg (Category B)</option>
+                  <option value="GROUP_C">Above 5 kg (Category C)</option>
+                  <option value="UNASSIGNED">Not Assigned</option>
+                </select>
+                <select
+                  value={prodAssignedFilter}
+                  onChange={(e) => {
+                    setProdAssignedFilter(e.target.value as any);
+                    setProdPage(1);
+                  }}
+                  className="px-3 py-2 border border-neutral-300 rounded-lg bg-white font-semibold"
+                >
+                  <option value="ALL">All Assignment Statuses</option>
+                  <option value="ASSIGNED">Assigned Only</option>
+                  <option value="UNASSIGNED">Unassigned Only</option>
                 </select>
                 <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
-                  <input type="checkbox" checked={prodIncompleteOnly} onChange={(e) => setProdIncompleteOnly(e.target.checked)} className="accent-[#2D5A4A]" />
+                  <input
+                    type="checkbox"
+                    checked={prodIncompleteOnly}
+                    onChange={(e) => {
+                      setProdIncompleteOnly(e.target.checked);
+                      setProdPage(1);
+                    }}
+                    className="accent-[#2D5A4A]"
+                  />
                   <span>Incomplete Only</span>
                 </label>
               </div>
@@ -1638,23 +2083,23 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                 href="/api/admin/shipglobal/products/classification/export"
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-neutral-300 font-bold"
               >
-                <Download size={13} /> Export Classification CSV
+                <Download size={13} /> Export CSV
               </a>
             </div>
 
             {/* Assign Products Bulk Controls */}
             <div className="p-3 rounded-xl bg-[#F3F8EE] border border-[#7AA05A] flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-extrabold text-[#2D5A4A]">Assign Products ({selectedProductIds.length} selected):</span>
+                <span className="font-extrabold text-[#2D5A4A]">Assign Selected ({selectedProductIds.length}):</span>
                 <select
                   value={assignTargetGroup}
                   onChange={(e) => setAssignTargetGroup(e.target.value as any)}
                   className="px-3 py-1.5 border border-neutral-300 rounded-lg bg-white font-bold"
                 >
-                  <option value="GROUP_A">GROUP A — UP TO 2 KG (&gt;0 to ≤2 kg)</option>
-                  <option value="GROUP_B">GROUP B — ABOVE 2 KG TO 5 KG (&gt;2 to ≤5 kg)</option>
-                  <option value="GROUP_C">GROUP C — ABOVE 5 KG (&gt;5 kg)</option>
-                  <option value="UNASSIGNED">Clear Group Assignment</option>
+                  <option value="GROUP_A">Up to 2 kg (GROUP A: &gt;0 to ≤2 kg)</option>
+                  <option value="GROUP_B">2–5 kg (GROUP B: &gt;2 to ≤5 kg)</option>
+                  <option value="GROUP_C">Above 5 kg (GROUP C: &gt;5 kg)</option>
+                  <option value="UNASSIGNED">Clear Category Assignment</option>
                 </select>
                 <button
                   type="button"
@@ -1666,9 +2111,106 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                 </button>
               </div>
               <Link to="/admin/product-configuration?tab=shipping" className="font-bold text-[#2D5A4A] hover:underline">
-                Edit Weights in Product Shipping Config →
+                Open Full Product Config →
               </Link>
             </div>
+
+            {/* Inline Single-Product Weight & L×B×H Editor */}
+            {editingProdShipping && (
+              <form onSubmit={handleSaveSingleProductShipping} className="p-4 rounded-xl border border-[#2D5A4A] bg-neutral-50 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-extrabold text-[#2D5A4A]">
+                    Configure Weight &amp; Dimensions — {editingProdShipping.title}
+                  </div>
+                  <button type="button" onClick={() => setEditingProdShipping(null)} className="text-neutral-500 hover:text-black cursor-pointer">
+                    <X size={15} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+                  <div>
+                    <label className="block font-bold mb-1">Actual Wt (kg)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={editingProdShipping.actualWeight}
+                      onChange={(e) => setEditingProdShipping({ ...editingProdShipping, actualWeight: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Packed Wt (kg)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      required
+                      value={editingProdShipping.packedWeight}
+                      onChange={(e) => setEditingProdShipping({ ...editingProdShipping, packedWeight: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Length (cm)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      required
+                      value={editingProdShipping.length}
+                      onChange={(e) => setEditingProdShipping({ ...editingProdShipping, length: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Breadth (cm)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      required
+                      value={editingProdShipping.width}
+                      onChange={(e) => setEditingProdShipping({ ...editingProdShipping, width: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Height (cm)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      required
+                      value={editingProdShipping.height}
+                      onChange={(e) => setEditingProdShipping({ ...editingProdShipping, height: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-mono"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block font-bold mb-1">Assigned Category</label>
+                    <select
+                      value={editingProdShipping.weightGroup || "UNASSIGNED"}
+                      onChange={(e) => setEditingProdShipping({ ...editingProdShipping, weightGroup: e.target.value })}
+                      className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white font-bold"
+                    >
+                      <option value="UNASSIGNED">Not Assigned</option>
+                      <option value="GROUP_A">Up to 2 kg (Category A)</option>
+                      <option value="GROUP_B">2–5 kg (Category B)</option>
+                      <option value="GROUP_C">Above 5 kg (Category C)</option>
+                    </select>
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="submit"
+                      disabled={busyKey === "saveSingleProd"}
+                      className="w-full px-3 py-1.5 rounded bg-[#2D5A4A] text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {busyKey === "saveSingleProd" ? "Saving..." : "Save Product"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
 
             {assignFeedback && (assignFeedback.rejected?.length > 0 || assignFeedback.warnings?.length > 0) && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 space-y-1">
@@ -1681,29 +2223,38 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="overflow-x-auto border border-neutral-200 rounded-xl max-h-[520px] overflow-y-auto">
+            <div className="overflow-x-auto border border-neutral-200 rounded-xl">
               <table className="w-full text-left border-collapse">
-                <thead className="sticky top-0 bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
                   <tr>
                     <th className="p-2.5">
                       <input
                         type="checkbox"
-                        checked={filteredProducts.length > 0 && selectedProductIds.length === filteredProducts.length}
-                        onChange={(e) =>
-                          setSelectedProductIds(e.target.checked ? filteredProducts.map((p) => p.productId) : [])
+                        checked={
+                          paginatedProductsAudit.length > 0 &&
+                          paginatedProductsAudit.every((p) => selectedProductIds.includes(p.productId))
                         }
+                        onChange={(e) => {
+                          const pageIds = paginatedProductsAudit.map((p) => p.productId);
+                          setSelectedProductIds((prev) =>
+                            e.target.checked
+                              ? Array.from(new Set([...prev, ...pageIds]))
+                              : prev.filter((id) => !pageIds.includes(id))
+                          );
+                        }}
                       />
                     </th>
-                    <th className="p-2.5">Product &amp; SKU</th>
+                    <th className="p-2.5">Product, SKU &amp; Model</th>
                     <th className="p-2.5">Category</th>
-                    <th className="p-2.5">Actual / Packed Weight</th>
-                    <th className="p-2.5">Dimensions (cm)</th>
-                    <th className="p-2.5">Assigned Group</th>
-                    <th className="p-2.5">Warnings &amp; Actions</th>
+                    <th className="p-2.5">Actual / Packed Wt</th>
+                    <th className="p-2.5">L×B×H &amp; Vol / Chargeable</th>
+                    <th className="p-2.5">Weight Category</th>
+                    <th className="p-2.5">Status / Warnings</th>
+                    <th className="p-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200">
-                  {filteredProducts.map((p) => (
+                  {paginatedProductsAudit.map((p) => (
                     <tr key={p.productId} className={!p.isMetadataComplete ? "bg-amber-50/35" : "hover:bg-neutral-50"}>
                       <td className="p-2.5">
                         <input
@@ -1718,48 +2269,203 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                       </td>
                       <td className="p-2.5">
                         <div className="font-bold text-black">{p.title}</div>
-                        <div className="font-mono text-[11px] text-neutral-500">{p.sku}</div>
+                        <div className="font-mono text-[11px] text-neutral-500">
+                          {p.sku || "No SKU"}{p.modelNumber ? ` • Model: ${p.modelNumber}` : ""}
+                        </div>
                       </td>
                       <td className="p-2.5">{p.category}</td>
                       <td className="p-2.5 font-mono">
                         {p.hasWeight ? `${p.actualWeightKg} kg / ${p.packedWeightKg} kg` : <span className="text-red-700 font-bold">Missing weight</span>}
                       </td>
                       <td className="p-2.5 font-mono">
-                        {p.hasDimensions ? `${p.lengthCm}×${p.breadthCm}×${p.heightCm}` : <span className="text-amber-800">Missing dims</span>}
+                        {p.hasDimensions ? (
+                          <div>
+                            <span>{p.lengthCm}×{p.breadthCm}×{p.heightCm} cm</span>
+                            <div className="text-[10px] text-neutral-500">
+                              Vol: {p.volumetricWeightKg} kg{p.chargeableWeightKg != null ? ` • Chg: ${p.chargeableWeightKg} kg` : ""}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-amber-800">Missing dims</span>
+                        )}
                       </td>
                       <td className="p-2.5">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${p.weightGroup ? "bg-[#F3F8EE] text-[#2D5A4A]" : "bg-neutral-100 text-neutral-600"}`}>
-                          {p.weightGroupLabel}
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${p.weightGroup ? "bg-[#F3F8EE] text-[#2D5A4A]" : "bg-amber-100 text-amber-900"}`}>
+                          {p.weightCategoryBadge || p.weightGroupLabel}
                         </span>
                       </td>
                       <td className="p-2.5">
+                        <div className="font-mono text-[10px] font-bold text-neutral-600">{p.weightVerificationStatus}</div>
                         {p.warnings?.length > 0 ? (
                           <div className="text-[11px] text-amber-900 font-semibold">{p.warnings.join(" • ")}</div>
                         ) : (
-                          <span className="text-emerald-700 font-semibold">Complete</span>
+                          <span className="text-emerald-700 font-semibold">Verified Complete</span>
                         )}
+                      </td>
+                      <td className="p-2.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingProdShipping({
+                              productId: p.productId,
+                              title: p.title,
+                              actualWeight: p.actualWeightKg ?? "",
+                              packedWeight: p.packedWeightKg ?? "",
+                              length: p.lengthCm ?? 35,
+                              width: p.breadthCm ?? 30,
+                              height: p.heightCm ?? 5,
+                              weightUnit: p.weightUnit || "kg",
+                              dimensionUnit: p.dimensionUnit || "cm",
+                              weightGroup: p.weightGroup || "UNASSIGNED"
+                            })
+                          }
+                          className="px-2.5 py-1 rounded border border-neutral-300 hover:border-[#2D5A4A] font-bold cursor-pointer"
+                        >
+                          Edit Weight / Dims
+                        </button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+
+            {prodTotalPages > 1 && (
+              <div className="flex items-center justify-between pt-1">
+                <div className="text-neutral-600">
+                  Showing {filteredProducts.length === 0 ? 0 : (clampedProdPage - 1) * prodPageSize + 1}–{Math.min(clampedProdPage * prodPageSize, filteredProducts.length)} of {filteredProducts.length} products
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={clampedProdPage <= 1}
+                    onClick={() => setProdPage((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded border border-neutral-300 font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-mono font-bold px-2">Page {clampedProdPage} / {prodTotalPages}</span>
+                  <button
+                    type="button"
+                    disabled={clampedProdPage >= prodTotalPages}
+                    onClick={() => setProdPage((p) => Math.min(prodTotalPages, p + 1))}
+                    className="px-2.5 py-1 rounded border border-neutral-300 font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* SECTION F: PACKAGE DIMENSIONS & VOLUMETRIC WEIGHT */}
-      {activeSection === "F" && pkgDraft && (
+      {/* SECTION 5: COUNTRY RATE GROUPS */}
+      {activeSection === "5" && (
+        <div className="space-y-4 text-xs">
+          <div className="border border-neutral-200 rounded-xl p-4 bg-white flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-black">Country Rate Groups</h3>
+              <p className="text-neutral-600">
+                Commercial starting baselines: <strong>Economy (₹1,000/kg)</strong>, <strong>Standard (₹1,600/kg)</strong>, <strong>Premium (₹2,300/kg)</strong>, and <strong>Special (Custom)</strong>. Canada &amp; Germany carry review flags to verify Standard vs Premium tiers.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 font-bold text-[#2D5A4A] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={propagateGroup}
+                onChange={(e) => setPropagateGroup(e.target.checked)}
+                className="accent-[#2D5A4A]"
+              />
+              <span>Propagate rate edits to linked countries</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {(["ECONOMY", "STANDARD", "PREMIUM", "SPECIAL"] as const).map((rgKey) => {
+              const meta = RATE_GROUP_META[rgKey];
+              const serverRg = overview?.rateGroups?.[rgKey] || {};
+              const linked = (overview?.countryPricing || []).filter(
+                (c: any) => (c.rateGroup || "SPECIAL") === rgKey || c.pricingGroup === meta.legacy
+              );
+              return (
+                <div key={rgKey} className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
+                      {meta.label}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-neutral-500">{linked.length} countries</span>
+                  </div>
+                  <div className="text-[11px] text-neutral-600">
+                    {rgKey === "SPECIAL"
+                      ? "Individually negotiated/special country tariffs (e.g. Saudi Arabia ₹4,103)."
+                      : serverRg.description || `Baseline ₹${meta.defaultRate}/kg`}
+                  </div>
+                  {rgKey !== "SPECIAL" && (
+                    <div className="space-y-2 pt-1">
+                      <label className="block font-bold">Default Rate / kg (INR)</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          value={rateGroupInputs[rgKey] ?? String(meta.defaultRate)}
+                          onChange={(e) => setRateGroupInputs({ ...rateGroupInputs, [rgKey]: e.target.value })}
+                          className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono font-bold"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyKey === `rg:${rgKey}`}
+                          onClick={() => handleSaveRateGroup(rgKey)}
+                          className="px-3 py-1.5 rounded bg-[#2D5A4A] text-white font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="border-t border-neutral-200 pt-2 space-y-1">
+                    <div className="text-[10px] font-bold uppercase text-neutral-500">Assigned Destinations</div>
+                    {linked.length === 0 ? (
+                      <div className="text-neutral-400">None assigned</div>
+                    ) : (
+                      linked.map((c: any) => (
+                        <div key={c.countryCode} className="flex items-center justify-between bg-neutral-50 px-2 py-1 rounded">
+                          <span className="font-semibold">{c.countryName} ({c.countryCode})</span>
+                          <span className="font-mono font-bold text-[#2D5A4A]">₹{Number(c.ratePerKgINR).toLocaleString()}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCountryViewMode("CONFIGURED");
+                      setCountryGroupFilter(rgKey);
+                      setActiveSection("2");
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg border border-neutral-300 font-bold hover:border-[#2D5A4A] cursor-pointer"
+                  >
+                    Manage in Country Pricing →
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 6: PACKAGE DIMENSIONS */}
+      {activeSection === "6" && pkgDraft && (
         <form onSubmit={handleSavePackagingRules} className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
             <div>
               <h3 className="text-sm font-extrabold text-black">Package Dimensions &amp; Volumetric Weight Rules</h3>
               <p className="text-neutral-600">
-                Reference box: 35 × 30 × 5 cm ÷ 5000 = <strong>1.05 kg</strong>. Up to 5 kg volumetric threshold bills dead weight; above 5 kg bills max(dead, volumetric).
+                Reference box: 35 × 30 × 5 cm ÷ 5000 = <strong>1.05 kg</strong>. Up to 5 kg volumetric threshold bills dead weight; Category C or volumetric &gt; 5 kg uses max(dead, volumetric).
               </p>
             </div>
             <button type="submit" disabled={busyKey === "savePkg"} className="px-4 py-2 rounded-lg bg-[#2D5A4A] text-white font-bold cursor-pointer">
-              Save Packaging Rules
+              Save Package Dimensions
             </button>
           </div>
 
@@ -1792,88 +2498,359 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
                 <option value="DEAD_WEIGHT_ONLY">Dead Weight Only</option>
               </select>
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-3">
               <label className="block font-bold mb-1">Default Packaging Type</label>
               <input type="text" value={pkgDraft.packagingType} onChange={(e) => setPkgDraft({ ...pkgDraft, packagingType: e.target.value })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg" />
-            </div>
-            <div>
-              <label className="block font-bold mb-1">Unconfigured Country Behavior</label>
-              <select value={pkgDraft.fallbackUnconfiguredCountryMode} onChange={(e) => setPkgDraft({ ...pkgDraft, fallbackUnconfiguredCountryMode: e.target.value })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white">
-                <option value="BLOCK_QUOTE_PENDING">Block &amp; Show Quote Pending (Recommended)</option>
-                <option value="ADMIN_FALLBACK">Use Admin-Defined Fallback Rate</option>
-              </select>
-            </div>
-            {pkgDraft.fallbackUnconfiguredCountryMode === "ADMIN_FALLBACK" && (
-              <div>
-                <label className="block font-bold mb-1">Fallback Rate / kg (INR)</label>
-                <input type="number" min={0} value={pkgDraft.fallbackUnconfiguredCountryRateINR} onChange={(e) => setPkgDraft({ ...pkgDraft, fallbackUnconfiguredCountryRateINR: Number(e.target.value) })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono" />
-              </div>
-            )}
-            <div>
-              <label className="block font-bold mb-1">Domestic (India) Rule</label>
-              <select value={pkgDraft.domesticRuleMode} onChange={(e) => setPkgDraft({ ...pkgDraft, domesticRuleMode: e.target.value })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white">
-                <option value="EXISTING_WORKFLOW">Preserve Existing Domestic Workflow</option>
-                <option value="USE_IN_COUNTRY_RATE">Use IN Country Pricing Rule</option>
-              </select>
             </div>
           </div>
         </form>
       )}
 
-      {/* SECTION G: RATE CALCULATOR LOGS */}
-      {activeSection === "G" && (
-        <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold text-black">Rate Calculator API Logs</h3>
-            <button type="button" onClick={loadOverview} className="px-3 py-1.5 rounded-lg border border-neutral-300 font-bold cursor-pointer">
-              Refresh Logs
-            </button>
-          </div>
-          <div className="overflow-x-auto border border-neutral-200 rounded-xl">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
-                  <th className="p-2.5">Timestamp</th>
-                  <th className="p-2.5">Env</th>
-                  <th className="p-2.5">Destination &amp; Weight</th>
-                  <th className="p-2.5">Result / Services</th>
-                  <th className="p-2.5">Status</th>
-                  <th className="p-2.5">Latency</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200">
-                {logs.filter((l) => l.operation === "rateCalculator").length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="p-6 text-center text-neutral-500">No Rate Calculator API calls logged yet.</td>
+      {/* SECTION 7: PRICING RULES & ADJUSTMENTS */}
+      {activeSection === "7" && pkgDraft && (
+        <div className="space-y-4 text-xs">
+          <form onSubmit={handleSavePackagingRules} className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-black">Pricing Rules, Domestic Safeguards &amp; Unconfigured Country Policy</h3>
+                <p className="text-neutral-600">
+                  Configure how unconfigured export countries, India domestic orders, minimum recovery, handling surcharges, and rounding rules behave.
+                </p>
+              </div>
+              <button type="submit" disabled={busyKey === "savePkg"} className="px-4 py-2 rounded-lg bg-[#2D5A4A] text-white font-bold cursor-pointer">
+                Save Pricing Rules
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block font-bold mb-1">Domestic (India) Workflow</label>
+                <select value={pkgDraft.domesticRuleMode} onChange={(e) => setPkgDraft({ ...pkgDraft, domesticRuleMode: e.target.value })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white">
+                  <option value="EXISTING_WORKFLOW">Preserve Existing Domestic Workflow</option>
+                  <option value="USE_IN_COUNTRY_RATE">Use IN Country Pricing Rule</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Unconfigured Country Behavior</label>
+                <select value={pkgDraft.fallbackUnconfiguredCountryMode} onChange={(e) => setPkgDraft({ ...pkgDraft, fallbackUnconfiguredCountryMode: e.target.value })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white">
+                  <option value="BLOCK_QUOTE_PENDING">Block &amp; Show Quote Pending (Recommended)</option>
+                  <option value="ADMIN_FALLBACK">Use Admin-Defined Fallback Rate</option>
+                </select>
+              </div>
+              {pkgDraft.fallbackUnconfiguredCountryMode === "ADMIN_FALLBACK" && (
+                <div>
+                  <label className="block font-bold mb-1">Fallback Rate / kg (INR)</label>
+                  <input type="number" min={0} value={pkgDraft.fallbackUnconfiguredCountryRateINR} onChange={(e) => setPkgDraft({ ...pkgDraft, fallbackUnconfiguredCountryRateINR: Number(e.target.value) })} className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono" />
+                </div>
+              )}
+            </div>
+          </form>
+
+          <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+            <h4 className="text-sm font-extrabold text-black">Active Country Adjustments (Minimum Recovery, Handling, Category Overrides &amp; Rounding)</h4>
+            <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                    <th className="p-2.5">Country</th>
+                    <th className="p-2.5">Base Rate / kg</th>
+                    <th className="p-2.5">Cat A / B / C Overrides</th>
+                    <th className="p-2.5">Min Recovery</th>
+                    <th className="p-2.5">Handling Fee</th>
+                    <th className="p-2.5">Rounding Rule</th>
+                    <th className="p-2.5 text-right">Edit</th>
                   </tr>
-                ) : (
-                  logs
-                    .filter((l) => l.operation === "rateCalculator")
-                    .map((l) => (
-                      <tr key={l.id}>
-                        <td className="p-2.5 whitespace-nowrap">{fmtDate(l.timestamp)}</td>
-                        <td className="p-2.5 font-mono uppercase font-bold">{l.environment}</td>
-                        <td className="p-2.5 font-mono">
-                          {l.requestSummary?.country_iso_code_2} ({l.requestSummary?.postcode}) • {l.requestSummary?.package_weight} kg
-                        </td>
-                        <td className="p-2.5">
-                          {l.responseSummary?.servicesCount != null
-                            ? `${l.responseSummary.servicesCount} services (top: ${l.responseSummary.topServices?.[0]?.service || "—"} ₹${l.responseSummary.topServices?.[0]?.amount ?? "—"})`
-                            : l.errorMessage || "—"}
-                        </td>
-                        <td className="p-2.5 font-bold">{l.status} (HTTP {l.httpStatus ?? "—"})</td>
-                        <td className="p-2.5 font-mono">{l.latencyMs != null ? `${l.latencyMs} ms` : "—"}</td>
-                      </tr>
-                    ))
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {(overview?.countryPricing || []).map((c: any) => (
+                    <tr key={c.countryCode}>
+                      <td className="p-2.5 font-bold">{c.countryName} ({c.countryCode})</td>
+                      <td className="p-2.5 font-mono">₹{Number(c.ratePerKgINR).toLocaleString()}</td>
+                      <td className="p-2.5 font-mono text-[11px]">
+                        {[
+                          c.categoryRates?.GROUP_A != null ? `A:₹${c.categoryRates.GROUP_A}` : null,
+                          c.categoryRates?.GROUP_B != null ? `B:₹${c.categoryRates.GROUP_B}` : null,
+                          c.categoryRates?.GROUP_C != null ? `C:₹${c.categoryRates.GROUP_C}` : null
+                        ]
+                          .filter(Boolean)
+                          .join(" • ") || "Uses base rate"}
+                      </td>
+                      <td className="p-2.5 font-mono">₹{c.minimumRecoveryINR ?? c.minimumChargeINR ?? 0}</td>
+                      <td className="p-2.5 font-mono">₹{c.additionalHandlingChargeINR ?? 0}</td>
+                      <td className="p-2.5 font-mono">{c.roundingRule || "NONE"}</td>
+                      <td className="p-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCountry({ ...c });
+                            setActiveSection("2");
+                          }}
+                          className="px-2.5 py-1 rounded border border-neutral-300 font-bold cursor-pointer"
+                        >
+                          Edit Adjustments
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* SECTION H: ADMIN SHIPPING & LOGISTICS OPERATIONS */}
-      {activeSection === "H" && (
+      {/* SECTION 9: PRICING SIMULATOR */}
+      {activeSection === "9" && (
+        <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4 text-xs">
+          <div>
+            <h3 className="text-sm font-extrabold text-black flex items-center gap-2">
+              <Calculator size={15} className="text-[#2D5A4A]" />
+              Shipping Pricing Simulator (Server Authoritative Engine)
+            </h3>
+            <p className="text-neutral-600">
+              Simulate single-item or multi-unit shipments with actual packed weight, package L×B×H dimensions, weight categories, minimum recovery, handling, rounding, and currency conversion.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+            <div>
+              <label className="block font-bold mb-1">Country ISO-2</label>
+              <input
+                type="text"
+                maxLength={2}
+                value={previewCountry}
+                onChange={(e) => setPreviewCountry(e.target.value.toUpperCase())}
+                className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono uppercase"
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="block font-bold mb-1">Product (Optional)</label>
+              <select
+                value={previewProductId}
+                onChange={(e) => setPreviewProductId(e.target.value)}
+                className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white"
+              >
+                <option value="">Custom Weight / Category</option>
+                {prodAudit.products.map((p) => (
+                  <option key={p.productId} value={p.productId}>
+                    {p.title} ({p.packedWeightKg ? `${p.packedWeightKg} kg` : "No weight"})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold mb-1">Weight (kg)</label>
+              <input type="number" step="0.1" value={previewWeightKg} onChange={(e) => setPreviewWeightKg(e.target.value)} className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono" />
+            </div>
+            <div>
+              <label className="block font-bold mb-1">Weight Category</label>
+              <select value={previewWeightGroup} onChange={(e) => setPreviewWeightGroup(e.target.value)} className="w-full px-2.5 py-1.5 border border-neutral-300 rounded bg-white">
+                <option value="">Auto</option>
+                <option value="GROUP_A">Up to 2 kg (Cat A)</option>
+                <option value="GROUP_B">2–5 kg (Cat B)</option>
+                <option value="GROUP_C">Above 5 kg (Cat C)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold mb-1">Qty</label>
+              <input type="number" min={1} value={previewQty} onChange={(e) => setPreviewQty(e.target.value)} className="w-full px-2.5 py-1.5 border border-neutral-300 rounded font-mono" />
+            </div>
+            <div>
+              <label className="block font-bold mb-1">Dims (L×B×H cm)</label>
+              <div className="flex gap-1">
+                <input type="number" value={previewLen} onChange={(e) => setPreviewLen(e.target.value)} className="w-1/3 px-1 py-1.5 border border-neutral-300 rounded font-mono text-center" />
+                <input type="number" value={previewBrd} onChange={(e) => setPreviewBrd(e.target.value)} className="w-1/3 px-1 py-1.5 border border-neutral-300 rounded font-mono text-center" />
+                <input type="number" value={previewHgt} onChange={(e) => setPreviewHgt(e.target.value)} className="w-1/3 px-1 py-1.5 border border-neutral-300 rounded font-mono text-center" />
+              </div>
+            </div>
+            <div className="flex items-end gap-1.5">
+              <select value={previewCurr} onChange={(e) => setPreviewCurr(e.target.value)} className="px-2 py-1.5 border border-neutral-300 rounded bg-white font-mono">
+                <option value="USD">USD</option>
+                <option value="INR">INR</option>
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+                <option value="CAD">CAD</option>
+                <option value="AED">AED</option>
+                <option value="SAR">SAR</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleRunPreview}
+                disabled={busyKey === "preview"}
+                className="px-3 py-1.5 rounded bg-[#2D5A4A] text-white font-bold cursor-pointer whitespace-nowrap"
+              >
+                Calculate
+              </button>
+            </div>
+          </div>
+
+          {previewResult && (
+            <div className={`p-4 rounded-xl border ${previewResult.blocked ? "bg-red-50 border-red-200 text-red-900" : "bg-[#F3F8EE] border-[#7AA05A] text-[#2D5A4A]"}`}>
+              {previewResult.blocked ? (
+                <div>
+                  <strong>Blocked ({previewResult.errorCode}):</strong> {previewResult.message}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold block">Destination / Group</span>
+                      <strong>{previewResult.countryName} ({resolveGroupLabel(previewResult)})</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold block">Weight Breakdown</span>
+                      <strong>
+                        Packed {previewResult.metrics?.packedWeightKg} kg • Vol {previewResult.metrics?.volumetricWeightKg} kg → Billable {previewResult.metrics?.billableWeightKg} kg
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold block">Rule &amp; Rate / kg</span>
+                      <strong className="font-mono">
+                        ₹{previewResult.ratePerKgINR}/kg • {previewResult.metrics?.weightRuleApplied}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold block">Calculated Shipping</span>
+                      <strong className="text-base font-mono">
+                        ₹{Number(previewResult.shippingINR || 0).toLocaleString()} INR ({previewResult.displayCurrency} {Number(previewResult.shippingDisplayAmount || 0).toFixed(2)})
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="font-mono text-[11px] bg-white/80 rounded-lg px-3 py-2 border border-[#7AA05A]/50">
+                    Formula: Base ₹{Number(previewResult.baseChargeINR || 0).toLocaleString()} + Handling ₹{Number(previewResult.additionalHandlingChargeINR || 0).toLocaleString()} (Min Recovery ₹{Number(previewResult.minimumRecoveryINR ?? previewResult.minimumChargeINR ?? 0).toLocaleString()}, Rounding: {previewResult.roundingRule || "NONE"}) = ₹{Number(previewResult.shippingINR || 0).toLocaleString()} INR
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 10: RATE HISTORY & AUDIT LOGS */}
+      {activeSection === "10" && (
+        <div className="space-y-5 text-xs">
+          <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-black">Country &amp; Rate Group Change History</h3>
+              <button type="button" onClick={loadOverview} className="px-3 py-1.5 rounded-lg border border-neutral-300 font-bold cursor-pointer">
+                Refresh History
+              </button>
+            </div>
+            <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                    <th className="p-2.5">Timestamp</th>
+                    <th className="p-2.5">Target</th>
+                    <th className="p-2.5">Previous Rate / Group</th>
+                    <th className="p-2.5">New Rate / Group</th>
+                    <th className="p-2.5">Reason &amp; Admin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {(overview?.rateHistory || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-5 text-center text-neutral-500">No country or group rate changes recorded yet.</td>
+                    </tr>
+                  ) : (
+                    (overview?.rateHistory || []).map((rh: any) => (
+                      <tr key={rh.id}>
+                        <td className="p-2.5 whitespace-nowrap">{fmtDate(rh.timestamp)}</td>
+                        <td className="p-2.5 font-mono font-bold">{rh.targetType}: {rh.targetId}</td>
+                        <td className="p-2.5 font-mono text-neutral-600">
+                          {rh.previous ? `₹${rh.previous.ratePerKgINR ?? rh.previous.defaultRatePerKgINR ?? "—"} (${rh.previous.rateGroup || "—"})` : "New Entry"}
+                        </td>
+                        <td className="p-2.5 font-mono font-bold text-[#2D5A4A]">
+                          ₹{rh.next?.ratePerKgINR ?? rh.next?.defaultRatePerKgINR ?? "—"} ({rh.next?.rateGroup || "—"})
+                        </td>
+                        <td className="p-2.5">{rh.reason} • <span className="font-mono text-[11px]">{rh.adminEmail}</span></td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
+            <h3 className="text-sm font-extrabold text-black">Admin ShipGlobal Audit Trail</h3>
+            <div className="overflow-x-auto border border-neutral-200 rounded-xl max-h-72 overflow-y-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                  <tr>
+                    <th className="p-2.5">Timestamp</th>
+                    <th className="p-2.5">Action</th>
+                    <th className="p-2.5">Target</th>
+                    <th className="p-2.5">Admin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {(overview?.auditLogs || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="p-5 text-center text-neutral-500">No ShipGlobal admin configuration events logged in this session.</td>
+                    </tr>
+                  ) : (
+                    (overview?.auditLogs || []).map((ev: any) => (
+                      <tr key={ev.id}>
+                        <td className="p-2.5 whitespace-nowrap">{fmtDate(ev.timestamp)}</td>
+                        <td className="p-2.5 font-mono font-bold text-black">{ev.action}</td>
+                        <td className="p-2.5 font-mono">{ev.targetId || "—"}</td>
+                        <td className="p-2.5 font-mono text-neutral-600">{ev.adminEmail}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="border border-neutral-200 rounded-xl p-4 bg-white space-y-3">
+            <h3 className="text-sm font-extrabold text-black">Rate Calculator API Call Logs</h3>
+            <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                    <th className="p-2.5">Timestamp</th>
+                    <th className="p-2.5">Env</th>
+                    <th className="p-2.5">Destination &amp; Weight</th>
+                    <th className="p-2.5">Result / Services</th>
+                    <th className="p-2.5">Status</th>
+                    <th className="p-2.5">Latency</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {logs.filter((l) => l.operation === "rateCalculator").length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-neutral-500">No Rate Calculator API calls logged yet.</td>
+                    </tr>
+                  ) : (
+                    logs
+                      .filter((l) => l.operation === "rateCalculator")
+                      .map((l) => (
+                        <tr key={l.id}>
+                          <td className="p-2.5 whitespace-nowrap">{fmtDate(l.timestamp)}</td>
+                          <td className="p-2.5 font-mono uppercase font-bold">{l.environment}</td>
+                          <td className="p-2.5 font-mono">
+                            {l.requestSummary?.country_iso_code_2} ({l.requestSummary?.postcode}) • {l.requestSummary?.package_weight} kg
+                          </td>
+                          <td className="p-2.5">
+                            {l.responseSummary?.servicesCount != null
+                              ? `${l.responseSummary.servicesCount} services (top: ${l.responseSummary.topServices?.[0]?.service || "—"} ₹${l.responseSummary.topServices?.[0]?.amount ?? "—"})`
+                              : l.errorMessage || "—"}
+                          </td>
+                          <td className="p-2.5 font-bold">{l.status} (HTTP {l.httpStatus ?? "—"})</td>
+                          <td className="p-2.5 font-mono">{l.latencyMs != null ? `${l.latencyMs} ms` : "—"}</td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 11: ADMIN SHIPPING & LOGISTICS OPERATIONS */}
+      {activeSection === "11" && (
         <div className="space-y-4 text-xs">
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
             {[
@@ -2115,109 +3092,6 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {/* SECTION I: ERROR LOGS & DIAGNOSTICS */}
-      {activeSection === "I" && (
-        <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold text-black flex items-center gap-2">
-              <Terminal size={15} className="text-[#2D5A4A]" />
-              ShipGlobal Error Logs &amp; API Diagnostics (Secrets Redacted)
-            </h3>
-            <div className="flex gap-2">
-              <select value={logEnvFilter} onChange={(e) => setLogEnvFilter(e.target.value)} className="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white">
-                <option value="ALL">All Environments</option>
-                <option value="sandbox">Sandbox</option>
-                <option value="production">Production</option>
-              </select>
-              <select value={logOpFilter} onChange={(e) => setLogOpFilter(e.target.value)} className="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white">
-                <option value="ALL">All Operations</option>
-                {API_LIST.map((a) => (
-                  <option key={a.key} value={a.key}>{a.name}</option>
-                ))}
-              </select>
-              <input type="text" value={logSearch} onChange={(e) => setLogSearch(e.target.value)} placeholder="Filter logs..." className="px-2.5 py-1.5 border border-neutral-300 rounded-lg" />
-            </div>
-          </div>
-
-          <div className="bg-neutral-950 text-neutral-200 rounded-xl p-4 font-mono text-xs space-y-2.5 max-h-96 overflow-y-auto">
-            {filteredLogs.filter((l) => l.status !== "SUCCESS").length === 0 && providerIncidents.length === 0 ? (
-              <div className="text-emerald-400">[OK] No ShipGlobal failed or blocked operations logged.</div>
-            ) : (
-              <>
-                {filteredLogs
-                  .filter((l) => l.status !== "SUCCESS")
-                  .map((l) => (
-                    <div key={l.id} className="border-b border-neutral-800 pb-2">
-                      <div className="text-red-400 font-bold">
-                        [{fmtDate(l.timestamp)}] [{l.environment.toUpperCase()}] {l.operation} • {l.status} (HTTP {l.httpStatus ?? "—"}) {l.errorCode || ""}
-                      </div>
-                      <div className="text-red-300">{l.errorMessage}</div>
-                    </div>
-                  ))}
-                {providerIncidents.map((inc) => (
-                  <div key={inc.incidentId} className="border-b border-neutral-800 pb-2">
-                    <div className="text-amber-400 font-bold">
-                      [{fmtDate(inc.latestOccurrenceAt)}] INCIDENT {inc.errorCode}: {inc.message}
-                    </div>
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* SECTION J: TEST CONNECTION AND API HEALTH */}
-      {activeSection === "J" && (
-        <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-4 text-xs">
-          <div>
-            <h3 className="text-sm font-extrabold text-black">Non-Destructive API Health &amp; Connection Tester</h3>
-            <p className="text-neutral-600">
-              Production destructive operations (Add Order, Cancel) are never synthesized automatically. Use Rate Calculator or an authorized Tracking number for Production read-only probes, and Sandbox for full lifecycle testing.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <div>
-              <label className="block font-bold mb-1">Country ISO-2</label>
-              <input type="text" maxLength={2} value={testCountryInput} onChange={(e) => setTestCountryInput(e.target.value.toUpperCase())} className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono uppercase" />
-            </div>
-            <div>
-              <label className="block font-bold mb-1">Postcode</label>
-              <input type="text" value={testPostcodeInput} onChange={(e) => setTestPostcodeInput(e.target.value)} className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" />
-            </div>
-            <div>
-              <label className="block font-bold mb-1">Weight (kg)</label>
-              <input type="number" step="0.1" value={testWeightInput} onChange={(e) => setTestWeightInput(e.target.value)} className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" />
-            </div>
-            <div>
-              <label className="block font-bold mb-1">Tracking # (for Tracking / Label test)</label>
-              <input type="text" value={testTrackingInput} onChange={(e) => setTestTrackingInput(e.target.value)} placeholder="Authorized tracking #" className="w-full px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => handleTestApi("rateCalculator", "sandbox")} className="px-3.5 py-2 rounded-lg border border-neutral-300 font-bold cursor-pointer">
-              Test Rate Calculator (Sandbox)
-            </button>
-            <button type="button" onClick={() => handleTestApi("rateCalculator", "production")} className="px-3.5 py-2 rounded-lg bg-[#2D5A4A] text-white font-bold cursor-pointer">
-              Test Rate Calculator (Production Read-Only)
-            </button>
-            <button type="button" onClick={() => handleTestApi("tracking", "sandbox")} className="px-3.5 py-2 rounded-lg border border-neutral-300 font-bold cursor-pointer">
-              Test Tracking (Sandbox)
-            </button>
-            <button type="button" onClick={() => handleTestApi("tracking", "production")} className="px-3.5 py-2 rounded-lg border border-neutral-300 font-bold cursor-pointer">
-              Test Tracking (Production Read-Only)
-            </button>
-          </div>
-
-          {apiTestResult && (
-            <pre className="bg-neutral-950 text-emerald-300 rounded-xl p-4 font-mono text-[11px] overflow-x-auto max-h-80">
-              {JSON.stringify(apiTestResult, null, 2)}
-            </pre>
-          )}
         </div>
       )}
     </div>
