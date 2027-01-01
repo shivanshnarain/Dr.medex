@@ -16,7 +16,9 @@ const http = require("http");
 const crypto = require("crypto");
 
 const DB_JSON_PATH = path.resolve(__dirname, "../data/db.json");
+const CLIENT_DB_JSON_PATH = path.resolve(__dirname, "../../client/server/data/db.json");
 const DB_JSON_BACKUP = fs.existsSync(DB_JSON_PATH) ? fs.readFileSync(DB_JSON_PATH, "utf8") : null;
+const CLIENT_DB_JSON_BACKUP = fs.existsSync(CLIENT_DB_JSON_PATH) ? fs.readFileSync(CLIENT_DB_JSON_PATH, "utf8") : null;
 
 const app = require("../index");
 const store = require("../services/store");
@@ -742,6 +744,9 @@ async function run() {
     }
     if (DB_JSON_BACKUP !== null) {
       fs.writeFileSync(DB_JSON_PATH, DB_JSON_BACKUP, "utf8");
+    }
+    if (CLIENT_DB_JSON_BACKUP !== null) {
+      fs.writeFileSync(CLIENT_DB_JSON_PATH, CLIENT_DB_JSON_BACKUP, "utf8");
     }
     for (const k of Object.keys(process.env)) {
       if (!(k in origEnv)) delete process.env[k];

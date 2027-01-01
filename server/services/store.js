@@ -124,6 +124,7 @@ let state = {
     { code: "SURGICAL5", discountPercent: 5, maxDiscountUSD: 300, minOrderUSD: 500, description: "5% Off Surgical & OT Illumination" }
   ],
   reviews: [], // Reviews are persisted exclusively in Cloud Firestore (drmedex project) via firestoreService
+  auditLogs: [],
   policies: {
     announcementBar: "GLOBAL AIR FREIGHT DELIVERY AVAILABLE | 24/7 BIOMEDICAL TECHNICAL SUPPORT | ISO 13485:2016 & CE CERTIFIED",
     supportEmail: "support@drmedex.com",
@@ -167,6 +168,7 @@ function checkReload() {
           if (loaded.quotes) state.quotes = loaded.quotes;
           if (loaded.coupons) state.coupons = loaded.coupons;
           if (loaded.policies) state.policies = loaded.policies;
+          if (Array.isArray(loaded.auditLogs)) state.auditLogs = loaded.auditLogs;
           if (loaded.catalogueHierarchy && (!state.catalogueHierarchy || !mongoService.isConfigured())) {
             state.catalogueHierarchy = JSON.parse(JSON.stringify(loaded.catalogueHierarchy));
           }
@@ -191,6 +193,7 @@ function checkReload() {
           if (loaded.quotes) state.quotes = loaded.quotes;
           if (loaded.coupons) state.coupons = loaded.coupons;
           if (loaded.policies) state.policies = loaded.policies;
+          if (Array.isArray(loaded.auditLogs)) state.auditLogs = loaded.auditLogs;
           if (loaded.catalogueHierarchy && (!state.catalogueHierarchy || !mongoService.isConfigured())) {
             state.catalogueHierarchy = JSON.parse(JSON.stringify(loaded.catalogueHierarchy));
           }
@@ -326,14 +329,16 @@ async function flushPersistAsync() {
     persistInFlight = false;
     return;
   }
-  const serialized = JSON.stringify(state, null, 2);
+  const isTestEnv = process.env.NODE_ENV === "test";
+  const serialized = JSON.stringify(state);
+  const clientSerialized = JSON.stringify(state, null, 2);
   try {
     await fs.promises.writeFile(DB_FILE, serialized, "utf-8");
     if (writeVersion === currentWriteVersion) {
       const stat = await fs.promises.stat(DB_FILE).catch(() => null);
       if (stat) lastMtime = stat.mtimeMs;
-      if (fs.existsSync(path.dirname(CLIENT_SERVER_DB_FILE))) {
-        await fs.promises.writeFile(CLIENT_SERVER_DB_FILE, serialized, "utf-8").catch(() => {});
+      if (!isTestEnv && fs.existsSync(path.dirname(CLIENT_SERVER_DB_FILE))) {
+        await fs.promises.writeFile(CLIENT_SERVER_DB_FILE, clientSerialized, "utf-8").catch(() => {});
       }
     } else {
       persistAgain = true;
@@ -367,15 +372,17 @@ function flushPersistSync() {
   if (!state || !Array.isArray(state.products) || state.products.length === 0) {
     return;
   }
-  const serialized = JSON.stringify(state, null, 2);
+  const isTestEnv = process.env.NODE_ENV === "test";
+  const serialized = JSON.stringify(state);
+  const clientSerialized = JSON.stringify(state, null, 2);
   try {
     fs.writeFileSync(DB_FILE, serialized, "utf-8");
     if (fs.existsSync(DB_FILE)) {
       lastMtime = fs.statSync(DB_FILE).mtimeMs;
     }
-    if (fs.existsSync(path.dirname(CLIENT_SERVER_DB_FILE))) {
+    if (!isTestEnv && fs.existsSync(path.dirname(CLIENT_SERVER_DB_FILE))) {
       try {
-        fs.writeFileSync(CLIENT_SERVER_DB_FILE, serialized, "utf-8");
+        fs.writeFileSync(CLIENT_SERVER_DB_FILE, clientSerialized, "utf-8");
       } catch (clientErr) {}
     }
   } catch (e) {

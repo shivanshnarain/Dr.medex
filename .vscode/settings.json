@@ -1,0 +1,23 @@
+{
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+    "**/client/dist/**": true,
+    "**/dist/**": true,
+    "**/.tmp/**": true,
+    "**/server/data/db.json": true,
+    "**/client/server/data/db.json": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/client/dist": true,
+    "**/dist": true,
+    "**/server/data/db.json": true,
+    "**/client/server/data/db.json": true,
+    "**/client/src/data/geo/cities": true
+  },
+  "files.exclude": {
+    "**/.tmp": true
+  }
+}
