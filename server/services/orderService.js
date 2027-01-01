@@ -394,11 +394,45 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null, shipp
       ? includedSubtotalPayment
       : (convertedIncludedDisplay !== null ? convertedIncludedDisplay : includedSubtotalPayment);
 
+  // Allocate combined shipment recovery across items proportionally by packed weight (no double recovery)
+  const itemWeightTotals = itemMetrics.map((m) => Math.max(0.01, Number(m.weightKg || 1) * Number(m.quantity || 1)));
+  const totalAllocatedWeight = itemWeightTotals.reduce((a, b) => a + b, 0) || validatedItems.length;
+  let remainingRecoveryINR = isBusinessShippingIncluded ? shippingINR : 0;
+
+  for (let idx = 0; idx < validatedItems.length; idx++) {
+    const it = validatedItems[idx];
+    const lineBaseINR = Number((it.basePriceINR * it.quantity).toFixed(2));
+    let allocatedINR = 0;
+    if (isBusinessShippingIncluded) {
+      if (idx === validatedItems.length - 1) {
+        allocatedINR = Number(Math.max(0, remainingRecoveryINR).toFixed(2));
+      } else {
+        allocatedINR = Number(((shippingINR * itemWeightTotals[idx]) / totalAllocatedWeight).toFixed(2));
+        remainingRecoveryINR = Number((remainingRecoveryINR - allocatedINR).toFixed(2));
+      }
+    }
+    const includedLineINR = Number((lineBaseINR + allocatedINR).toFixed(2));
+    const includedUnitINR = Number((includedLineINR / Math.max(1, it.quantity)).toFixed(2));
+    const lineDisplay = currencyService.convertPrice(includedLineINR, requestedCurrency);
+    const unitDisplay = currencyService.convertPrice(includedUnitINR, requestedCurrency);
+
+    it.allocatedShippingINR = allocatedINR;
+    it.includedUnitPriceINR = includedUnitINR;
+    it.includedLineTotalINR = includedLineINR;
+    it.includedUnitPriceDisplay = unitDisplay !== null ? unitDisplay : it.unitPriceDisplay;
+    it.includedLineTotalDisplay = lineDisplay !== null ? lineDisplay : Number((it.unitPriceDisplay * it.quantity).toFixed(exactDecimals));
+  }
+
+  const exchangeRateTimestamp = fxSnapshot.lastFetchedAt || fxSnapshot.providerLastUpdatedAt || new Date().toISOString();
+  const isInternationalOrder = Boolean(shipCountryCode && shipCountryCode !== "IN");
+  const dutiesNotice = isInternationalOrder ? shipglobalControlService.DUTIES_DISCLAIMER_INTERNATIONAL : "";
+
   return {
     items: validatedItems,
     pricing: {
       baseSubtotalINR: totalBaseINR,
       includedSubtotalINR,
+      shippingRecoveryIncludedINR: isBusinessShippingIncluded ? shippingINR : 0,
       discountINR,
       shippingINR,
       shippingChargeType: isBusinessShippingIncluded
@@ -425,9 +459,12 @@ function validateAndCalculateOrder(payload, shippingConfigOverride = null, shipp
       displayCurrency: requestedCurrency,
       appliedCoupon: appliedCoupon ? appliedCoupon.code : null,
       exchangeRateUsed: currencyService.getRateForCurrency(paymentCurrency),
+      exchangeRateDisplay: currencyService.getRateForCurrency(requestedCurrency),
+      exchangeRateTimestamp,
       exchangeRateSource: fxSnapshot.source,
       exchangeRateStatus: fxSnapshot.rateStatus,
       providerLastUpdatedAt: fxSnapshot.providerLastUpdatedAt,
+      dutiesNotice,
       calculatedAt: new Date().toISOString()
     }
   };
@@ -3183,6 +3220,29 @@ async function getShipmentsDashboardAdmin(filters = {}) {
   return { metrics, shipments: filtered, statuses: shipglobalLifecycleService.SHIPMENT_STATUSES };
 }
 
+async function resolveSavedCustomerDestinationCountry(customerId, email) {
+  const cleanId = customerId ? String(customerId).trim() : "";
+  const cleanEmail = email ? String(email).trim().toLowerCase() : "";
+  if (cleanId) {
+    const addrs = await getCustomerAddresses(cleanId);
+    if (Array.isArray(addrs) && addrs.length > 0) {
+      const primary = addrs.find((a) => a && a.isDefault && a.countryCode) || addrs.find((a) => a && a.countryCode);
+      const code = String(primary?.countryCode || "").trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(code)) {
+        return { countryCode: code, source: "saved_address", address: primary };
+      }
+    }
+  }
+  if (cleanId || cleanEmail) {
+    const profile = await getCustomerProfile(cleanId, cleanEmail);
+    const pCode = String(profile?.preferredCountryCode || "").trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(pCode)) {
+      return { countryCode: pCode, source: "profile_preference", address: null };
+    }
+  }
+  return null;
+}
+
 module.exports = {
   PAYMENT_SESSION_TTL_MS,
   DEFAULT_DELIVERY_CHARGE_CONFIG,
@@ -3224,6 +3284,7 @@ module.exports = {
   getCustomerOrders,
   getOrder,
   getCustomerAddresses,
+  resolveSavedCustomerDestinationCountry,
   saveCustomerAddress,
   deleteCustomerAddress,
   isValidAvatarId,

@@ -1,6 +1,18 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
-import { Country } from "../types";
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
+import { Country, ProductCountryPricing } from "../types";
 import { getCountryByCode } from "../data/geo/geoService";
+import { clearProductsCache } from "../services/productService";
+
+export interface ShippingPricingStatus {
+  countryCode: string;
+  shippingType: "DOMESTIC" | "INTERNATIONAL";
+  shippingInclusiveSupported: boolean;
+  configured: boolean;
+  enabled: boolean;
+  quoteRequired: boolean;
+  deliveryLabel: string;
+  dutiesNotice: string;
+}
 
 interface CurrencyContextType {
   currentCountry: Country;
@@ -9,11 +21,16 @@ interface CurrencyContextType {
   exchangeRateSource: string;
   exchangeRates: Record<string, number>;
   countries: Country[];
-  setCountry: (countryCode: string, options?: { locationDetected?: boolean }) => void;
+  detectionSource: string;
+  isDestinationReady: boolean;
+  shippingPricingStatus: ShippingPricingStatus | null;
+  setCountry: (countryCode: string, options?: { locationDetected?: boolean; manual?: boolean; shippingDestination?: boolean }) => void;
+  resetCountryToAutoDetect: () => Promise<void>;
   setCurrencyManually: (currencyCode: string) => void;
   convertPrice: (inrAmount: number) => number;
   formatPrice: (inrAmount: number, options?: { forceDecimals?: boolean }) => string;
   formatProductPrice: (product: any, type?: "sale" | "regular" | "base") => string;
+  getProductPricingInfo: (product: any) => ProductCountryPricing | null;
   getSymbol: () => string;
   isLoading: boolean;
   lastUpdated: string | null;
@@ -471,6 +488,7 @@ const CurrencyContext = createContext<CurrencyContextType | undefined>(undefined
 
 export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const storedFx = getStoredExchangeRates();
+  const hasSavedCountryInitially = typeof window !== "undefined" && Boolean(localStorage.getItem("drmedex_country"));
   const initialCountry = getInitialCountryState();
   const [countries, setCountries] = useState<Country[]>(INITIAL_COUNTRIES);
   const [currentCountry, setCurrentCountryState] = useState<Country>(initialCountry);
@@ -478,98 +496,173 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [exchangeRates, setExchangeRates] = useState<Record<string, number>>(storedFx.rates);
   const [lastUpdated, setLastUpdated] = useState<string | null>(storedFx.fetchedAt);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isDestinationReady, setIsDestinationReady] = useState<boolean>(hasSavedCountryInitially);
+  const [detectionSource, setDetectionSource] = useState<string>(hasSavedCountryInitially ? "saved" : "detecting");
+  const [shippingPricingStatus, setShippingPricingStatus] = useState<ShippingPricingStatus | null>(null);
+  const [productPricingByKey, setProductPricingByKey] = useState<Record<string, Record<string, ProductCountryPricing>>>({});
+  const pendingIdsRef = useRef<Set<string>>(new Set());
+  const batchTimerRef = useRef<number | null>(null);
 
-  // Load authoritative countries and daily cached/live exchange rates from backend
-  useEffect(() => {
-    async function initData() {
+  const runGeoDetectionAndInit = useCallback(async (forceResetAuto = false) => {
+    try {
+      const shippingDestCode = !forceResetAuto && typeof window !== "undefined"
+        ? (sessionStorage.getItem("drmedex_shipping_country") || "").trim().toUpperCase()
+        : "";
+      const isManualPref = !forceResetAuto && typeof window !== "undefined"
+        ? (localStorage.getItem("drmedex_country_manual") === "1" || sessionStorage.getItem("drmedex_session_manual_country") === "1")
+        : false;
+      const savedCode = !forceResetAuto && typeof window !== "undefined" ? (localStorage.getItem("drmedex_country") || "").trim().toUpperCase() : "";
+
+      const geoParams = new URLSearchParams();
+      if (/^[A-Z]{2}$/.test(shippingDestCode)) geoParams.set("shippingDestination", shippingDestCode);
+      if (isManualPref && /^[A-Z]{2}$/.test(savedCode)) geoParams.set("manualCountry", savedCode);
+
+      const authHeaders: Record<string, string> = {};
       try {
-        const [countryRes, rateRes] = await Promise.all([
-          fetch("/api/countries"),
-          fetch("/api/currency/rates")
-        ]);
+        const tok = localStorage.getItem("drmedex_customer_token");
+        if (tok) authHeaders.Authorization = `Bearer ${tok}`;
+      } catch {}
 
-        let activeRates = storedFx.rates;
-        if (rateRes.ok) {
-          const rateData = await rateRes.json();
-          if (rateData.success && rateData.rates && typeof rateData.rates === "object") {
-            const shouldPreferBackend = !rateData.isCachedFallback || !storedFx.hasLiveCache || rateData.rateStatus === "LAST_KNOWN_STORED" || rateData.rateStatus === "CACHED" || rateData.rateStatus === "LIVE_REFRESHED";
-            if (shouldPreferBackend) {
-              activeRates = {
-                ...(storedFx.hasLiveCache ? storedFx.rates : defaultFallbackRatesAgainstINR),
-                ...rateData.rates,
-                INR: 1.0
-              };
-              setExchangeRates(activeRates);
-              if (rateData.lastFetchedAt || rateData.providerLastUpdatedAt) {
-                const stamp = rateData.lastFetchedAt || rateData.providerLastUpdatedAt;
-                setLastUpdated(stamp);
-              }
-              if (!rateData.isCachedFallback || rateData.rateStatus === "LAST_KNOWN_STORED" || rateData.rateStatus === "CACHED") {
-                try {
-                  localStorage.setItem(
-                    FX_STORAGE_KEY,
-                    JSON.stringify({
-                      rates: activeRates,
-                      lastFetchedAt: rateData.lastFetchedAt || new Date().toISOString(),
-                      providerLastUpdatedAt: rateData.providerLastUpdatedAt || null,
-                      source: rateData.source || "ExchangeRate-API (open.er-api.com)"
-                    })
-                  );
-                } catch {}
-              }
+      const [countryRes, rateRes, geoRes] = await Promise.all([
+        fetch("/api/countries"),
+        fetch("/api/currency/rates"),
+        fetch(`/api/geo/detect${geoParams.toString() ? `?${geoParams.toString()}` : ""}`, { headers: authHeaders })
+      ]);
+
+      let activeRates = storedFx.rates;
+      if (rateRes.ok) {
+        const rateData = await rateRes.json();
+        if (rateData.success && rateData.rates && typeof rateData.rates === "object") {
+          const shouldPreferBackend = !rateData.isCachedFallback || !storedFx.hasLiveCache || rateData.rateStatus === "LAST_KNOWN_STORED" || rateData.rateStatus === "CACHED" || rateData.rateStatus === "LIVE_REFRESHED";
+          if (shouldPreferBackend) {
+            activeRates = {
+              ...(storedFx.hasLiveCache ? storedFx.rates : defaultFallbackRatesAgainstINR),
+              ...rateData.rates,
+              INR: 1.0
+            };
+            setExchangeRates(activeRates);
+            if (rateData.lastFetchedAt || rateData.providerLastUpdatedAt) {
+              setLastUpdated(rateData.lastFetchedAt || rateData.providerLastUpdatedAt);
+            }
+            if (!rateData.isCachedFallback || rateData.rateStatus === "LAST_KNOWN_STORED" || rateData.rateStatus === "CACHED") {
+              try {
+                localStorage.setItem(
+                  FX_STORAGE_KEY,
+                  JSON.stringify({
+                    rates: activeRates,
+                    lastFetchedAt: rateData.lastFetchedAt || new Date().toISOString(),
+                    providerLastUpdatedAt: rateData.providerLastUpdatedAt || null,
+                    source: rateData.source || "ExchangeRate-API (open.er-api.com)"
+                  })
+                );
+              } catch {}
             }
           }
         }
+      }
 
-        let activeCountryList = countries;
-        if (countryRes.ok) {
-          const countryData = await countryRes.json();
-          if (countryData.success && Array.isArray(countryData.countries) && countryData.countries.length > 0) {
-            activeCountryList = countryData.countries;
-            setCountries(activeCountryList);
+      let activeCountryList = countries;
+      if (countryRes.ok) {
+        const countryData = await countryRes.json();
+        if (countryData.success && Array.isArray(countryData.countries) && countryData.countries.length > 0) {
+          activeCountryList = countryData.countries;
+          setCountries(activeCountryList);
+        }
+      }
+
+      let resolvedCode = savedCode;
+      let resolvedSource = isManualPref ? "manual" : savedCode ? "saved" : "default";
+
+      if (geoRes.ok) {
+        const geoData = await geoRes.json().catch(() => null);
+        if (geoData?.success) {
+          if (geoData.shippingPricingStatus) {
+            setShippingPricingStatus(geoData.shippingPricingStatus);
+          }
+          if (geoData.suggestedCountry?.countryCode) {
+            // Respect explicit shipping destination / customer saved address / server IP on first visit or auto-reset
+            const geoSource = geoData.suggestedCountry.detectionSource || "default";
+            if (
+              forceResetAuto ||
+              !savedCode ||
+              geoSource === "shipping_destination" ||
+              (!isManualPref && (geoSource === "saved_address" || geoSource === "profile_preference"))
+            ) {
+              resolvedCode = geoData.suggestedCountry.countryCode;
+              resolvedSource = geoSource;
+            }
           }
         }
-
-        const savedCode = localStorage.getItem("drmedex_country");
-        if (savedCode) {
-          const matched = resolveCountryByCode(savedCode, activeCountryList, activeRates);
-          setCurrentCountryState(matched);
-          setCurrentCurrencyState(matched.currency);
-          try {
-            localStorage.setItem("drmedex_currency", matched.currency);
-          } catch {}
-        } else if (activeCountryList.length > 0) {
-          const india = activeCountryList.find((c: Country) => c.code === "IN") || activeCountryList[0];
-          setCurrentCountryState(india);
-          setCurrentCurrencyState(india.currency || "INR");
-          try {
-            localStorage.setItem("drmedex_country", india.code);
-            localStorage.setItem("drmedex_currency", india.currency || "INR");
-          } catch {}
-        }
-      } catch (err) {
-        console.error("Failed to initialize currency/country data:", err);
-      } finally {
-        setIsLoading(false);
       }
+
+      if (!resolvedCode || !/^[A-Z]{2}$/.test(resolvedCode)) {
+        resolvedCode = "IN";
+        resolvedSource = "default";
+      }
+
+      const matched = resolveCountryByCode(resolvedCode, activeCountryList, activeRates);
+      setCurrentCountryState(matched);
+      setCurrentCurrencyState(matched.currency);
+      setDetectionSource(resolvedSource);
+      try {
+        localStorage.setItem("drmedex_country", matched.code);
+        localStorage.setItem("drmedex_currency", matched.currency);
+        if (forceResetAuto) {
+          localStorage.removeItem("drmedex_country_manual");
+          sessionStorage.removeItem("drmedex_session_manual_country");
+        }
+      } catch {}
+    } catch (err) {
+      console.error("Failed to initialize currency/country data:", err);
+    } finally {
+      setIsDestinationReady(true);
+      setIsLoading(false);
     }
-
-    initData();
-
-    const handleMarketsSync = () => {
-      initData();
-    };
-    window.addEventListener("drmedex_markets_updated", handleMarketsSync);
-    return () => window.removeEventListener("drmedex_markets_updated", handleMarketsSync);
   }, []);
 
-  const setCountry = (countryCode: string, options?: { locationDetected?: boolean }) => {
+  // Load authoritative countries, geo-detection suggestion, and live exchange rates on boot
+  useEffect(() => {
+    runGeoDetectionAndInit(false);
+
+    const handleMarketsSync = () => {
+      setProductPricingByKey({});
+      runGeoDetectionAndInit(false);
+    };
+    window.addEventListener("drmedex_markets_updated", handleMarketsSync);
+    window.addEventListener("drmedex_auth_updated", handleMarketsSync);
+    window.addEventListener("drmedex_customer_auth_sync", handleMarketsSync);
+    return () => {
+      window.removeEventListener("drmedex_markets_updated", handleMarketsSync);
+      window.removeEventListener("drmedex_auth_updated", handleMarketsSync);
+      window.removeEventListener("drmedex_customer_auth_sync", handleMarketsSync);
+    };
+  }, [runGeoDetectionAndInit]);
+
+  const setCountry = (
+    countryCode: string,
+    options?: { locationDetected?: boolean; manual?: boolean; shippingDestination?: boolean }
+  ) => {
     const selected = resolveCountryByCode(countryCode, countries, exchangeRates);
+    const isShippingDest = Boolean(options?.shippingDestination);
+    const isManual = options?.manual !== undefined ? options.manual : !options?.locationDetected && !isShippingDest;
+
     setCurrentCountryState(selected);
     setCurrentCurrencyState(selected.currency);
+    setDetectionSource(isShippingDest ? "shipping_destination" : isManual ? "manual" : "ip_detected");
+    setIsDestinationReady(true);
+    clearProductsCache();
+
     try {
       localStorage.setItem("drmedex_country", selected.code);
       localStorage.setItem("drmedex_currency", selected.currency);
+      if (isManual) {
+        localStorage.setItem("drmedex_country_manual", "1");
+        sessionStorage.setItem("drmedex_session_manual_country", "1");
+      }
+      if (isShippingDest) {
+        sessionStorage.setItem("drmedex_shipping_country", selected.code);
+      }
+
       const rawDraft = localStorage.getItem("drmedex_guest_checkout_v4");
       if (rawDraft) {
         const parsedDraft = JSON.parse(rawDraft);
@@ -579,6 +672,16 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           localStorage.setItem("drmedex_guest_checkout_v4", JSON.stringify(parsedDraft));
         }
       }
+
+      // Refresh shippingPricingStatus for newly chosen country (without overwriting saved addresses!)
+      fetch(`/api/geo/detect?shippingDestination=${encodeURIComponent(selected.code)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.success && d.shippingPricingStatus) {
+            setShippingPricingStatus(d.shippingPricingStatus);
+          }
+        })
+        .catch(() => {});
 
       const rawCustomer = localStorage.getItem("drmedex_customer_profile");
       if (rawCustomer) {
@@ -603,6 +706,12 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch (err) {
       console.warn("[CurrencyContext] Failed to save country:", err);
     }
+  };
+
+  const resetCountryToAutoDetect = async () => {
+    setProductPricingByKey({});
+    clearProductsCache();
+    await runGeoDetectionAndInit(true);
   };
 
   const setCurrencyManually = (currencyCode: string) => {
@@ -644,11 +753,91 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return formatTargetAmount(converted);
   };
 
+  const pricingCacheKey = `${(currentCountry.code || "IN").toUpperCase()}:${(currentCurrency || "INR").toUpperCase()}`;
+
+  const scheduleServerProductPricingBatch = useCallback((productId: string) => {
+    if (!productId || !isDestinationReady) return;
+    pendingIdsRef.current.add(productId);
+    if (batchTimerRef.current !== null) return;
+    const activeCountryCode = (currentCountry.code || "IN").toUpperCase();
+    const activeCurrCode = (currentCurrency || "INR").toUpperCase();
+    const activeKey = `${activeCountryCode}:${activeCurrCode}`;
+
+    batchTimerRef.current = window.setTimeout(async () => {
+      batchTimerRef.current = null;
+      const batchIds = Array.from(pendingIdsRef.current);
+      pendingIdsRef.current.clear();
+      if (batchIds.length === 0) return;
+      try {
+        const res = await fetch("/api/pricing/resolve-products", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productIds: batchIds,
+            countryCode: activeCountryCode,
+            currency: activeCurrCode
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success && data.productsById) {
+          setProductPricingByKey((prev) => ({
+            ...prev,
+            [activeKey]: {
+              ...(prev[activeKey] || {}),
+              ...data.productsById
+            }
+          }));
+        }
+      } catch {
+        // Keep base display on transient offline error
+      }
+    }, 35);
+  }, [currentCountry.code, currentCurrency, isDestinationReady]);
+
+  const getProductPricingInfo = useCallback((product: any): ProductCountryPricing | null => {
+    if (!product || !product.id) return null;
+    const currUpper = (currentCurrency || "INR").toUpperCase();
+    const countryUpper = (currentCountry.code || "IN").toUpperCase();
+
+    const cachedFromServerMap = productPricingByKey[pricingCacheKey]?.[product.id];
+    if (cachedFromServerMap) return cachedFromServerMap;
+
+    const inlineCp = product.countryPricing as ProductCountryPricing | undefined;
+    if (
+      inlineCp &&
+      String(inlineCp.countryCode || "").toUpperCase() === countryUpper &&
+      String(inlineCp.currency || "").toUpperCase() === currUpper
+    ) {
+      return inlineCp;
+    }
+
+    if (isDestinationReady) {
+      scheduleServerProductPricingBatch(product.id);
+    }
+    return null;
+  }, [currentCountry.code, currentCurrency, isDestinationReady, pricingCacheKey, productPricingByKey, scheduleServerProductPricingBatch]);
+
   const formatProductPrice = (product: any, type: "sale" | "regular" | "base" = "sale"): string => {
     if (!product) return "Quote";
     if (product.priceStatus === "PRICE_NOT_AVAILABLE") return "Contact for Price";
 
-    // Mode 2: Check explicit country-specific market price override configured in Admin
+    // Authoritative server country pricing (includes shipping recovery when eligible & configured)
+    const serverCp = getProductPricingInfo(product);
+    if (serverCp) {
+      if (type === "regular") {
+        if (serverCp.formattedRegularPrice) return serverCp.formattedRegularPrice;
+        if (serverCp.regularUnitPriceINR && serverCp.regularUnitPriceINR > 0) {
+          return formatPrice(serverCp.regularUnitPriceINR);
+        }
+      } else {
+        if (serverCp.formattedPrice) return serverCp.formattedPrice;
+        if (serverCp.unitPriceINR && serverCp.unitPriceINR > 0) {
+          return formatPrice(serverCp.unitPriceINR);
+        }
+      }
+    }
+
+    // Explicit market price override
     const marketOverride = product.marketPrices?.[currentCountry.code];
     const currUpper = (currentCurrency || "INR").toUpperCase();
     if (
@@ -662,7 +851,6 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    // Mode 1: Canonical base INR price converted dynamically using cached daily exchange rate
     let inrVal = product.basePrice;
     if (type === "regular") {
       inrVal = product.regularPrice || product.originalPrice || product.basePrice;
@@ -682,11 +870,16 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         exchangeRateSource: "ExchangeRate-API (open.er-api.com)",
         exchangeRates,
         countries,
+        detectionSource,
+        isDestinationReady,
+        shippingPricingStatus,
         setCountry,
+        resetCountryToAutoDetect,
         setCurrencyManually,
         convertPrice,
         formatPrice,
         formatProductPrice,
+        getProductPricingInfo,
         getSymbol,
         isLoading,
         lastUpdated

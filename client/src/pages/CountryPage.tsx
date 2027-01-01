@@ -35,7 +35,8 @@ export const CountryPage: React.FC = () => {
   useEffect(() => {
     async function loadProducts() {
       try {
-        const res = await fetch("/api/products");
+        const targetCode = matchedCountry?.code || currentCountry?.code || "IN";
+        const res = await fetch(`/api/products?summary=1&countryCode=${encodeURIComponent(targetCode)}`);
         const data = await res.json();
         if (data.success) {
           setRecommendedProducts(data.products.slice(0, 4));
@@ -45,7 +46,7 @@ export const CountryPage: React.FC = () => {
       }
     }
     loadProducts();
-  }, []);
+  }, [matchedCountry?.code, currentCountry?.code]);
 
   if (!matchedCountry) {
     return (

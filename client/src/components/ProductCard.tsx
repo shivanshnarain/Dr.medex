@@ -50,7 +50,7 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({
   highPriority = false
 }) => {
   const { toggleWishlist, isInWishlist } = useWishlist();
-  const { formatProductPrice } = useCurrency();
+  const { formatProductPrice, getProductPricingInfo, isDestinationReady } = useCurrency();
 
   const isSaved = isInWishlist(product.id);
 
@@ -175,6 +175,7 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({
       ? Math.round(((regularAmount - saleAmount) / regularAmount) * 100)
       : 0;
   const hasDiscount = computedDiscount > 0 && regularAmount > saleAmount && saleAmount > 0;
+  const pricingInfo = getProductPricingInfo(product);
   const formattedSale = formatProductPrice(product, "sale");
   const formattedRegular = hasDiscount ? formatProductPrice(product, "regular") : "";
 
@@ -339,19 +340,37 @@ export const ProductCard: React.FC<ProductCardProps> = React.memo(({
 
         {/* 4. PRICE, DISCOUNT & PROMINENT MOSS-GREEN SHOW DETAILS BUTTON — consistently aligned at bottom */}
         <div className="mt-auto pt-2.5 shrink-0 space-y-2.5">
-          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 min-h-[1.5rem]">
-            <span className="text-sm sm:text-[15px] font-extrabold text-[#111111] tracking-tight">
-              {formattedSale}
-            </span>
-            {hasDiscount && (
-              <>
-                <span className="text-[11px] sm:text-xs text-neutral-400 line-through font-medium">
-                  {formattedRegular}
-                </span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#7AA05A]/15 text-[#2D5A4A] text-[10px] font-bold tracking-tight">
-                  {computedDiscount}% OFF
-                </span>
-              </>
+          <div className="space-y-1 min-h-[2.4rem]">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 min-h-[1.5rem]">
+              {!isDestinationReady ? (
+                <span className="inline-block h-4 w-20 rounded bg-neutral-100 animate-pulse" aria-label="Loading destination price" />
+              ) : (
+                <>
+                  <span className="text-sm sm:text-[15px] font-extrabold text-[#111111] tracking-tight">
+                    {formattedSale}
+                  </span>
+                  {hasDiscount && (
+                    <>
+                      <span className="text-[11px] sm:text-xs text-neutral-400 line-through font-medium">
+                        {formattedRegular}
+                      </span>
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#7AA05A]/15 text-[#2D5A4A] text-[10px] font-bold tracking-tight">
+                        {computedDiscount}% OFF
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+            {isDestinationReady && pricingInfo?.shippingIncluded && (
+              <div className="text-[10px] font-bold text-[#2D5A4A] tracking-tight">
+                {pricingInfo.deliveryBadge || "Free International Shipping"}
+              </div>
+            )}
+            {isDestinationReady && pricingInfo?.quoteRequired && (
+              <div className="text-[10px] font-semibold text-amber-700 tracking-tight">
+                {pricingInfo.deliveryBadge || "Shipping Quote Required"}
+              </div>
             )}
           </div>
 

@@ -450,7 +450,7 @@ export const ProductDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { formatProductPrice } = useCurrency();
+  const { formatProductPrice, getProductPricingInfo, isDestinationReady, currentCountry } = useCurrency();
   const { addToCart, closeDrawer } = useCart();
 
   const initialFromNav = (location.state as any)?.initialProduct as Product | undefined;
@@ -1553,13 +1553,19 @@ export const ProductDetailPage: React.FC = () => {
 
                 {/* 4. Selling price, original price, discount badge & real availability */}
                 <div className="flex items-center gap-3 pt-0.5 flex-wrap shrink-0">
-                  <span className="text-2xl sm:text-3xl font-extrabold text-[#171717] font-mono tracking-tight">
-                    {formatProductPrice(product, "sale")}
-                  </span>
-                  {originalPrice && originalPrice > product.basePrice && (
-                    <span className="text-base sm:text-lg text-neutral-400 line-through font-mono">
-                      {formatProductPrice(product, "regular")}
-                    </span>
+                  {!isDestinationReady ? (
+                    <span className="inline-block h-8 w-36 rounded bg-neutral-100 animate-pulse" aria-label="Loading destination price" />
+                  ) : (
+                    <>
+                      <span className="text-2xl sm:text-3xl font-extrabold text-[#171717] font-mono tracking-tight">
+                        {formatProductPrice(product, "sale")}
+                      </span>
+                      {originalPrice && originalPrice > product.basePrice && (
+                        <span className="text-base sm:text-lg text-neutral-400 line-through font-mono">
+                          {formatProductPrice(product, "regular")}
+                        </span>
+                      )}
+                    </>
                   )}
                   {discountPercentage > 0 && (
                     <span className="px-2.5 py-1 text-xs font-bold uppercase bg-[#D92D32] text-white rounded tracking-wide shadow-2xs">
@@ -1592,6 +1598,34 @@ export const ProductDetailPage: React.FC = () => {
                       : "In Stock"}
                   </span>
                 </div>
+
+                {/* 4b. Destination shipping inclusion & import duty notice */}
+                {isDestinationReady && (() => {
+                  const pdpCp = getProductPricingInfo(product);
+                  if (!pdpCp && currentCountry.code === "IN") return null;
+                  if (pdpCp?.shippingIncluded) {
+                    return (
+                      <div className="pt-1 space-y-0.5 shrink-0">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2D5A4A]">
+                          <span>✓ {pdpCp.deliveryBadge || "Free International Shipping"} to {pdpCp.countryName || currentCountry.name}</span>
+                          <span className="text-[11px] font-semibold text-neutral-500">({pdpCp.deliverySubLabel || "Shipping Included"})</span>
+                        </div>
+                        {pdpCp.dutiesNotice && (
+                          <p className="text-[11px] text-neutral-500 leading-snug">{pdpCp.dutiesNotice}</p>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (pdpCp?.quoteRequired) {
+                    return (
+                      <div className="pt-1 shrink-0 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        <strong>{pdpCp.deliveryBadge || "Shipping Quote Required"}:</strong>{" "}
+                        {pdpCp.deliverySubLabel || `Select another supported destination or contact support for a shipping quote to ${currentCountry.name}.`}
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
 
                 {/* 5. Thin horizontal divider immediately below the pricing section */}
                 <hr className="border-t border-neutral-200 my-1.5 shrink-0" />

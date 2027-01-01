@@ -16,6 +16,23 @@ const SESSION_SUMMARY_TTL_MS = 180000;
 const SESSION_ALL_PRODUCTS_KEY = "drmedex_summary_products_v1";
 const SESSION_CATEGORY_PREFIX = "drmedex_summary_cat_v1_";
 
+function getActivePricingQueryParams(): { countryCode: string; currency: string; qs: string } {
+  if (typeof window === "undefined") {
+    return { countryCode: "IN", currency: "INR", qs: "" };
+  }
+  try {
+    const c = (localStorage.getItem("drmedex_country") || "").trim().toUpperCase();
+    const curr = (localStorage.getItem("drmedex_currency") || "").trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(c)) {
+      const qs = `countryCode=${encodeURIComponent(c)}${curr ? `&currency=${encodeURIComponent(curr)}` : ""}`;
+      return { countryCode: c, currency: curr || "USD", qs };
+    }
+  } catch {}
+  return { countryCode: "IN", currency: "INR", qs: "" };
+}
+
+let cachedProductsCountryKey = "";
+
 function readSessionCache<T>(key: string, maxAgeMs = SESSION_SUMMARY_TTL_MS): T | null {
   if (typeof window === "undefined") return null;
   try {
@@ -236,9 +253,18 @@ export async function getProducts(
   forceRefresh = false,
   options?: { signal?: AbortSignal }
 ): Promise<{ products: Product[]; isFallback: boolean; error?: string }> {
+  const { countryCode: activeCountryKey, qs } = getActivePricingQueryParams();
+  if (cachedProductsCountryKey && cachedProductsCountryKey !== activeCountryKey) {
+    memoryProductsCache = null;
+    memoryProductBySlugCache.clear();
+    memoryCategoryProductsCache.clear();
+    sessionRandomShowcaseCache = null;
+  }
+
   const isFresh =
     memoryProductsCache &&
     !forceRefresh &&
+    cachedProductsCountryKey === activeCountryKey &&
     Date.now() - lastProductsFetchTime < CLIENT_CACHE_TTL_MS;
   if (isFresh && memoryProductsCache && memoryProductsCache.length > 0) {
     return { products: memoryProductsCache, isFallback: false };
@@ -250,10 +276,11 @@ export async function getProducts(
 
   const run = (async (): Promise<{ products: Product[]; isFallback: boolean; error?: string }> => {
     try {
-      const res = await fetch("/api/products?summary=1");
+      const res = await fetch(`/api/products?summary=1${qs ? `&${qs}` : ""}`);
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && Array.isArray(data.products) && data.products.length > 0) {
+          cachedProductsCountryKey = String(data.countryCode || activeCountryKey || "IN");
           memoryProductsCache = data.products;
           lastProductsFetchTime = Date.now();
           writeSessionCache(SESSION_ALL_PRODUCTS_KEY, data.products);
@@ -416,7 +443,8 @@ export async function getProductBySlug(
 
   const run = (async (): Promise<{ product: Product | null; isFallback: boolean }> => {
     try {
-      const res = await fetch(`/api/products/${encodeURIComponent(cleanSlug)}`);
+      const { qs } = getActivePricingQueryParams();
+      const res = await fetch(`/api/products/${encodeURIComponent(cleanSlug)}${qs ? `?${qs}` : ""}`);
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && data.product) {
@@ -497,7 +525,8 @@ export async function getProductsByCategory(
 
   const run = (async (): Promise<Product[]> => {
     try {
-      const res = await fetch(`/api/products?category=${encodeURIComponent(categorySlug)}&summary=1`);
+      const { qs } = getActivePricingQueryParams();
+      const res = await fetch(`/api/products?category=${encodeURIComponent(categorySlug)}&summary=1${qs ? `&${qs}` : ""}`);
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && Array.isArray(data.products)) {
@@ -574,7 +603,8 @@ export async function getRandomShowcaseProducts(limit = 12): Promise<Product[]> 
 
   const run = (async (): Promise<Product[]> => {
     try {
-      const res = await fetch(`/api/products/random?limit=${encodeURIComponent(String(limit))}`);
+      const { qs } = getActivePricingQueryParams();
+      const res = await fetch(`/api/products/random?limit=${encodeURIComponent(String(limit))}${qs ? `&${qs}` : ""}`);
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && Array.isArray(data.products) && data.products.length > 0) {

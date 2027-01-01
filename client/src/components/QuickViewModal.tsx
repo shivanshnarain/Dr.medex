@@ -15,7 +15,7 @@ interface QuickViewModalProps {
 }
 
 export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose, onOpenQuote }) => {
-  const { formatProductPrice } = useCurrency();
+  const { formatProductPrice, getProductPricingInfo, isDestinationReady } = useCurrency();
   const { addToCart } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
 
@@ -120,18 +120,44 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
                 </h3>
 
                 {/* Price Display */}
-                <div className="mt-3 flex items-baseline gap-2.5">
-                  <span className="text-2xl font-black text-[#111111]">
-                    {formatProductPrice(product, "sale")}
-                  </span>
-                  {product.originalPrice && (
-                    <span className="text-xs text-neutral-400 line-through">
-                      {formatProductPrice(product, "regular")}
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex items-baseline gap-2.5 flex-wrap">
+                    {!isDestinationReady ? (
+                      <span className="inline-block h-7 w-28 rounded bg-neutral-100 animate-pulse" />
+                    ) : (
+                      <>
+                        <span className="text-2xl font-black text-[#111111]">
+                          {formatProductPrice(product, "sale")}
+                        </span>
+                        {product.originalPrice && (
+                          <span className="text-xs text-neutral-400 line-through">
+                            {formatProductPrice(product, "regular")}
+                          </span>
+                        )}
+                      </>
+                    )}
+                    <span className="text-3xs font-semibold px-2 py-0.5 bg-[#EAF5EF] text-[#145A38] rounded-md border border-[#1F7A4D]/20">
+                      In Stock ({product.stock} units)
                     </span>
-                  )}
-                  <span className="text-3xs font-semibold px-2 py-0.5 bg-[#EAF5EF] text-[#145A38] rounded-md border border-[#1F7A4D]/20">
-                    In Stock ({product.stock} units)
-                  </span>
+                  </div>
+                  {isDestinationReady && (() => {
+                    const qCp = getProductPricingInfo(product);
+                    if (qCp?.shippingIncluded) {
+                      return (
+                        <div className="text-[11px] font-bold text-[#2D5A4A]">
+                          ✓ {qCp.deliveryBadge || "Free International Shipping"} ({qCp.deliverySubLabel || "Shipping Included"})
+                        </div>
+                      );
+                    }
+                    if (qCp?.quoteRequired) {
+                      return (
+                        <div className="text-[11px] font-semibold text-amber-800">
+                          {qCp.deliveryBadge || "Shipping Quote Required"} — {qCp.deliverySubLabel || "Verify destination or weight"}
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
 
                 <p className="text-xs text-neutral-600 mt-3 leading-relaxed break-words">

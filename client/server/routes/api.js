@@ -61,6 +61,18 @@ function recordAndSendSanitizedError(res, err, opts = {}) {
   });
 }
 
+function resolveRequestCountryCode(req) {
+  const raw =
+    req.query?.countryCode ||
+    req.query?.shippingCountryCode ||
+    req.headers["x-drmedex-country"] ||
+    req.headers["x-vercel-ip-country"] ||
+    req.headers["cf-ipcountry"] ||
+    "IN";
+  const clean = String(raw || "IN").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(clean) ? clean : "IN";
+}
+
 // HEALTH
 router.get("/health", (req, res) => {
   res.json({ status: "ok", service: "DR.MEDEX Global API Server", time: new Date().toISOString() });
@@ -138,11 +150,25 @@ router.get("/products", async (req, res) => {
           reviewStatus: p.reviewStatus,
           badge: p.badge,
           featured: p.featured,
+          weightGroup: p.weightGroup ?? null,
+          weightVerificationStatus: p.weightVerificationStatus || null,
           _isSummary: true
         }))
       : list;
 
-    res.json({ success: true, count: responseProducts.length, products: responseProducts });
+    const reqCountry = resolveRequestCountryCode(req);
+    const enrichedProducts = await shipglobalControlService.enrichProductsWithCountryPricing(
+      responseProducts,
+      reqCountry,
+      req.query?.currency || null
+    );
+
+    res.json({
+      success: true,
+      countryCode: reqCountry,
+      count: enrichedProducts.length,
+      products: enrichedProducts
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -219,14 +245,23 @@ router.get("/products/random", async (req, res) => {
       stock: p.stock,
       stockStatus: p.stockStatus,
       status: p.status,
-      reviewStatus: p.reviewStatus
+      reviewStatus: p.reviewStatus,
+      weightGroup: p.weightGroup ?? null
     }));
+
+    const reqCountry = resolveRequestCountryCode(req);
+    const enrichedPicked = await shipglobalControlService.enrichProductsWithCountryPricing(
+      picked,
+      reqCountry,
+      req.query?.currency || null
+    );
 
     res.json({
       success: true,
-      count: picked.length,
+      countryCode: reqCountry,
+      count: enrichedPicked.length,
       totalAvailable: eligible.length,
-      products: picked
+      products: enrichedPicked
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -285,7 +320,14 @@ router.get("/products/:slug", async (req, res) => {
       ...(product.warrantyConfig && product.warrantyConfig.published === false ? { warrantyConfig: undefined } : {})
     };
 
-    res.json({ success: true, product: enrichedProduct });
+    const reqCountry = resolveRequestCountryCode(req);
+    const [pricedProduct] = await shipglobalControlService.enrichProductsWithCountryPricing(
+      [enrichedProduct],
+      reqCountry,
+      req.query?.currency || null
+    );
+
+    res.json({ success: true, countryCode: reqCountry, product: pricedProduct || enrichedProduct });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -341,9 +383,16 @@ router.get("/search/live", async (req, res) => {
           const cat = String(p.categoryName || p.category || "").toLowerCase();
           return title.includes(trimmed) || sku.includes(trimmed) || model.includes(trimmed) || cat.includes(trimmed);
         });
+        const reqCountry = resolveRequestCountryCode(req);
+        const enrichedHits = await shipglobalControlService.enrichProductsWithCountryPricing(
+          activeMatched.slice(0, 12),
+          reqCountry,
+          req.query?.currency || null
+        );
         return res.json({
           success: true,
-          products: activeMatched.slice(0, 12),
+          countryCode: reqCountry,
+          products: enrichedHits,
           categories: baseResult.categories || [],
           totalCount: activeMatched.length
         });
@@ -351,7 +400,11 @@ router.get("/search/live", async (req, res) => {
     } catch {}
   }
 
-  res.json({ success: true, ...baseResult });
+  const reqCountry = resolveRequestCountryCode(req);
+  const enrichedFallback = Array.isArray(baseResult.products)
+    ? await shipglobalControlService.enrichProductsWithCountryPricing(baseResult.products, reqCountry, req.query?.currency || null)
+    : [];
+  res.json({ success: true, countryCode: reqCountry, ...baseResult, products: enrichedFallback });
 });
 
 // CATEGORIES - Dynamic Category & Subcategory Visibility
@@ -578,6 +631,165 @@ router.get("/location/ip-fallback", (req, res) => {
   res.set("Cache-Control", "no-store, max-age=0");
   const result = locationService.detectApproximateIpLocation(req.headers || {});
   res.json(result);
+});
+
+// AUTHORITATIVE AUTOMATIC GEO-DETECTION & STOREFRONT COUNTRY PRICING RESOLUTION
+async function handleGeoDetect(req, res) {
+  try {
+    res.set("Cache-Control", "no-store, max-age=0");
+    await currencyService.syncLiveRates().catch(() => {});
+    const [cfg, countryRows] = await Promise.all([
+      shipglobalControlService.getControlConfig(),
+      shipglobalControlService.listCountryPricing()
+    ]);
+
+    const cleanIso = (v) => {
+      const s = String(v || "").trim().toUpperCase();
+      return /^[A-Z]{2}$/.test(s) ? s : "";
+    };
+
+    const shipDestCode = cleanIso(req.query?.shippingDestination || req.headers["x-drmedex-shipping-country"]);
+    let chosenCode = "";
+    let detectionSource = "default";
+
+    // Priority 1: Customer's explicitly selected shipping destination
+    if (shipDestCode) {
+      chosenCode = shipDestCode;
+      detectionSource = "shipping_destination";
+    }
+
+    // Priority 2: Logged-in customer's saved delivery address (verified session only)
+    let savedAddress = null;
+    if (!chosenCode && req.query?.ignoreSavedAddress !== "1") {
+      try {
+        const authCtx = await resolveAuthorizedCustomerContext(req);
+        if (authCtx.authorized && !authCtx.isAdmin && (authCtx.customerId || authCtx.email)) {
+          const saved = await orderService.resolveSavedCustomerDestinationCountry(authCtx.customerId, authCtx.email);
+          if (saved?.countryCode) {
+            chosenCode = saved.countryCode;
+            detectionSource = saved.source;
+            savedAddress = saved.address || null;
+          }
+        }
+      } catch {}
+    }
+
+    // Priority 3: Manually selected country
+    const manualCode = cleanIso(req.query?.manualCountry || req.headers["x-drmedex-country"]);
+    if (!chosenCode && manualCode) {
+      chosenCode = manualCode;
+      detectionSource = "manual";
+    }
+
+    // Priority 4: Server-side IP-based country detection
+    const ipLoc = locationService.detectApproximateIpLocation(req.headers || {});
+    if (!chosenCode && ipLoc?.countryCode && /^[A-Z]{2}$/.test(ipLoc.countryCode)) {
+      chosenCode = ipLoc.countryCode;
+      detectionSource = "ip_detected";
+    }
+
+    if (!chosenCode) {
+      chosenCode = "IN";
+      detectionSource = "default";
+    }
+
+    const resolvedGeo = shipglobalControlService.resolveCountryAndCurrency(chosenCode, req.query?.currency || null);
+    const rules = cfg.packagingRules || {};
+    const isDomestic = resolvedGeo.countryCode === "IN" && rules.domesticRuleMode !== "USE_IN_COUNTRY_RATE";
+    const countryRule = countryRows.find((c) => c.countryCode === resolvedGeo.countryCode) || null;
+    const fallbackAllowed =
+      !countryRule &&
+      rules.fallbackUnconfiguredCountryMode === "ADMIN_FALLBACK" &&
+      Number(rules.fallbackUnconfiguredCountryRateINR) > 0;
+    const shippingInclusiveSupported = !isDomestic && (Boolean(countryRule && countryRule.enabled) || fallbackAllowed);
+    const fxSnapshot = currencyService.getExchangeRates();
+
+    res.json({
+      success: true,
+      suggestedCountry: {
+        ...resolvedGeo,
+        detectionSource,
+        isApproximate: detectionSource === "ip_detected" || detectionSource === "default",
+        ipLookupAvailable: Boolean(ipLoc?.countryCode),
+        ipCountryCode: ipLoc?.countryCode || null,
+        ipCity: ipLoc?.city || null,
+        hasSavedAddress: Boolean(savedAddress)
+      },
+      shippingPricingStatus: {
+        countryCode: resolvedGeo.countryCode,
+        shippingType: isDomestic ? "DOMESTIC" : "INTERNATIONAL",
+        shippingInclusiveSupported,
+        configured: Boolean(countryRule),
+        enabled: Boolean(countryRule?.enabled),
+        quoteRequired: !isDomestic && !shippingInclusiveSupported,
+        deliveryLabel: isDomestic ? "Domestic Standard" : shippingInclusiveSupported ? "Free International Shipping" : "Shipping Quote Required",
+        dutiesNotice: isDomestic ? "" : shipglobalControlService.DUTIES_DISCLAIMER_INTERNATIONAL
+      },
+      exchangeRates: fxSnapshot
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+}
+
+router.get(["/geo/detect", "/location/geo-detect"], handleGeoDetect);
+
+router.post("/pricing/resolve-products", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const cleanCountry = String(body.countryCode || resolveRequestCountryCode(req)).trim().toUpperCase();
+    const targetCurrency = body.currency ? String(body.currency).trim().toUpperCase() : null;
+    const requestedIds = Array.isArray(body.productIds) ? body.productIds.map((id) => String(id).trim()).filter(Boolean) : [];
+    const requestedSlugs = Array.isArray(body.slugs) ? body.slugs.map((s) => String(s).trim()).filter(Boolean) : [];
+
+    let list = [];
+    if (mongoService.isConfigured()) {
+      try {
+        const deletedIds = await mongoService.getDeletedProductIds();
+        const mongoList = await mongoService.getProductsFromMongo({});
+        if (Array.isArray(mongoList)) {
+          list = mongoList.filter((m) => m && !deletedIds.has(String(m.id)));
+        }
+      } catch {}
+    }
+    if (list.length === 0) {
+      list = store.getProducts({});
+    }
+
+    list = list.filter(
+      (p) => p && (p.status || "ACTIVE") === "ACTIVE" && p.status !== "ARCHIVED" && !p.isRetired && p.inCatalogue !== false
+    );
+
+    if (requestedIds.length > 0 || requestedSlugs.length > 0) {
+      const idSet = new Set(requestedIds);
+      const slugSet = new Set(requestedSlugs.map((s) => s.toLowerCase()));
+      list = list.filter(
+        (p) => idSet.has(String(p.id)) || (p.slug && slugSet.has(String(p.slug).toLowerCase()))
+      );
+    }
+
+    const enriched = await shipglobalControlService.enrichProductsWithCountryPricing(list, cleanCountry, targetCurrency);
+    const productsById = {};
+    for (const p of enriched) {
+      if (p?.id && p.countryPricing) {
+        productsById[p.id] = p.countryPricing;
+      }
+    }
+
+    const resolvedGeo = shipglobalControlService.resolveCountryAndCurrency(cleanCountry, targetCurrency);
+    const fx = currencyService.getExchangeRates();
+    res.json({
+      success: true,
+      countryCode: resolvedGeo.countryCode,
+      currency: resolvedGeo.currency,
+      exchangeRateStatus: fx.rateStatus,
+      lastFetchedAt: fx.lastFetchedAt,
+      count: Object.keys(productsById).length,
+      productsById
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
 });
 
 // CURRENCY & EXCHANGE RATES
@@ -997,12 +1209,34 @@ router.post("/shipping/quote", async (req, res) => {
       });
     }
 
-    const { pricing } = orderService.validateAndCalculateOrder(
+    const { items: validatedItems, pricing } = orderService.validateAndCalculateOrder(
       { items: body.items, currency, couponCode: body.couponCode, shippingAddress: { countryCode: shipCountry } },
       config,
       biz.shippingINR,
       biz
     );
+
+    // Compute standalone sum so multi-product savings (e.g. single shared handling/min recovery) are transparent
+    const resolvedGeo = shipglobalControlService.resolveCountryAndCurrency(shipCountry, currency);
+    let standaloneSumINR = 0;
+    let allStandalonePriced = true;
+    for (const rawIt of body.items) {
+      const prod = store.getProductById(rawIt.productId || rawIt.id, true);
+      if (!prod) {
+        allStandalonePriced = false;
+        break;
+      }
+      const cp = shipglobalControlService.buildPublicProductCountryPricing(prod, resolvedGeo);
+      if (!cp || cp.quoteRequired) {
+        allStandalonePriced = false;
+        break;
+      }
+      standaloneSumINR += Number(cp.unitPriceINR || 0) * Math.max(1, parseInt(rawIt.quantity, 10) || 1);
+    }
+    const combinedShippingSavingsINR =
+      allStandalonePriced && pricing.shippingIncludedInSubtotal && standaloneSumINR > pricing.includedSubtotalINR
+        ? Number((standaloneSumINR - pricing.includedSubtotalINR).toFixed(2))
+        : 0;
 
     return res.json({
       success: true,
@@ -1013,9 +1247,19 @@ router.post("/shipping/quote", async (req, res) => {
       shippingChargeType: pricing.shippingChargeType,
       includedSubtotalINR: pricing.includedSubtotalINR,
       includedSubtotalDisplay: pricing.includedSubtotalDisplay,
+      combinedShippingSavingsINR,
       deliveryLabel: pricing.deliveryDisplayLabel || "FREE",
       deliverySubLabel: pricing.deliveryDisplaySubLabel || "Shipping Included",
       shippingIncludedInSubtotal: Boolean(pricing.shippingIncludedInSubtotal),
+      dutiesNotice: pricing.dutiesNotice || "",
+      allocatedItems: validatedItems.map((it) => ({
+        productId: it.productId,
+        quantity: it.quantity,
+        includedUnitPriceINR: it.includedUnitPriceINR,
+        includedLineTotalINR: it.includedLineTotalINR,
+        includedUnitPriceDisplay: it.includedUnitPriceDisplay,
+        includedLineTotalDisplay: it.includedLineTotalDisplay
+      })),
       explanation: "",
       pricing: {
         ...pricing,
@@ -1025,6 +1269,8 @@ router.post("/shipping/quote", async (req, res) => {
           countryName: biz.countryName,
           shippingType: biz.shippingType,
           billableWeightKg: biz.metrics?.billableWeightKg,
+          packageCount: biz.metrics?.packageCount || 1,
+          separatePackageCount: biz.metrics?.separatePackageCount || 0,
           shippingIncluded: true
         }
       }

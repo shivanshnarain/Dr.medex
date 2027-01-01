@@ -1002,6 +1002,169 @@ export const ShipGlobalControlCenter: React.FC<Props> = ({
               ))}
             </div>
           </div>
+
+          {/* International Pricing Overview, Warnings & Internal Financial Visibility */}
+          {overview?.internationalPricingOverview && (
+            <div className="space-y-4 text-xs">
+              {Array.isArray(overview.internationalPricingOverview.warnings) &&
+                overview.internationalPricingOverview.warnings.length > 0 && (
+                  <div className="border border-amber-300 bg-amber-50/75 rounded-xl p-4 space-y-2">
+                    <div className="font-extrabold text-amber-950 flex items-center gap-2">
+                      <AlertTriangle size={15} className="text-amber-700" />
+                      <span>
+                        International Geo-Pricing &amp; Financial Warnings ({overview.internationalPricingOverview.warnings.length})
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {overview.internationalPricingOverview.warnings.map((w: any, idx: number) => (
+                        <div key={`${w.type}-${idx}`} className="flex items-start gap-2 text-[11px] text-amber-900">
+                          <span className="font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-amber-200 shrink-0">
+                            {w.type}
+                          </span>
+                          <span>{w.message}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-black">
+                      International Pricing Overview (Shipping-Inclusive Storefront Matrix)
+                    </h3>
+                    <p className="text-neutral-600">
+                      FX Source: <strong>{overview.internationalPricingOverview.fxStatus?.source}</strong> (
+                      {overview.internationalPricingOverview.fxStatus?.rateStatus}) • Last updated:{" "}
+                      {fmtDate(overview.internationalPricingOverview.fxStatus?.lastFetchedAt)}
+                    </p>
+                  </div>
+                  <div className="font-mono text-[11px] text-neutral-600">
+                    Assigned: <strong>{overview.internationalPricingOverview.productAuditSummary?.assigned ?? 0}</strong> •
+                    Unassigned: <strong>{overview.internationalPricingOverview.productAuditSummary?.unassigned ?? 0}</strong> •
+                    Missing Weight: <strong>{overview.internationalPricingOverview.productAuditSummary?.missingWeight ?? 0}</strong>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                        <th className="p-2.5">Country</th>
+                        <th className="p-2.5">Currency / FX</th>
+                        <th className="p-2.5">Rate Group</th>
+                        <th className="p-2.5">Recovery Rate / kg</th>
+                        <th className="p-2.5">Weight Categories (A / B / C / Unassigned)</th>
+                        <th className="p-2.5">Status</th>
+                        <th className="p-2.5">Updated</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200">
+                      {(overview.internationalPricingOverview.countriesOverview || []).map((row: any) => (
+                        <tr key={row.countryCode}>
+                          <td className="p-2.5 font-bold">{row.countryName} ({row.countryCode})</td>
+                          <td className="p-2.5 font-mono">
+                            {row.currency} ({row.fxRate != null ? row.fxRate : "N/A"})
+                          </td>
+                          <td className="p-2.5 font-semibold">{row.rateGroup}</td>
+                          <td className="p-2.5 font-mono font-bold text-[#2D5A4A]">
+                            ₹{Number(row.ratePerKgINR || 0).toLocaleString()}
+                          </td>
+                          <td className="p-2.5 font-mono text-[11px]">
+                            A:{row.groupA} • B:{row.groupB} • C:{row.groupC} • Unassigned:{row.unassignedProducts}
+                          </td>
+                          <td className="p-2.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                row.pricingStatus === "ACTIVE"
+                                  ? "bg-[#F3F8EE] text-[#2D5A4A]"
+                                  : row.pricingStatus === "EXPIRED"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-neutral-200 text-neutral-700"
+                              }`}
+                            >
+                              {row.pricingStatus}
+                            </span>
+                          </td>
+                          <td className="p-2.5 whitespace-nowrap text-neutral-500">{fmtDate(row.lastUpdated)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="border border-neutral-200 rounded-xl p-5 bg-white space-y-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-black">
+                    Internal Financial Visibility (Shipping Recovery vs Actual ShipGlobal Cost)
+                  </h3>
+                  <p className="text-neutral-600">
+                    Internal-only margin audit comparing shipping recovery collected in international prices against actual carrier charges. Historical order snapshots remain immutable.
+                  </p>
+                </div>
+                <div className="overflow-x-auto border border-neutral-200 rounded-xl">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] uppercase text-neutral-600">
+                        <th className="p-2.5">Order</th>
+                        <th className="p-2.5">Destination</th>
+                        <th className="p-2.5">Customer Price (INR)</th>
+                        <th className="p-2.5">Shipping Recovery Included</th>
+                        <th className="p-2.5">Actual ShipGlobal Cost</th>
+                        <th className="p-2.5">Recovery Variance</th>
+                        <th className="p-2.5">Weight / Groups</th>
+                        <th className="p-2.5">FX Snapshot</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200">
+                      {(overview.internationalPricingOverview.financialRecords || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-5 text-center text-neutral-500">
+                            No international orders recorded yet for financial variance comparison.
+                          </td>
+                        </tr>
+                      ) : (
+                        (overview.internationalPricingOverview.financialRecords || []).map((rec: any) => (
+                          <tr key={rec.orderNumber}>
+                            <td className="p-2.5 font-mono font-bold">{rec.orderNumber}</td>
+                            <td className="p-2.5 font-mono">
+                              {rec.countryCode} ({rec.currency})
+                            </td>
+                            <td className="p-2.5 font-mono">₹{Number(rec.customerPriceINR || 0).toLocaleString()}</td>
+                            <td className="p-2.5 font-mono font-bold text-[#2D5A4A]">
+                              ₹{Number(rec.shippingRecoveryIncludedINR || 0).toLocaleString()}
+                            </td>
+                            <td className="p-2.5 font-mono">
+                              {rec.actualShipGlobalCostINR != null
+                                ? `₹${Number(rec.actualShipGlobalCostINR).toLocaleString()}`
+                                : "Pending Carrier Quote"}
+                            </td>
+                            <td className="p-2.5 font-mono font-bold">
+                              {rec.recoveryVarianceINR != null ? (
+                                <span className={rec.recoveryVarianceINR < 0 ? "text-red-700" : "text-emerald-700"}>
+                                  {rec.recoveryVarianceINR >= 0 ? "+" : ""}₹{Number(rec.recoveryVarianceINR).toLocaleString()}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td className="p-2.5 font-mono text-[11px]">
+                              {rec.shipmentWeightKg} kg ({(rec.weightGroups || []).join(", ") || "—"})
+                            </td>
+                            <td className="p-2.5 font-mono text-[11px]">
+                              {rec.exchangeRateUsed || "—"} ({fmtDate(rec.exchangeRateTimestamp)})
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

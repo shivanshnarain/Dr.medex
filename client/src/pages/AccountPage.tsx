@@ -57,7 +57,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   const { isAuthenticated: isAdminAuthenticated, setAdminSession } = useAdminAuth();
   const { addToCart } = useCart();
   const { wishlist, toggleWishlist } = useWishlist();
-  const { formatPrice, currentCountry, setCountry } = useCurrency();
+  const { formatPrice, currentCountry, countries, setCountry } = useCurrency();
   const [isCountryMapOpen, setIsCountryMapOpen] = useState(false);
 
   // Authentication mode for unauthenticated visitors
@@ -160,25 +160,25 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
     }
   }, [user]);
 
-  // Mock addresses state
-  const [addresses, setAddresses] = useState([
-    {
-      id: "addr-1",
-      fullName: user?.fullName || "Facility Officer",
-      companyName: user?.institutionName || "Clinical Center",
-      addressLine1: "742 Medical Center Blvd, Suite 400",
-      city: "San Francisco",
-      state: "California",
-      postalCode: "94143",
-      country: currentCountry.name
-    }
-  ]);
+  // Customer saved delivery addresses (backed by /api/customer/addresses; never overwritten by header switcher)
+  const [addresses, setAddresses] = useState<Array<{
+    id: string;
+    fullName?: string;
+    companyName?: string;
+    addressLine1: string;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+    countryCode?: string;
+  }>>([]);
 
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [newAddrLine1, setNewAddrLine1] = useState("");
   const [newAddrCity, setNewAddrCity] = useState("");
   const [newAddrState, setNewAddrState] = useState("");
   const [newAddrPostal, setNewAddrPostal] = useState("");
+  const [newAddrCountryCode, setNewAddrCountryCode] = useState(currentCountry.code || "IN");
 
   const handleOpenInlineProfileEditor = () => {
     setEditFullName(formatCustomerDisplayName(user?.fullName, user?.email));
@@ -596,7 +596,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
 
   useEffect(() => {
     fetchCustomerOrders();
-  }, [fetchCustomerOrders]);
+    if (!user?.id) return;
+    fetch(`/api/customer/addresses?userId=${encodeURIComponent(user.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && Array.isArray(data.addresses)) {
+          setAddresses(data.addresses);
+        }
+      })
+      .catch(() => {});
+  }, [fetchCustomerOrders, user?.id]);
 
   const handleRefreshCustomerTracking = async (orderNumber: string) => {
     if (!orderNumber || refreshingOrderNum) return;
@@ -936,9 +945,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
   });
   const hasPlacedOrders = placedOrders.length > 0;
 
-  const handleSaveNewAddress = (e: React.FormEvent) => {
+  const handleSaveNewAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAddrLine1) return;
+    const matchedCountry = countries.find((c) => c.code === newAddrCountryCode) || currentCountry;
     const newEntry = {
       id: `addr-${Date.now()}`,
       fullName: user?.fullName || "Facility Officer",
@@ -947,9 +957,28 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
       city: newAddrCity,
       state: newAddrState,
       postalCode: newAddrPostal,
-      country: currentCountry.name
+      country: matchedCountry.name,
+      countryCode: matchedCountry.code
     };
-    setAddresses([...addresses, newEntry]);
+    if (user?.id) {
+      try {
+        const res = await fetch("/api/customer/addresses", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: user.id, address: newEntry })
+        });
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        if (data?.success && Array.isArray(data.addresses)) {
+          setAddresses(data.addresses);
+        } else {
+          setAddresses((prev) => [...prev, newEntry]);
+        }
+      } catch {
+        setAddresses((prev) => [...prev, newEntry]);
+      }
+    } else {
+      setAddresses((prev) => [...prev, newEntry]);
+    }
     setShowAddressModal(false);
     setNewAddrLine1("");
     setNewAddrCity("");
@@ -957,8 +986,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
     setNewAddrPostal("");
   };
 
-  const deleteAddress = (index: number) => {
+  const deleteAddress = async (index: number) => {
+    const target = addresses[index];
     setAddresses(addresses.filter((_, idx) => idx !== index));
+    if (user?.id && target?.id) {
+      fetch(`/api/customer/addresses/${encodeURIComponent(target.id)}?userId=${encodeURIComponent(user.id)}`, {
+        method: "DELETE"
+      }).catch(() => {});
+    }
   };
 
   return (
@@ -1453,7 +1488,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                                 </div>
                               </div>
                               <span className="font-bold text-neutral-800 whitespace-nowrap">
-                                {formatCurrencyAmount((it.unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * (it.quantity || 1), orderCurr)}
+                                {formatCurrencyAmount(
+                                  Number(
+                                    it.includedLineTotalDisplay ??
+                                      (it.includedUnitPriceDisplay ?? it.unitPriceDisplay ?? it.convertedUnitPrice ?? 0) * (it.quantity || 1)
+                                  ),
+                                  orderCurr
+                                )}
                               </span>
                             </div>
                           ))}
@@ -1706,6 +1747,20 @@ export const AccountPage: React.FC<AccountPageProps> = ({ initialAuthTab }) => {
                           className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white text-[#111111] focus:outline-none focus:border-[#111111]"
                         />
                       </div>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-neutral-700 mb-1">Destination Country *</label>
+                      <select
+                        value={newAddrCountryCode}
+                        onChange={(e) => setNewAddrCountryCode(e.target.value)}
+                        className="w-full p-2.5 border border-[#EAEAEA] rounded-lg bg-white text-[#111111] focus:outline-none focus:border-[#111111]"
+                      >
+                        {countries.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.flag} {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <div className="flex justify-end gap-2.5 pt-2">
                       <button

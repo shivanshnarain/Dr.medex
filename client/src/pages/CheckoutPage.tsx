@@ -311,6 +311,9 @@ export const CheckoutPage: React.FC = () => {
   const [deliveryDisplaySubLabel, setDeliveryDisplaySubLabel] = useState<string>("");
   const [quoteBlocked, setQuoteBlocked] = useState<boolean>(false);
   const [quoteBlockedMessage, setQuoteBlockedMessage] = useState<string>("");
+  const [combinedSavingsINR, setCombinedSavingsINR] = useState<number>(0);
+  const [dutiesNotice, setDutiesNotice] = useState<string>("");
+  const [allocatedMap, setAllocatedMap] = useState<Record<string, { unitINR: number; lineINR: number }>>({});
   const [quoteLoading, setQuoteLoading] = useState<boolean>(false);
   const quoteRequestIdRef = useRef<number>(0);
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
@@ -472,6 +475,9 @@ export const CheckoutPage: React.FC = () => {
       setDeliveryDisplaySubLabel("");
       setQuoteBlocked(false);
       setQuoteBlockedMessage("");
+      setCombinedSavingsINR(0);
+      setDutiesNotice("");
+      setAllocatedMap({});
       setQuoteLoading(false);
       return;
     }
@@ -507,6 +513,9 @@ export const CheckoutPage: React.FC = () => {
               data.message || "Delivery quote is pending for your selected destination or product weight."
             );
             setShippingExplanation("");
+            setCombinedSavingsINR(0);
+            setDutiesNotice("");
+            setAllocatedMap({});
           } else {
             const shipINR = Number(data.shippingINR || 0);
             const included = Boolean(data.shippingIncludedInSubtotal);
@@ -517,6 +526,18 @@ export const CheckoutPage: React.FC = () => {
             setDeliveryDisplayLabel(data.deliveryLabel || (shipINR > 0 && !included ? "" : "FREE"));
             setDeliveryDisplaySubLabel(data.deliverySubLabel || (included ? "Shipping Included" : ""));
             setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
+            setCombinedSavingsINR(Number(data.combinedShippingSavingsINR || 0));
+            setDutiesNotice(typeof data.dutiesNotice === "string" ? data.dutiesNotice : "");
+            const nextMap: Record<string, { unitINR: number; lineINR: number }> = {};
+            for (const al of data.allocatedItems || []) {
+              if (al?.productId) {
+                nextMap[al.productId] = {
+                  unitINR: Number(al.includedUnitPriceINR || 0),
+                  lineINR: Number(al.includedLineTotalINR || 0)
+                };
+              }
+            }
+            setAllocatedMap(nextMap);
           }
         }
       } catch (err: any) {
@@ -1813,6 +1834,8 @@ export const CheckoutPage: React.FC = () => {
                   )}
                   <CartItemCard
                     item={it}
+                    allocatedUnitINR={allocatedMap[it.product.id]?.unitINR}
+                    allocatedLineINR={allocatedMap[it.product.id]?.lineINR}
                     showUnitPrice={true}
                     showBrand={false}
                     onUpdateQuantity={updateQuantity}
@@ -1872,6 +1895,15 @@ export const CheckoutPage: React.FC = () => {
                   {formatPrice(grandTotalINR)}
                 </span>
               </div>
+              {combinedSavingsINR > 0 && (
+                <div className="flex items-center justify-between text-xs text-[#2D5A4A]">
+                  <span>Combined Multi-Item Shipping Consolidation</span>
+                  <span className="font-semibold">Included (Saved {formatPrice(combinedSavingsINR)})</span>
+                </div>
+              )}
+              {!quoteBlocked && dutiesNotice && (
+                <p className="text-[11px] text-neutral-500 leading-snug pt-1">{dutiesNotice}</p>
+              )}
             </div>
           </div>
         )}
@@ -2031,7 +2063,7 @@ export const CheckoutPage: React.FC = () => {
                   setQuoteBlockedMessage("");
                 }
                 setCountryCode(selected.code);
-                setCountry(selected.code);
+                setCountry(selected.code, { shippingDestination: true });
                 setLocationNotice(null);
               }}
               isGeolocating={isGeolocating}
@@ -2190,12 +2222,21 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 )}
 
+                {combinedSavingsINR > 0 && (
+                  <div className="flex items-center justify-between text-xs text-[#2D5A4A]">
+                    <span>Combined Multi-Item Shipping Consolidation</span>
+                    <span className="font-semibold">Included (Saved {formatPrice(combinedSavingsINR)})</span>
+                  </div>
+                )}
                 <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
                   <span className="text-lg sm:text-xl font-extrabold text-[#DC2626]">Total</span>
                   <span className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums">
                     {formatPrice(grandTotalINR)}
                   </span>
                 </div>
+                {!quoteBlocked && dutiesNotice && (
+                  <p className="text-[11px] text-neutral-500 leading-snug pt-1">{dutiesNotice}</p>
+                )}
               </div>
             </section>
           </div>

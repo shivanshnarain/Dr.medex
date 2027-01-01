@@ -1627,7 +1627,7 @@ async function exportProductClassificationCsv() {
 // PACKAGE DIMENSIONS, VOLUMETRIC WEIGHT & BUSINESS PRICING ENGINE
 // ============================================================================
 
-function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, overrideDimensions = null) {
+function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, overrideDimensions = null, productsMap = null) {
   const rules = packagingRulesInput || memoryControlConfig.packagingRules || buildDefaultControlConfig().packagingRules;
   const divisor = Math.max(100, Number(rules.volumetricDivisor || 5000));
   const thresholdKg = Number(rules.volumetricThresholdKg ?? 5);
@@ -1635,9 +1635,14 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
 
   let totalActualWeightKg = 0;
   let totalPackedWeightKg = 0;
+  let consolidatedPackedWeightKg = 0;
+  let separateBillableWeightKg = 0;
+  let separateVolumetricWeightKg = 0;
+  let separatePackageCount = 0;
   let maxLen = 0;
   let maxBrd = 0;
   let sumHeight = 0;
+  let consolidatedUnits = 0;
   let totalItemCount = 0;
   const incompleteProducts = [];
   const missingDimensionProducts = [];
@@ -1646,8 +1651,11 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
 
   for (const rawItem of items || []) {
     if (!rawItem || (!rawItem.productId && !rawItem.id)) continue;
-    const pid = rawItem.productId || rawItem.id;
-    const prod = store.getProductById(pid, true) || {};
+    const pid = String(rawItem.productId || rawItem.id);
+    const prod =
+      (productsMap && (productsMap.get(pid) || productsMap.get(pid.toLowerCase()))) ||
+      store.getProductById(pid, true) ||
+      {};
     const qty = Math.max(1, parseInt(rawItem.quantity, 10) || 1);
     const audit = extractUnitShippingAudit(prod);
 
@@ -1691,9 +1699,29 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
       uHgt = Number(rules.defaultHeightCm || 5);
     }
 
-    maxLen = Math.max(maxLen, uLen);
-    maxBrd = Math.max(maxBrd, uBrd);
-    sumHeight += uHgt * qty;
+    const sc = prod.shippingConfig || {};
+    const requiresSeparate = Boolean(sc.shipSeparately || sc.requiresSeparatePackage || rawItem.shipSeparately || rawItem._previewSeparatePackage);
+    const unitVolKg = Number(((uLen * uBrd * uHgt) / divisor).toFixed(3));
+
+    if (requiresSeparate) {
+      separatePackageCount += qty;
+      separateVolumetricWeightKg += unitVolKg * qty;
+      const unitBasePacked = unitPackedKg || 0;
+      let unitBillable = unitBasePacked;
+      if (effGroup === "GROUP_C" || ruleMode === "ALWAYS_MAX") {
+        unitBillable = Math.max(unitBasePacked, unitVolKg);
+      } else if (ruleMode === "THRESHOLD_5KG" && unitVolKg > thresholdKg) {
+        unitBillable = Math.max(unitBasePacked, unitVolKg);
+      }
+      separateBillableWeightKg += unitBillable * qty;
+    } else {
+      consolidatedUnits += qty;
+      consolidatedPackedWeightKg += (unitPackedKg || 0) * qty;
+      maxLen = Math.max(maxLen, uLen);
+      maxBrd = Math.max(maxBrd, uBrd);
+      sumHeight += uHgt * qty;
+    }
+
     totalItemCount += qty;
 
     itemBreakdown.push({
@@ -1703,8 +1731,10 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
       quantity: qty,
       unitPackedWeightKg: unitPackedKg || null,
       unitActualWeightKg: unitActualKg || null,
+      unitVolumetricWeightKg: unitVolKg,
       weightGroup: effGroup,
       hasExplicitDimensions: audit.hasDimensions,
+      requiresSeparatePackage: requiresSeparate,
       unitDimensionsCm: { length: uLen, breadth: uBrd, height: uHgt }
     });
   }
@@ -1717,40 +1747,49 @@ function computeCombinedPackageMetrics(items = [], packagingRulesInput = null, o
   breadthCm = Number(breadthCm.toFixed(2));
   heightCm = Number(heightCm.toFixed(2));
 
-  const volumetricWeightKg = Number(((lengthCm * breadthCm * heightCm) / divisor).toFixed(3));
+  const consolidatedVolKg = consolidatedUnits > 0 ? Number(((lengthCm * breadthCm * heightCm) / divisor).toFixed(3)) : 0;
+  const volumetricWeightKg = Number((consolidatedVolKg + separateVolumetricWeightKg).toFixed(3));
   const deadWeightKg = Number(totalPackedWeightKg.toFixed(3));
+  const consolidatedDeadKg = Number(consolidatedPackedWeightKg.toFixed(3));
 
-  let billableWeightKg = deadWeightKg;
+  let consolidatedBillableKg = consolidatedDeadKg;
   let weightRuleApplied = "DEAD_WEIGHT";
-  if (weightGroups.has("GROUP_C") || ruleMode === "ALWAYS_MAX") {
-    billableWeightKg = Math.max(deadWeightKg, volumetricWeightKg);
-    weightRuleApplied = weightGroups.has("GROUP_C")
-      ? volumetricWeightKg > deadWeightKg
-        ? "CATEGORY_C_VOLUMETRIC_HIGHER_APPLIED"
-        : "CATEGORY_C_ACTUAL_PACKED_APPLIED"
-      : volumetricWeightKg > deadWeightKg
-      ? "VOLUMETRIC_HIGHER_APPLIED"
-      : "DEAD_WEIGHT_HIGHER_APPLIED";
-  } else if (ruleMode === "THRESHOLD_5KG") {
-    if (volumetricWeightKg > thresholdKg) {
-      billableWeightKg = Math.max(deadWeightKg, volumetricWeightKg);
-      weightRuleApplied =
-        billableWeightKg === volumetricWeightKg && volumetricWeightKg > deadWeightKg
-          ? "VOLUMETRIC_EXCEEDS_5KG_HIGHER_APPLIED"
-          : "DEAD_WEIGHT_EXCEEDS_VOLUMETRIC_ABOVE_5KG";
-    } else {
-      billableWeightKg = deadWeightKg;
-      weightRuleApplied = "DEAD_WEIGHT_UP_TO_5KG_THRESHOLD";
+  if (consolidatedUnits > 0) {
+    if (weightGroups.has("GROUP_C") || ruleMode === "ALWAYS_MAX") {
+      consolidatedBillableKg = Math.max(consolidatedDeadKg, consolidatedVolKg);
+      weightRuleApplied = weightGroups.has("GROUP_C")
+        ? consolidatedVolKg > consolidatedDeadKg
+          ? "CATEGORY_C_VOLUMETRIC_HIGHER_APPLIED"
+          : "CATEGORY_C_ACTUAL_PACKED_APPLIED"
+        : consolidatedVolKg > consolidatedDeadKg
+        ? "VOLUMETRIC_HIGHER_APPLIED"
+        : "DEAD_WEIGHT_HIGHER_APPLIED";
+    } else if (ruleMode === "THRESHOLD_5KG") {
+      if (consolidatedVolKg > thresholdKg) {
+        consolidatedBillableKg = Math.max(consolidatedDeadKg, consolidatedVolKg);
+        weightRuleApplied =
+          consolidatedBillableKg === consolidatedVolKg && consolidatedVolKg > consolidatedDeadKg
+            ? "VOLUMETRIC_EXCEEDS_5KG_HIGHER_APPLIED"
+            : "DEAD_WEIGHT_EXCEEDS_VOLUMETRIC_ABOVE_5KG";
+      } else {
+        consolidatedBillableKg = consolidatedDeadKg;
+        weightRuleApplied = "DEAD_WEIGHT_UP_TO_5KG_THRESHOLD";
+      }
+    } else if (ruleMode === "DEAD_WEIGHT_ONLY") {
+      consolidatedBillableKg = consolidatedDeadKg;
+      weightRuleApplied = "DEAD_WEIGHT_ONLY";
     }
-  } else if (ruleMode === "DEAD_WEIGHT_ONLY") {
-    billableWeightKg = deadWeightKg;
-    weightRuleApplied = "DEAD_WEIGHT_ONLY";
+  } else if (separatePackageCount > 0) {
+    weightRuleApplied = "SEPARATE_PACKAGES_CALCULATED";
   }
 
-  billableWeightKg = Number(billableWeightKg.toFixed(3));
+  const billableWeightKg = Number((consolidatedBillableKg + separateBillableWeightKg).toFixed(3));
+  const packageCount = (consolidatedUnits > 0 ? 1 : 0) + separatePackageCount;
 
   return {
     itemCount: totalItemCount,
+    packageCount,
+    separatePackageCount,
     actualWeightKg: Number(totalActualWeightKg.toFixed(3)),
     packedWeightKg: deadWeightKg,
     dimensionsCm: { length: lengthCm, breadth: breadthCm, height: heightCm },
@@ -1775,7 +1814,8 @@ async function calculateBusinessShipping({
   postcode = "",
   currency = "INR",
   overrideDimensions = null,
-  requirePostcode = false
+  requirePostcode = false,
+  productsMap = null
 } = {}) {
   await getControlConfig();
   await ensureCountriesLoaded();
@@ -1802,7 +1842,7 @@ async function calculateBusinessShipping({
   }
 
   const rules = memoryControlConfig.packagingRules;
-  const metrics = computeCombinedPackageMetrics(items, rules, overrideDimensions);
+  const metrics = computeCombinedPackageMetrics(items, rules, overrideDimensions, productsMap);
   const shippingType = cleanCountry === "IN" ? "DOMESTIC" : "INTERNATIONAL";
 
   // Domestic India uses existing domestic workflow unless Admin explicitly sets USE_IN_COUNTRY_RATE
@@ -1964,6 +2004,534 @@ async function calculateBusinessShipping({
   };
 }
 
+const DUTIES_DISCLAIMER_INTERNATIONAL =
+  "Import duties, customs clearance fees, and local VAT/GST (where applicable) are not included unless stated under an explicit DDP arrangement and remain payable by the recipient upon destination clearance.";
+
+function resolveCountryAndCurrency(countryCode = "IN", explicitCurrency = null) {
+  const cleanCode = String(countryCode || "IN").trim().toUpperCase();
+  const cEntry = countriesData.find((c) => c.code === cleanCode);
+  const wEntry = worldwide195.find((c) => c.code === cleanCode);
+  const fallbackCurrency = String(explicitCurrency || cEntry?.currency || wEntry?.currency || "USD").trim().toUpperCase();
+  const fxRate = currencyService.getRateForCurrency(fallbackCurrency);
+  const currencyMeta = currencyService.getCurrencyMeta(fallbackCurrency);
+  const countryName = cEntry?.name || wEntry?.name || cleanCode;
+
+  return {
+    countryCode: cleanCode,
+    countryName,
+    flag: cEntry?.flag || wEntry?.flag || "🌐",
+    currency: fallbackCurrency,
+    symbol: currencyMeta.symbol || wEntry?.symbol || cEntry?.symbol || fallbackCurrency,
+    locale: currencyMeta.locale || cEntry?.locale || "en-US",
+    decimals: currencyMeta.decimals ?? 2,
+    fxRate,
+    fxAvailable: fxRate !== null
+  };
+}
+
+function buildPublicProductCountryPricing(product, resolvedGeo, preloaded = null) {
+  const cfg = preloaded?.config || memoryControlConfig || buildDefaultControlConfig();
+  const rules = cfg.packagingRules || buildDefaultControlConfig().packagingRules;
+  const fx = preloaded?.fx || currencyService.getExchangeRates();
+  const ratesMap = preloaded?.rates || fx.rates || {};
+  const cleanCode = resolvedGeo.countryCode;
+  const targetCurrency = resolvedGeo.currency;
+
+  const basePriceINR = Number(product?.basePrice || 0);
+  const salePriceINR = Number(product?.salePrice || product?.basePrice || 0);
+  const regularPriceINR = Number(product?.regularPrice || product?.originalPrice || product?.basePrice || 0);
+
+  const fxRate = targetCurrency === "INR" ? 1 : (typeof ratesMap[targetCurrency] === "number" && ratesMap[targetCurrency] > 0 ? ratesMap[targetCurrency] : null);
+  const convertSafe = (amtINR) => {
+    if (fxRate === null) return null;
+    if (targetCurrency === "INR") return Number(amtINR.toFixed(2));
+    return currencyService.convertPrice(amtINR, targetCurrency);
+  };
+
+  // Explicit Mode 2 market override takes highest precedence when configured with matching currency
+  const marketOverride = product?.marketPrices?.[cleanCode];
+  if (
+    marketOverride &&
+    typeof marketOverride === "object" &&
+    Number(marketOverride.price) > 0 &&
+    (!marketOverride.currency || String(marketOverride.currency).toUpperCase() === targetCurrency)
+  ) {
+    const decimals = resolvedGeo.decimals ?? 2;
+    const saleDisplay = Number(Number(marketOverride.price).toFixed(decimals));
+    const regDisplay = Number(marketOverride.regularPrice) > saleDisplay ? Number(Number(marketOverride.regularPrice).toFixed(decimals)) : null;
+    const equivINR = targetCurrency === "INR" ? saleDisplay : fxRate ? Math.round(saleDisplay / fxRate) : salePriceINR;
+    return {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      currency: targetCurrency,
+      locale: resolvedGeo.locale,
+      symbol: resolvedGeo.symbol,
+      priceStatus: cleanCode === "IN" ? "DOMESTIC" : "SHIPPING_INCLUDED",
+      pricingMode: "MARKET_OVERRIDE",
+      shippingIncluded: cleanCode !== "IN",
+      quoteRequired: false,
+      deliveryBadge: cleanCode === "IN" ? "Domestic Standard" : "Free International Shipping",
+      deliverySubLabel: cleanCode === "IN" ? "" : "Shipping Included",
+      unitPriceINR: equivINR,
+      regularUnitPriceINR: regDisplay && fxRate ? Math.round(regDisplay / fxRate) : regularPriceINR,
+      displayAmount: saleDisplay,
+      regularDisplayAmount: regDisplay,
+      formattedPrice: currencyService.formatPrice(saleDisplay, targetCurrency),
+      formattedRegularPrice: regDisplay ? currencyService.formatPrice(regDisplay, targetCurrency) : null,
+      fxAvailable: true,
+      exchangeRate: fxRate || 1,
+      exchangeRateStatus: fx.rateStatus || "CACHED",
+      exchangeRateTimestamp: fx.lastFetchedAt || fx.providerLastUpdatedAt || null,
+      dutiesNotice: cleanCode === "IN" ? "" : DUTIES_DISCLAIMER_INTERNATIONAL,
+      _internalRecoveryINR: 0
+    };
+  }
+
+  // Domestic India preserves base INR pricing & existing domestic workflow unless USE_IN_COUNTRY_RATE is enabled
+  if (cleanCode === "IN" && rules.domesticRuleMode !== "USE_IN_COUNTRY_RATE") {
+    const disp = convertSafe(salePriceINR);
+    const regDisp = regularPriceINR > salePriceINR ? convertSafe(regularPriceINR) : null;
+    return {
+      countryCode: "IN",
+      countryName: "India",
+      currency: "INR",
+      locale: "en-IN",
+      symbol: "₹",
+      priceStatus: "DOMESTIC",
+      pricingMode: "DOMESTIC_BASE",
+      shippingIncluded: false,
+      quoteRequired: false,
+      deliveryBadge: "Domestic Standard",
+      deliverySubLabel: "",
+      unitPriceINR: salePriceINR,
+      regularUnitPriceINR: regularPriceINR,
+      displayAmount: disp,
+      regularDisplayAmount: regDisp,
+      formattedPrice: disp !== null ? currencyService.formatPrice(disp, "INR") : "₹0",
+      formattedRegularPrice: regDisp !== null ? currencyService.formatPrice(regDisp, "INR") : null,
+      fxAvailable: true,
+      exchangeRate: 1,
+      exchangeRateStatus: "BASE_INR",
+      exchangeRateTimestamp: null,
+      dutiesNotice: "",
+      _internalRecoveryINR: 0
+    };
+  }
+
+  if (SANCTIONED_COUNTRIES.has(cleanCode)) {
+    return {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      currency: targetCurrency,
+      locale: resolvedGeo.locale,
+      symbol: resolvedGeo.symbol,
+      priceStatus: "SANCTIONED",
+      pricingMode: "BLOCKED",
+      shippingIncluded: false,
+      quoteRequired: true,
+      deliveryBadge: "Shipping Unavailable",
+      deliverySubLabel: "Restricted Destination",
+      unitPriceINR: salePriceINR,
+      regularUnitPriceINR: regularPriceINR,
+      displayAmount: null,
+      regularDisplayAmount: null,
+      formattedPrice: "Restricted Destination",
+      formattedRegularPrice: null,
+      fxAvailable: fxRate !== null,
+      exchangeRate: fxRate,
+      exchangeRateStatus: fx.rateStatus || "UNAVAILABLE",
+      exchangeRateTimestamp: fx.lastFetchedAt || null,
+      dutiesNotice: "",
+      _internalRecoveryINR: 0
+    };
+  }
+
+  if (fxRate === null) {
+    return {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      currency: targetCurrency,
+      locale: resolvedGeo.locale,
+      symbol: resolvedGeo.symbol,
+      priceStatus: "FX_UNAVAILABLE",
+      pricingMode: "FX_UNAVAILABLE",
+      shippingIncluded: false,
+      quoteRequired: true,
+      deliveryBadge: "Shipping Quote Required",
+      deliverySubLabel: "Exchange rate unavailable",
+      unitPriceINR: salePriceINR,
+      regularUnitPriceINR: regularPriceINR,
+      displayAmount: null,
+      regularDisplayAmount: null,
+      formattedPrice: "Quote Required",
+      formattedRegularPrice: null,
+      fxAvailable: false,
+      exchangeRate: null,
+      exchangeRateStatus: "UNAVAILABLE",
+      exchangeRateTimestamp: fx.lastFetchedAt || null,
+      dutiesNotice: DUTIES_DISCLAIMER_INTERNATIONAL,
+      _internalRecoveryINR: 0
+    };
+  }
+
+  const countryRow = memoryCountryPricing.get(cleanCode);
+  let effectiveRow = countryRow && countryRow.enabled ? countryRow : null;
+  if (!effectiveRow && rules.fallbackUnconfiguredCountryMode === "ADMIN_FALLBACK" && Number(rules.fallbackUnconfiguredCountryRateINR) > 0) {
+    effectiveRow = {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      pricingGroup: "CUSTOM",
+      rateGroup: "SPECIAL",
+      ratePerKgINR: Number(rules.fallbackUnconfiguredCountryRateINR),
+      minimumRecoveryINR: 0,
+      minimumChargeINR: 0,
+      additionalHandlingChargeINR: 0,
+      roundingRule: "NONE",
+      categoryRates: { GROUP_A: null, GROUP_B: null, GROUP_C: null }
+    };
+  }
+
+  // Unconfigured destination: never invent a flat ₹1,000 tariff or promise free shipping!
+  if (!effectiveRow) {
+    const baseDisp = convertSafe(salePriceINR);
+    const baseRegDisp = regularPriceINR > salePriceINR ? convertSafe(regularPriceINR) : null;
+    return {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      currency: targetCurrency,
+      locale: resolvedGeo.locale,
+      symbol: resolvedGeo.symbol,
+      priceStatus: "COUNTRY_UNCONFIGURED",
+      pricingMode: "UNCONFIGURED_COUNTRY",
+      shippingIncluded: false,
+      quoteRequired: true,
+      deliveryBadge: "Shipping Quote Required",
+      deliverySubLabel: `Rate not configured for ${resolvedGeo.countryName}`,
+      unitPriceINR: salePriceINR,
+      regularUnitPriceINR: regularPriceINR,
+      displayAmount: baseDisp,
+      regularDisplayAmount: baseRegDisp,
+      formattedPrice: baseDisp !== null ? currencyService.formatPrice(baseDisp, targetCurrency) : "Quote",
+      formattedRegularPrice: baseRegDisp !== null ? currencyService.formatPrice(baseRegDisp, targetCurrency) : null,
+      fxAvailable: true,
+      exchangeRate: fxRate,
+      exchangeRateStatus: fx.rateStatus || "CACHED",
+      exchangeRateTimestamp: fx.lastFetchedAt || fx.providerLastUpdatedAt || null,
+      dutiesNotice: DUTIES_DISCLAIMER_INTERNATIONAL,
+      _internalRecoveryINR: 0
+    };
+  }
+
+  const audit = extractUnitShippingAudit(product);
+  // Missing / unassigned weight: NEVER invent 1 kg weight or promise Free International Shipping!
+  if (!audit.hasWeight) {
+    const baseDisp = convertSafe(salePriceINR);
+    const baseRegDisp = regularPriceINR > salePriceINR ? convertSafe(regularPriceINR) : null;
+    return {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      currency: targetCurrency,
+      locale: resolvedGeo.locale,
+      symbol: resolvedGeo.symbol,
+      priceStatus: "WEIGHT_NOT_ASSIGNED",
+      pricingMode: "QUOTE_REQUIRED",
+      shippingIncluded: false,
+      quoteRequired: true,
+      deliveryBadge: "Shipping Quote Required",
+      deliverySubLabel: "Weight verification pending",
+      unitPriceINR: salePriceINR,
+      regularUnitPriceINR: regularPriceINR,
+      displayAmount: baseDisp,
+      regularDisplayAmount: baseRegDisp,
+      formattedPrice: baseDisp !== null ? currencyService.formatPrice(baseDisp, targetCurrency) : "Quote",
+      formattedRegularPrice: baseRegDisp !== null ? currencyService.formatPrice(baseRegDisp, targetCurrency) : null,
+      fxAvailable: true,
+      exchangeRate: fxRate,
+      exchangeRateStatus: fx.rateStatus || "CACHED",
+      exchangeRateTimestamp: fx.lastFetchedAt || fx.providerLastUpdatedAt || null,
+      dutiesNotice: DUTIES_DISCLAIMER_INTERNATIONAL,
+      _internalRecoveryINR: 0
+    };
+  }
+
+  if (rules.requireExplicitProductDimensions && !audit.hasDimensions) {
+    const baseDisp = convertSafe(salePriceINR);
+    return {
+      countryCode: cleanCode,
+      countryName: resolvedGeo.countryName,
+      currency: targetCurrency,
+      locale: resolvedGeo.locale,
+      symbol: resolvedGeo.symbol,
+      priceStatus: "DIMENSIONS_MISSING",
+      pricingMode: "QUOTE_REQUIRED",
+      shippingIncluded: false,
+      quoteRequired: true,
+      deliveryBadge: "Shipping Quote Required",
+      deliverySubLabel: "Package dimensions pending",
+      unitPriceINR: salePriceINR,
+      regularUnitPriceINR: regularPriceINR,
+      displayAmount: baseDisp,
+      regularDisplayAmount: null,
+      formattedPrice: baseDisp !== null ? currencyService.formatPrice(baseDisp, targetCurrency) : "Quote",
+      formattedRegularPrice: null,
+      fxAvailable: true,
+      exchangeRate: fxRate,
+      exchangeRateStatus: fx.rateStatus || "CACHED",
+      exchangeRateTimestamp: fx.lastFetchedAt || fx.providerLastUpdatedAt || null,
+      dutiesNotice: DUTIES_DISCLAIMER_INTERNATIONAL,
+      _internalRecoveryINR: 0
+    };
+  }
+
+  // Verified packed weight + configured country rate: compute exact single-unit recovery
+  const divisor = Math.max(100, Number(rules.volumetricDivisor || 5000));
+  const thresholdKg = Number(rules.volumetricThresholdKg ?? 5);
+  const ruleMode = rules.volumetricRuleMode || "THRESHOLD_5KG";
+  const uLen = audit.lengthCm || Number(rules.defaultLengthCm || 35);
+  const uBrd = audit.breadthCm || Number(rules.defaultBreadthCm || 30);
+  const uHgt = audit.heightCm || Number(rules.defaultHeightCm || 5);
+  const unitVolKg = Number(((uLen * uBrd * uHgt) / divisor).toFixed(3));
+  const deadKg = Number(audit.packedWeightKg || 0);
+
+  let unitBillableKg = deadKg;
+  if (audit.weightGroup === "GROUP_C" || ruleMode === "ALWAYS_MAX") {
+    unitBillableKg = Math.max(deadKg, unitVolKg);
+  } else if (ruleMode === "THRESHOLD_5KG" && unitVolKg > thresholdKg) {
+    unitBillableKg = Math.max(deadKg, unitVolKg);
+  }
+  unitBillableKg = Number(unitBillableKg.toFixed(3));
+
+  const catOverride =
+    audit.weightGroup &&
+    effectiveRow.categoryRates &&
+    effectiveRow.categoryRates[audit.weightGroup] !== null &&
+    effectiveRow.categoryRates[audit.weightGroup] !== undefined
+      ? Number(effectiveRow.categoryRates[audit.weightGroup])
+      : null;
+  const effRate = catOverride !== null && Number.isFinite(catOverride) ? catOverride : Number(effectiveRow.ratePerKgINR || 0);
+  const weightCostINR = Number((effRate * unitBillableKg).toFixed(2));
+  const minChargeINR = Number(effectiveRow.minimumRecoveryINR ?? effectiveRow.minimumChargeINR ?? 0);
+  const handlingINR = Number(effectiveRow.additionalHandlingChargeINR || 0);
+  const unitRecoveryINR = applyRoundingRule(Math.max(weightCostINR, minChargeINR) + handlingINR, effectiveRow.roundingRule || "NONE");
+
+  const unitPriceINR = salePriceINR > 0 ? Number((salePriceINR + unitRecoveryINR).toFixed(2)) : 0;
+  const regularUnitPriceINR = regularPriceINR > salePriceINR ? Number((regularPriceINR + unitRecoveryINR).toFixed(2)) : unitPriceINR;
+  const disp = unitPriceINR > 0 ? convertSafe(unitPriceINR) : 0;
+  const regDisp = regularUnitPriceINR > unitPriceINR ? convertSafe(regularUnitPriceINR) : null;
+
+  return {
+    countryCode: cleanCode,
+    countryName: resolvedGeo.countryName,
+    currency: targetCurrency,
+    locale: resolvedGeo.locale,
+    symbol: resolvedGeo.symbol,
+    priceStatus: unitPriceINR > 0 ? "SHIPPING_INCLUDED" : "CONTACT_FOR_PRICE",
+    pricingMode: "COUNTRY_SHIPPING_INCLUDED",
+    shippingIncluded: unitPriceINR > 0,
+    quoteRequired: unitPriceINR <= 0,
+    deliveryBadge: unitPriceINR > 0 ? (rules.checkoutDeliveryLabel === "FREE" ? "Free International Shipping" : rules.checkoutDeliveryLabel || "Free International Shipping") : "Quote Required",
+    deliverySubLabel: unitPriceINR > 0 ? (rules.checkoutDeliverySubLabel || "Shipping Included") : "",
+    basePriceINR,
+    unitPriceINR,
+    regularUnitPriceINR,
+    displayAmount: disp,
+    regularDisplayAmount: regDisp,
+    formattedPrice: unitPriceINR > 0 && disp !== null ? currencyService.formatPrice(disp, targetCurrency) : "Contact for Price",
+    formattedRegularPrice: regDisp !== null ? currencyService.formatPrice(regDisp, targetCurrency) : null,
+    fxAvailable: true,
+    exchangeRate: fxRate,
+    exchangeRateStatus: fx.rateStatus || "CACHED",
+    exchangeRateTimestamp: fx.lastFetchedAt || fx.providerLastUpdatedAt || null,
+    dutiesNotice: DUTIES_DISCLAIMER_INTERNATIONAL,
+    _internalRecoveryINR: unitRecoveryINR
+  };
+}
+
+function sanitizePublicCountryPricing(cp) {
+  if (!cp) return undefined;
+  const { _internalRecoveryINR, basePriceINR, ...safePublic } = cp;
+  return safePublic;
+}
+
+async function enrichProductsWithCountryPricing(products = [], countryCode = "IN", currencyCode = null) {
+  if (!Array.isArray(products) || products.length === 0) return [];
+  await getControlConfig();
+  await ensureCountriesLoaded();
+  await currencyService.syncLiveRates().catch(() => {});
+
+  const resolvedGeo = resolveCountryAndCurrency(countryCode, currencyCode);
+  const fx = currencyService.getExchangeRates();
+  const preloaded = { config: memoryControlConfig, fx, rates: fx.rates || {} };
+
+  return products.map((prod) => {
+    if (!prod || typeof prod !== "object") return prod;
+    const rawCp = buildPublicProductCountryPricing(prod, resolvedGeo, preloaded);
+    return {
+      ...prod,
+      countryPricing: sanitizePublicCountryPricing(rawCp)
+    };
+  });
+}
+
+async function getInternationalPricingOverviewAdmin() {
+  const [config, countries, prodAudit] = await Promise.all([
+    getControlConfig(),
+    listCountryPricing(),
+    listProductsWithShippingAudit()
+  ]);
+  await currencyService.syncLiveRates().catch(() => {});
+  const fx = currencyService.getExchangeRates();
+  const fxRates = fx.rates || {};
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const summary = prodAudit.summary || {};
+  const warnings = [];
+  const countriesOverview = countries.map((c) => {
+    const geo = resolveCountryAndCurrency(c.countryCode);
+    const isExpired =
+      (c.expiresAt && String(c.expiresAt).slice(0, 10) < todayStr) ||
+      (c.effectiveDate && String(c.effectiveDate).slice(0, 10) > todayStr && !c.enabled);
+    if (!c.enabled) {
+      warnings.push({
+        type: "COUNTRY_DISABLED",
+        severity: "medium",
+        target: c.countryCode,
+        message: `${c.countryName} (${c.countryCode}) rate rule is disabled — storefront shows Shipping Quote Required.`
+      });
+    }
+    if (isExpired) {
+      warnings.push({
+        type: "EXPIRED_PRICING_CONFIG",
+        severity: "high",
+        target: c.countryCode,
+        message: `Pricing rule for ${c.countryName} (${c.countryCode}) is expired or inactive for today (${todayStr}).`
+      });
+    }
+    if (geo.fxRate === null) {
+      warnings.push({
+        type: "UNAVAILABLE_FX_DATA",
+        severity: "high",
+        target: geo.currency,
+        message: `Exchange rate unavailable for ${c.countryName} currency (${geo.currency}).`
+      });
+    }
+    return {
+      countryCode: c.countryCode,
+      countryName: c.countryName,
+      currency: geo.currency,
+      fxRate: geo.fxRate,
+      fxStatus: fx.rateStatus,
+      rateGroup: c.rateGroup || toRateGroupId(c.pricingGroup),
+      pricingGroup: c.pricingGroup,
+      ratePerKgINR: c.ratePerKgINR,
+      minimumRecoveryINR: c.minimumRecoveryINR ?? c.minimumChargeINR ?? 0,
+      additionalHandlingChargeINR: c.additionalHandlingChargeINR ?? 0,
+      roundingRule: c.roundingRule || "NONE",
+      configuredProducts: summary.assigned || 0,
+      unassignedProducts: summary.unassigned || 0,
+      missingWeightProducts: summary.missingWeight || 0,
+      groupA: summary.groupA || 0,
+      groupB: summary.groupB || 0,
+      groupC: summary.groupC || 0,
+      pricingStatus: !c.enabled ? "DISABLED" : isExpired ? "EXPIRED" : "ACTIVE",
+      effectiveDate: c.effectiveDate,
+      lastVerifiedDate: c.lastVerifiedDate,
+      lastUpdated: c.updatedAt
+    };
+  });
+
+  if (summary.missingWeight > 0) {
+    warnings.push({
+      type: "MISSING_PRODUCT_WEIGHT",
+      severity: "high",
+      target: "CATALOGUE",
+      message: `${summary.missingWeight} product(s) have missing packed weight and are flagged as Shipping Quote Required on international checkout.`
+    });
+  }
+  if (summary.missingDimensions > 0) {
+    warnings.push({
+      type: "INVALID_DIMENSIONS",
+      severity: "medium",
+      target: "CATALOGUE",
+      message: `${summary.missingDimensions} product(s) lack verified L×B×H package dimensions.`
+    });
+  }
+  if (fx.isCachedFallback && fx.lastError) {
+    warnings.push({
+      type: "UNAVAILABLE_FX_DATA",
+      severity: "medium",
+      target: "FX",
+      message: `Live FX sync warning: ${fx.lastError} (using last stored snapshot).`
+    });
+  }
+
+  let orders = store.getOrders() || [];
+  const db = await getDbSafe();
+  if (db) {
+    try {
+      const dbOrders = await db.collection("orders").find({}).sort({ createdAt: -1 }).limit(100).toArray();
+      if (Array.isArray(dbOrders) && dbOrders.length > 0) orders = dbOrders;
+    } catch {}
+  }
+
+  const financialRecords = orders
+    .filter((o) => o && (o.shippingAddress?.countryCode || o.customer?.countryCode || "IN") !== "IN")
+    .slice(0, 60)
+    .map((o) => {
+      const p = o.pricing || {};
+      const sg = o.shipglobal || {};
+      const pm = o.packageMetrics || {};
+      const baseSubINR = Number(p.baseSubtotalINR ?? p.subtotalINR ?? 0);
+      const recoveryINR = Number(p.shippingRecoveryIncludedINR ?? (p.shippingIncludedInSubtotal ? p.shippingINR : 0) ?? sg.shippingAmountINR ?? 0);
+      const actualCostRaw = sg.actualCostINR ?? sg.carrierCostINR ?? sg.providerQuoteINR ?? sg.quotedRateINR ?? null;
+      const actualCostINR = actualCostRaw !== null && actualCostRaw !== undefined ? Number(actualCostRaw) : null;
+      const varianceINR = actualCostINR !== null && Number.isFinite(actualCostINR) ? Number((recoveryINR - actualCostINR).toFixed(2)) : null;
+
+      if (varianceINR !== null && varianceINR < 0) {
+        warnings.push({
+          type: "CARRIER_COST_EXCEEDS_RECOVERY",
+          severity: "high",
+          target: o.orderNumber,
+          message: `Order #${o.orderNumber} (${sg.countryIsoCode2 || o.shippingAddress?.countryCode}): Carrier cost ₹${actualCostINR} exceeds recovery ₹${recoveryINR} by ₹${Math.abs(varianceINR)}.`
+        });
+      }
+
+      return {
+        orderNumber: o.orderNumber,
+        createdAt: o.createdAt,
+        customerEmail: o.customer?.email || "",
+        countryCode: sg.countryIsoCode2 || o.shippingAddress?.countryCode || "—",
+        countryName: o.shippingAddress?.country || "",
+        currency: p.displayCurrency || p.currency || "USD",
+        exchangeRateUsed: p.exchangeRateUsed || fxRates[p.displayCurrency || p.currency] || null,
+        exchangeRateTimestamp: p.exchangeRateTimestamp || p.calculatedAt || o.createdAt,
+        customerPriceINR: Number(p.grandTotalINR || 0),
+        baseSubtotalINR: baseSubINR,
+        shippingRecoveryIncludedINR: recoveryINR,
+        actualShipGlobalCostINR: actualCostINR,
+        recoveryVarianceINR: varianceINR,
+        weightGroups: pm.weightGroups || sg.weightGroups || [],
+        shipmentWeightKg: Number(pm.totalWeightKg ?? sg.packageWeightKg ?? 0)
+      };
+    });
+
+  return {
+    success: true,
+    generatedAt: new Date().toISOString(),
+    fxStatus: {
+      source: fx.source,
+      rateStatus: fx.rateStatus,
+      isCachedFallback: fx.isCachedFallback,
+      lastFetchedAt: fx.lastFetchedAt,
+      lastError: fx.lastError
+    },
+    productAuditSummary: summary,
+    countriesOverview,
+    financialRecords,
+    warnings: warnings.slice(0, 50)
+  };
+}
+
 async function previewShippingCalculation({
   countryCode,
   productId,
@@ -2054,5 +2622,10 @@ module.exports = {
   computeCombinedPackageMetrics,
   calculateBusinessShipping,
   previewShippingCalculation,
+  resolveCountryAndCurrency,
+  buildPublicProductCountryPricing,
+  sanitizePublicCountryPricing,
+  enrichProductsWithCountryPricing,
+  getInternationalPricingOverviewAdmin,
   resetInMemoryStateForTests
 };

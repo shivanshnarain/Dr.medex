@@ -1,3 +1,36 @@
+export interface ProductCountryPricing {
+  countryCode: string;
+  countryName?: string;
+  currency: string;
+  locale?: string;
+  symbol?: string;
+  priceStatus:
+    | "SHIPPING_INCLUDED"
+    | "DOMESTIC"
+    | "COUNTRY_UNCONFIGURED"
+    | "WEIGHT_NOT_ASSIGNED"
+    | "DIMENSIONS_MISSING"
+    | "SANCTIONED"
+    | "FX_UNAVAILABLE"
+    | "CONTACT_FOR_PRICE";
+  pricingMode?: string;
+  shippingIncluded: boolean;
+  quoteRequired: boolean;
+  deliveryBadge?: string;
+  deliverySubLabel?: string;
+  unitPriceINR: number;
+  regularUnitPriceINR?: number;
+  displayAmount?: number | null;
+  regularDisplayAmount?: number | null;
+  formattedPrice?: string;
+  formattedRegularPrice?: string | null;
+  fxAvailable?: boolean;
+  exchangeRate?: number | null;
+  exchangeRateStatus?: string;
+  exchangeRateTimestamp?: string | null;
+  dutiesNotice?: string;
+}
+
 export interface Product {
   id: string;
   slug: string;
@@ -87,6 +120,7 @@ export interface Product {
   };
   weightGroup?: string | null;
   weightVerificationStatus?: string;
+  countryPricing?: ProductCountryPricing;
   rating: number;
   reviewCount: number;
   isFeatured?: boolean;

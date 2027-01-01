@@ -86,6 +86,7 @@ async function run() {
   const catalogProducts = store.getProducts(true);
   const sampleProduct = catalogProducts[0];
   assert(sampleProduct && sampleProduct.id, "Catalog must contain at least one product for tests");
+  const origSampleSnapshot = JSON.parse(JSON.stringify(sampleProduct));
   const sampleProduct2 = catalogProducts[1] || sampleProduct;
 
   try {
@@ -872,11 +873,16 @@ async function run() {
   } finally {
     global.fetch = origFetch;
     server.close();
+    store.updateProduct(sampleProduct.id, origSampleSnapshot);
     try {
       const { getClient } = require("../services/mongoService");
       const client = await getClient();
       const db = client.db(process.env.MONGODB_DB || "drmedex");
       await db.collection("orders").deleteMany({ "customer.email": /^sg-test-.*@drmedex\.test$/i });
+      const upd = origSampleSnapshot.shippingConfig
+        ? { $set: { shippingConfig: origSampleSnapshot.shippingConfig, ...(origSampleSnapshot.weightGroup !== undefined ? { weightGroup: origSampleSnapshot.weightGroup } : {}) }, ...(origSampleSnapshot.weightGroup === undefined ? { $unset: { weightGroup: "", weightVerificationStatus: "", weightGroupUpdatedAt: "", weightGroupUpdatedBy: "" } } : {}) }
+        : { $unset: { shippingConfig: "", weightGroup: "", weightVerificationStatus: "", weightGroupUpdatedAt: "", weightGroupUpdatedBy: "" } };
+      await db.collection("approved_products").updateOne({ id: sampleProduct.id }, upd);
     } catch {
       // ignore cleanup error when offline
     }

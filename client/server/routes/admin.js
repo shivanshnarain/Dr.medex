@@ -5222,7 +5222,7 @@ router.put("/integrations/settings", requireAdmin, async (req, res) => {
 
 router.get("/shipglobal/overview", requireAdmin, async (req, res) => {
   try {
-    const [config, countries, allCountries, productAudit, shipments, logs, rateHistory, auditLogs] = await Promise.all([
+    const [config, countries, allCountries, productAudit, shipments, logs, rateHistory, auditLogs, internationalPricingOverview] = await Promise.all([
       shipglobalControlService.getControlConfig(),
       shipglobalControlService.listCountryPricing(),
       shipglobalControlService.listAllShippableCountries(),
@@ -5230,7 +5230,8 @@ router.get("/shipglobal/overview", requireAdmin, async (req, res) => {
       orderService.getShipmentsDashboardAdmin(req.query || {}),
       shipglobalControlService.getApiLogs({ limit: 100 }),
       shipglobalControlService.getRateHistory({ limit: 100 }),
-      shipglobalControlService.getAuditEvents({ limit: 100 })
+      shipglobalControlService.getAuditEvents({ limit: 100 }),
+      shipglobalControlService.getInternationalPricingOverviewAdmin()
     ]);
     res.json({
       success: true,
@@ -5249,7 +5250,8 @@ router.get("/shipglobal/overview", requireAdmin, async (req, res) => {
       shipmentsDashboard: shipments,
       recentLogs: logs,
       rateHistory,
-      auditLogs
+      auditLogs,
+      internationalPricingOverview
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -5594,6 +5596,15 @@ router.get("/shipglobal/rate-history", requireAdmin, async (req, res) => {
       shipglobalControlService.getAuditEvents({ limit })
     ]);
     res.json({ success: true, rateHistory, auditLogs });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get("/shipglobal/international-pricing-overview", requireAdmin, async (req, res) => {
+  try {
+    const data = await shipglobalControlService.getInternationalPricingOverviewAdmin();
+    res.json(data);
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

@@ -24,6 +24,9 @@ export const CartPage: React.FC = () => {
   const [deliverySubLabel, setDeliverySubLabel] = useState<string>("");
   const [quoteBlocked, setQuoteBlocked] = useState<boolean>(false);
   const [quoteBlockedMessage, setQuoteBlockedMessage] = useState<string>("");
+  const [combinedSavingsINR, setCombinedSavingsINR] = useState<number>(0);
+  const [dutiesNotice, setDutiesNotice] = useState<string>("");
+  const [allocatedMap, setAllocatedMap] = useState<Record<string, { unitINR: number; lineINR: number }>>({});
   const [pendingDeleteProductId, setPendingDeleteProductId] = useState<string | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
 
@@ -37,6 +40,9 @@ export const CartPage: React.FC = () => {
       setDeliverySubLabel("");
       setQuoteBlocked(false);
       setQuoteBlockedMessage("");
+      setCombinedSavingsINR(0);
+      setDutiesNotice("");
+      setAllocatedMap({});
       return;
     }
     fetch("/api/shipping/quote", {
@@ -59,6 +65,9 @@ export const CartPage: React.FC = () => {
             setQuoteBlocked(true);
             setQuoteBlockedMessage(data.message || "Delivery quote pending for this destination or product.");
             setShippingExplanation("");
+            setCombinedSavingsINR(0);
+            setDutiesNotice("");
+            setAllocatedMap({});
           } else {
             const shipINR = Number(data.shippingINR || 0);
             const included = Boolean(data.shippingIncludedInSubtotal);
@@ -69,6 +78,18 @@ export const CartPage: React.FC = () => {
             setDeliveryLabel(data.deliveryLabel || (shipINR > 0 && !included ? "" : "FREE"));
             setDeliverySubLabel(data.deliverySubLabel || (included ? "Shipping Included" : ""));
             setShippingExplanation(typeof data.explanation === "string" ? data.explanation : "");
+            setCombinedSavingsINR(Number(data.combinedShippingSavingsINR || 0));
+            setDutiesNotice(typeof data.dutiesNotice === "string" ? data.dutiesNotice : "");
+            const nextMap: Record<string, { unitINR: number; lineINR: number }> = {};
+            for (const al of data.allocatedItems || []) {
+              if (al?.productId) {
+                nextMap[al.productId] = {
+                  unitINR: Number(al.includedUnitPriceINR || 0),
+                  lineINR: Number(al.includedLineTotalINR || 0)
+                };
+              }
+            }
+            setAllocatedMap(nextMap);
           }
         }
       })
@@ -165,6 +186,8 @@ export const CartPage: React.FC = () => {
               )}
               <CartItemCard
                 item={item}
+                allocatedUnitINR={allocatedMap[item.product.id]?.unitINR}
+                allocatedLineINR={allocatedMap[item.product.id]?.lineINR}
                 showBrand={false}
                 showUnitPrice={true}
                 onUpdateQuantity={updateQuantity}
@@ -222,12 +245,21 @@ export const CartPage: React.FC = () => {
               <p className="text-[11px] text-neutral-500 leading-snug">{shippingExplanation}</p>
             )}
           </div>
+          {combinedSavingsINR > 0 && (
+            <div className="flex items-center justify-between text-xs text-[#2D5A4A]">
+              <span>Combined Multi-Item Shipping Consolidation</span>
+              <span className="font-semibold">Included (Saved {formatPrice(combinedSavingsINR)})</span>
+            </div>
+          )}
           <div className="pt-3 border-t border-dotted border-[#7AA05A]/50 flex items-baseline justify-between">
             <span className="text-lg sm:text-xl font-extrabold text-[#DC2626]">Total</span>
             <span className="text-lg sm:text-xl font-extrabold text-[#DC2626] tabular-nums">
               {formatPrice(finalSubtotalINR)}
             </span>
           </div>
+          {!quoteBlocked && dutiesNotice && (
+            <p className="text-[11px] text-neutral-500 leading-snug pt-1">{dutiesNotice}</p>
+          )}
         </div>
       </div>
 

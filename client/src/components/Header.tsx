@@ -44,7 +44,7 @@ export const Header: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { currentCountry, currentCurrency, countries, setCountry, formatPrice } = useCurrency();
+  const { currentCountry, currentCurrency, countries, detectionSource, isDestinationReady, setCountry, resetCountryToAutoDetect, formatProductPrice } = useCurrency();
   const { itemCount, openDrawer } = useCart();
   const { wishlistCount } = useWishlist();
   const { user, logout } = useAuth();
@@ -272,7 +272,9 @@ export const Header: React.FC = () => {
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await fetch(`/api/search/live?q=${encodeURIComponent(trimmed)}`);
+        const res = await fetch(
+          `/api/search/live?q=${encodeURIComponent(trimmed)}&countryCode=${encodeURIComponent(currentCountry.code || "IN")}&currency=${encodeURIComponent(currentCurrency || "INR")}`
+        );
         if (res.ok) {
           const data = await res.json();
           if (data.success) {
@@ -735,7 +737,7 @@ export const Header: React.FC = () => {
                             </div>
                           </div>
                           <div className="text-right shrink-0 font-mono text-xs font-black text-neutral-900">
-                            {formatPrice(prod.basePrice)}
+                            {formatProductPrice(prod, "sale")}
                           </div>
                         </Link>
                       ))}
@@ -785,12 +787,15 @@ export const Header: React.FC = () => {
               <button
                 onClick={() => setIsCountryModalOpen(!isCountryModalOpen)}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full hover:bg-neutral-100 text-neutral-800 transition-all text-xs font-semibold group cursor-pointer border border-transparent hover:border-neutral-200"
-                title="Select Country"
+                title={`Shipping Country: ${currentCountry.name} (${currentCurrency})`}
                 aria-label="Select Country"
                 aria-expanded={isCountryModalOpen}
               >
-                <Globe size={16} className="text-[#2D5A4A] group-hover:text-[#0D4C3C] transition-colors" />
-                <span className="tracking-wide font-mono text-xs font-bold text-[#2D5A4A]">{currentCurrency}</span>
+                <Globe size={15} className="text-[#2D5A4A] group-hover:text-[#0D4C3C] transition-colors shrink-0" />
+                <span className="text-sm leading-none">{currentCountry.flag}</span>
+                <span className="tracking-wide font-mono text-xs font-bold text-[#2D5A4A]">
+                  {isDestinationReady ? `${currentCountry.code} · ${currentCurrency}` : "..."}
+                </span>
                 <ChevronDown size={13} className={`text-neutral-400 group-hover:text-neutral-700 transition-transform ${isCountryModalOpen ? "rotate-180" : ""}`} />
               </button>
 
@@ -805,10 +810,14 @@ export const Header: React.FC = () => {
                     <div>
                       <h3 className="text-sm font-black text-neutral-900 flex items-center gap-2">
                         <Globe size={16} className="text-[#2D5A4A]" />
-                        <span>Select Country</span>
+                        <span>Select Destination Country</span>
                       </h3>
                       <p className="text-[11px] text-neutral-500 mt-0.5">
-                        Base prices convert dynamically using live exchange rates.
+                        {detectionSource === "ip_detected"
+                          ? `Auto-detected ${currentCountry.name} (${currentCurrency}) • Shipping-inclusive pricing`
+                          : detectionSource === "saved_address" || detectionSource === "profile_preference"
+                          ? `Based on saved delivery profile (${currentCountry.name})`
+                          : `Showing ${currentCountry.name} (${currentCurrency}) pricing`}
                       </p>
                     </div>
                     <button
@@ -841,7 +850,7 @@ export const Header: React.FC = () => {
                           key={c.code}
                           type="button"
                           onClick={() => {
-                            setCountry(c.code);
+                            setCountry(c.code, { manual: true });
                             setIsCountryModalOpen(false);
                           }}
                           className={`w-full p-2.5 rounded-xl flex items-center justify-between text-left transition-all cursor-pointer ${
@@ -867,7 +876,16 @@ export const Header: React.FC = () => {
 
                   {/* Footer & Done Button */}
                   <div className="pt-3 mt-2 border-t border-neutral-100 flex items-center justify-between text-[11px] text-neutral-500">
-                    <span className="text-[10px] text-neutral-400">Automatic freight at checkout</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetCountryToAutoDetect();
+                        setIsCountryModalOpen(false);
+                      }}
+                      className="text-[10px] font-semibold text-[#2D5A4A] hover:underline cursor-pointer"
+                    >
+                      Auto-Detect Location
+                    </button>
                     <button
                       type="button"
                       onClick={() => setIsCountryModalOpen(false)}
@@ -1426,6 +1444,27 @@ export const Header: React.FC = () => {
                     </div>
                   );
                 })}
+
+                {/* Mobile Destination Country Switcher */}
+                <div className="pt-2 border-t border-neutral-100">
+                  <label className="block text-[10px] font-bold text-neutral-400 uppercase tracking-wider px-3 pb-1">
+                    Destination Country &amp; Currency
+                  </label>
+                  <div className="px-2">
+                    <select
+                      aria-label="Destination Country"
+                      value={currentCountry.code}
+                      onChange={(e) => setCountry(e.target.value, { manual: true })}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-neutral-50 text-xs font-bold text-neutral-900"
+                    >
+                      {countries.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.flag} {c.name} ({c.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
                 {/* Additional Links */}
                 <Link
