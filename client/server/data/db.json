@@ -215,6 +215,132 @@
       "shippingInformation": "Fumigated Wooden Crate"
     },
     {
+      "id": "prod-massage-table-spa-bed-ro",
+      "applications": [
+        "Hospital operating suites and trauma centers",
+        "Specialty outpatient surgical clinics",
+        "Medical university teaching and research facilities"
+      ],
+      "approvedAt": "2026-10-23T03:32:18.538Z",
+      "approvedBy": "roshan.official0009@gmail.com",
+      "baseCurrency": "INR",
+      "basePrice": 228429.16,
+      "brand": "DR.MEDEX",
+      "category": "examination-ot-tables",
+      "categoryName": "Examination & OT Tables",
+      "cloudinarySyncStatus": null,
+      "features": [
+        "Adjustable Dimensions: Measuring 190 cm in length, 84 cm in width, and an adjustable height range from 64 cm to 90 cm, this bed is customizable to fit any client’s needs and optimize working height for professionals.",
+        "Powerful Motor System: Equipped with 3 to 4 high-performance motors, this facial bed allows for smooth, quiet adjustments, making it easy to position clients comfortably and securely during treatments.",
+        "Robust Construction: Built with a solid plywood and metal frame (1.5 mm thick), this bed supports a maximum load capacity of 300 kg, ensuring stability and safety.",
+        "Premium Upholstery: The bed is upholstered with durable PVC/PU synthetic leather, providing a smooth, easy-to-clean surface that resists wear and tear, ideal for high-traffic spa environments.",
+        "Comfortable Padding: The 35-density sponge padding offers excellent support and comfort, allowing clients to relax throughout their treatment sessions.",
+        "Protective Cover: A fiberglass cover adds an extra layer of durability and protects the structure, ensuring long-lasting use.",
+        "Easy Packaging and Setup: Shipped in a secure carton box or metal frame, with packing dimensions of 148 × 67 × 68 cm, for straightforward assembly upon arrival.",
+        "Voltage Options and Warranty: Available in 110V or 220V options, with a warranty period ranging from 12 to 24 months for added peace of mind."
+      ],
+      "fullDescription": "Experience unparalleled comfort and functionality with the DR.MEDEX Electric Facial Bed, designed to meet the highest standards for spa and beauty treatment applications. This versatile treatment bed combines durability with advanced features to enhance client comfort and improve ease of use for professionals.Key Features:\tAdjustable Dimensions: Measuring 190 cm in length, 84 cm in width, and an adjustable height range from 64 cm to 90 cm, this bed is customizable to fit any client’s needs and optimize working height for professionals.\tPowerful Motor System: Equipped with 3 to 4 high-performance motors, this facial bed allows for smooth, quiet adjustments, making it easy to position clients comfortably and securely during treatments.\tRobust Construction: Built with a solid plywood and metal frame (1.5 mm thick), this bed supports a maximum load capacity of 300 kg, ensuring stability and safety.\tPremium Upholstery: The bed is upholstered with durable PVC/PU synthetic leather, providing a smooth, easy-to-clean surface that resists wear and tear, ideal for high-traffic spa environments.\tComfortable Padding: The 35-density sponge padding offers excellent support and comfort, allowing clients to relax throughout their treatment sessions.\tProtective Cover: A fiberglass cover adds an extra layer of durability and protects the structure, ensuring long-lasting use.\tEasy Packaging and Setup: Shipped in a secure carton box or metal frame, with packing dimensions of 148 × 67 × 68 cm, for straightforward assembly upon arrival.\tVoltage Options and Warranty: Available in 110V or 220V options, with a warranty period ranging from 12 to 24 months for added peace of mind.Additional Details:\tNet/Gross Weight: 75/85 kg\tWarranty: 12-24 monthsThis electric facial bed is an excellent choice for any spa, clinic, or beauty salon looking to provide their clients with a premium, comfortable, and adjustable treatment experience.",
+      "images": [
+        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
+        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726143/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280.png",
+        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726198/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d.png",
+        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726317/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f.png"
+      ],
+      "managedCloudinaryImages": [
+        {
+          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7",
+          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
+          "order": 0,
+          "isPrimary": true,
+          "uploadState": "UPLOADED"
+        },
+        {
+          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280",
+          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726143/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280.png",
+          "order": 1,
+          "isPrimary": false,
+          "uploadState": "UPLOADED"
+        },
+        {
+          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d",
+          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726198/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d.png",
+          "order": 2,
+          "isPrimary": false,
+          "uploadState": "UPLOADED"
+        },
+        {
+          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f",
+          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726317/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f.png",
+          "order": 3,
+          "isPrimary": false,
+          "uploadState": "UPLOADED"
+        }
+      ],
+      "modelNumber": "Best Seller",
+      "overview": "Experience unparalleled comfort and functionality with the DR.MEDEX Electric Facial Bed, designed to meet the highest standards for spa and beauty treatment applications. This versatile treatment bed combines durability with advanced features to enhance client comfort and improve ease of use for professionals.Key Features:\tAdjustable Dimensions: Measuring 190 cm in length, 84 cm in width, and an adjustable height range from 64 cm to 90 cm, this bed is customizable to fit any client’s needs and optimize working height for professionals.\tPowerful Motor System: Equipped with 3 to 4 high-performance motors, this facial bed allows for smooth, quiet adjustments, making it easy to position clients comfortably and securely during treatments.\tRobust Construction: Built with a solid plywood and metal frame (1.5 mm thick), this bed supports a maximum load capacity of 300 kg, ensuring stability and safety.\tPremium Upholstery: The bed is upholstered with durable PVC/PU synthetic leather, providing a smooth, easy-to-clean surface that resists wear and tear, ideal for high-traffic spa environments.\tComfortable Padding: The 35-density sponge padding offers excellent support and comfort, allowing clients to relax throughout their treatment sessions.\tProtective Cover: A fiberglass cover adds an extra layer of durability and protects the structure, ensuring long-lasting use.\tEasy Packaging and Setup: Shipped in a secure carton box or metal frame, with packing dimensions of 148 × 67 × 68 cm, for straightforward assembly upon arrival.\tVoltage Options and Warranty: Available in 110V or 220V options, with a warranty period ranging from 12 to 24 months for added peace of mind.Additional Details:\tNet/Gross Weight: 75/85 kg\tWarranty: 12-24 monthsThis electric facial bed is an excellent choice for any spa, clinic, or beauty salon looking to provide their clients with a premium, comfortable, and adjustable treatment experience.",
+      "primaryImage": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
+      "productName": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed",
+      "productType": "Medical Equipment",
+      "regularPrice": 259578.58,
+      "reviewNote": null,
+      "reviewStatus": "CORRECT",
+      "salePrice": 228429.16,
+      "shortDescription": "Experience unparalleled comfort and functionality with the DR.MEDEX Electric Facial Bed, designed to meet the highest standards for spa and beauty treatment applications. This versatile treatment bed combines durability with advanced featur...",
+      "sku": "DRM-MED-0221",
+      "specifications": {
+        "Regulatory Status": "CE Marked & Medical Compliant",
+        "Warranty": "3 Years Comprehensive OEM",
+        "Power Supply": "100–240V AC, 50/60 Hz Universal",
+        "Quality Standard": "ISO 13485:2016 Certified"
+      },
+      "status": "ACTIVE",
+      "stock": 0,
+      "stockStatus": "OUT_OF_STOCK",
+      "subcategory": "general-medical",
+      "subcategoryName": "General Medical Equipment",
+      "title": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed",
+      "updatedAt": "2026-12-31T08:22:38.156Z",
+      "archivedAt": null,
+      "archivedBy": null,
+      "inCatalogue": true,
+      "isRetired": false,
+      "mongoSyncStatus": "SYNCED",
+      "mongoSyncedAt": "2026-10-23T03:32:18.579Z",
+      "galleryImages": [
+        {
+          "id": "prod-massage-table-spa-bed-ro-img-1",
+          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
+          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 1",
+          "isPrimary": true,
+          "status": "active"
+        },
+        {
+          "id": "prod-massage-table-spa-bed-ro-img-2",
+          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726143/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280.png",
+          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 2",
+          "isPrimary": false,
+          "status": "active"
+        },
+        {
+          "id": "prod-massage-table-spa-bed-ro-img-3",
+          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726198/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d.png",
+          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 3",
+          "isPrimary": false,
+          "status": "active"
+        },
+        {
+          "id": "prod-massage-table-spa-bed-ro-img-4",
+          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726317/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f.png",
+          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 4",
+          "isPrimary": false,
+          "status": "active"
+        }
+      ],
+      "slug": "massage-table-spa-bed-rotating-electric-facial-synthetic-leather-treatment-bed",
+      "stockQuantity": 0,
+      "updatedBy": "admin@drmedex.com"
+    },
+    {
       "id": "prod-3-5-mhz-rf-cautery-preci",
       "applications": [
         "Hospital operating suites and trauma centers",
@@ -354,132 +480,6 @@
       "slug": "3-5-mhz-rf-cautery-precision-electrosurgery-for-enhanced-surgical-outcomes",
       "updatedBy": "admin@drmedex.com",
       "stockQuantity": 25
-    },
-    {
-      "id": "prod-massage-table-spa-bed-ro",
-      "applications": [
-        "Hospital operating suites and trauma centers",
-        "Specialty outpatient surgical clinics",
-        "Medical university teaching and research facilities"
-      ],
-      "approvedAt": "2026-10-23T03:32:18.538Z",
-      "approvedBy": "roshan.official0009@gmail.com",
-      "baseCurrency": "INR",
-      "basePrice": 228429.16,
-      "brand": "DR.MEDEX",
-      "category": "examination-ot-tables",
-      "categoryName": "Examination & OT Tables",
-      "cloudinarySyncStatus": null,
-      "features": [
-        "Adjustable Dimensions: Measuring 190 cm in length, 84 cm in width, and an adjustable height range from 64 cm to 90 cm, this bed is customizable to fit any client’s needs and optimize working height for professionals.",
-        "Powerful Motor System: Equipped with 3 to 4 high-performance motors, this facial bed allows for smooth, quiet adjustments, making it easy to position clients comfortably and securely during treatments.",
-        "Robust Construction: Built with a solid plywood and metal frame (1.5 mm thick), this bed supports a maximum load capacity of 300 kg, ensuring stability and safety.",
-        "Premium Upholstery: The bed is upholstered with durable PVC/PU synthetic leather, providing a smooth, easy-to-clean surface that resists wear and tear, ideal for high-traffic spa environments.",
-        "Comfortable Padding: The 35-density sponge padding offers excellent support and comfort, allowing clients to relax throughout their treatment sessions.",
-        "Protective Cover: A fiberglass cover adds an extra layer of durability and protects the structure, ensuring long-lasting use.",
-        "Easy Packaging and Setup: Shipped in a secure carton box or metal frame, with packing dimensions of 148 × 67 × 68 cm, for straightforward assembly upon arrival.",
-        "Voltage Options and Warranty: Available in 110V or 220V options, with a warranty period ranging from 12 to 24 months for added peace of mind."
-      ],
-      "fullDescription": "Experience unparalleled comfort and functionality with the DR.MEDEX Electric Facial Bed, designed to meet the highest standards for spa and beauty treatment applications. This versatile treatment bed combines durability with advanced features to enhance client comfort and improve ease of use for professionals.Key Features:\tAdjustable Dimensions: Measuring 190 cm in length, 84 cm in width, and an adjustable height range from 64 cm to 90 cm, this bed is customizable to fit any client’s needs and optimize working height for professionals.\tPowerful Motor System: Equipped with 3 to 4 high-performance motors, this facial bed allows for smooth, quiet adjustments, making it easy to position clients comfortably and securely during treatments.\tRobust Construction: Built with a solid plywood and metal frame (1.5 mm thick), this bed supports a maximum load capacity of 300 kg, ensuring stability and safety.\tPremium Upholstery: The bed is upholstered with durable PVC/PU synthetic leather, providing a smooth, easy-to-clean surface that resists wear and tear, ideal for high-traffic spa environments.\tComfortable Padding: The 35-density sponge padding offers excellent support and comfort, allowing clients to relax throughout their treatment sessions.\tProtective Cover: A fiberglass cover adds an extra layer of durability and protects the structure, ensuring long-lasting use.\tEasy Packaging and Setup: Shipped in a secure carton box or metal frame, with packing dimensions of 148 × 67 × 68 cm, for straightforward assembly upon arrival.\tVoltage Options and Warranty: Available in 110V or 220V options, with a warranty period ranging from 12 to 24 months for added peace of mind.Additional Details:\tNet/Gross Weight: 75/85 kg\tWarranty: 12-24 monthsThis electric facial bed is an excellent choice for any spa, clinic, or beauty salon looking to provide their clients with a premium, comfortable, and adjustable treatment experience.",
-      "images": [
-        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
-        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726143/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280.png",
-        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726198/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d.png",
-        "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726317/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f.png"
-      ],
-      "managedCloudinaryImages": [
-        {
-          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7",
-          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
-          "order": 0,
-          "isPrimary": true,
-          "uploadState": "UPLOADED"
-        },
-        {
-          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280",
-          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726143/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280.png",
-          "order": 1,
-          "isPrimary": false,
-          "uploadState": "UPLOADED"
-        },
-        {
-          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d",
-          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726198/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d.png",
-          "order": 2,
-          "isPrimary": false,
-          "uploadState": "UPLOADED"
-        },
-        {
-          "publicId": "dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f",
-          "secureUrl": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726317/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f.png",
-          "order": 3,
-          "isPrimary": false,
-          "uploadState": "UPLOADED"
-        }
-      ],
-      "modelNumber": "Best Seller",
-      "overview": "Experience unparalleled comfort and functionality with the DR.MEDEX Electric Facial Bed, designed to meet the highest standards for spa and beauty treatment applications. This versatile treatment bed combines durability with advanced features to enhance client comfort and improve ease of use for professionals.Key Features:\tAdjustable Dimensions: Measuring 190 cm in length, 84 cm in width, and an adjustable height range from 64 cm to 90 cm, this bed is customizable to fit any client’s needs and optimize working height for professionals.\tPowerful Motor System: Equipped with 3 to 4 high-performance motors, this facial bed allows for smooth, quiet adjustments, making it easy to position clients comfortably and securely during treatments.\tRobust Construction: Built with a solid plywood and metal frame (1.5 mm thick), this bed supports a maximum load capacity of 300 kg, ensuring stability and safety.\tPremium Upholstery: The bed is upholstered with durable PVC/PU synthetic leather, providing a smooth, easy-to-clean surface that resists wear and tear, ideal for high-traffic spa environments.\tComfortable Padding: The 35-density sponge padding offers excellent support and comfort, allowing clients to relax throughout their treatment sessions.\tProtective Cover: A fiberglass cover adds an extra layer of durability and protects the structure, ensuring long-lasting use.\tEasy Packaging and Setup: Shipped in a secure carton box or metal frame, with packing dimensions of 148 × 67 × 68 cm, for straightforward assembly upon arrival.\tVoltage Options and Warranty: Available in 110V or 220V options, with a warranty period ranging from 12 to 24 months for added peace of mind.Additional Details:\tNet/Gross Weight: 75/85 kg\tWarranty: 12-24 monthsThis electric facial bed is an excellent choice for any spa, clinic, or beauty salon looking to provide their clients with a premium, comfortable, and adjustable treatment experience.",
-      "primaryImage": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
-      "productName": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed",
-      "productType": "Medical Equipment",
-      "regularPrice": 259578.58,
-      "reviewNote": null,
-      "reviewStatus": "CORRECT",
-      "salePrice": 228429.16,
-      "shortDescription": "Experience unparalleled comfort and functionality with the DR.MEDEX Electric Facial Bed, designed to meet the highest standards for spa and beauty treatment applications. This versatile treatment bed combines durability with advanced featur...",
-      "sku": "DRM-MED-0221",
-      "specifications": {
-        "Regulatory Status": "CE Marked & Medical Compliant",
-        "Warranty": "3 Years Comprehensive OEM",
-        "Power Supply": "100–240V AC, 50/60 Hz Universal",
-        "Quality Standard": "ISO 13485:2016 Certified"
-      },
-      "status": "ACTIVE",
-      "stock": 0,
-      "stockStatus": "OUT_OF_STOCK",
-      "subcategory": "general-medical",
-      "subcategoryName": "General Medical Equipment",
-      "title": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed",
-      "updatedAt": "2026-12-31T08:22:38.156Z",
-      "archivedAt": null,
-      "archivedBy": null,
-      "inCatalogue": true,
-      "isRetired": false,
-      "mongoSyncStatus": "SYNCED",
-      "mongoSyncedAt": "2026-10-23T03:32:18.579Z",
-      "galleryImages": [
-        {
-          "id": "prod-massage-table-spa-bed-ro-img-1",
-          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726074/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726073925_ae72d9e7.png",
-          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 1",
-          "isPrimary": true,
-          "status": "active"
-        },
-        {
-          "id": "prod-massage-table-spa-bed-ro-img-2",
-          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726143/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726143663_e53b1280.png",
-          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 2",
-          "isPrimary": false,
-          "status": "active"
-        },
-        {
-          "id": "prod-massage-table-spa-bed-ro-img-3",
-          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726198/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726198041_2e380c3d.png",
-          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 3",
-          "isPrimary": false,
-          "status": "active"
-        },
-        {
-          "id": "prod-massage-table-spa-bed-ro-img-4",
-          "url": "https://res.cloudinary.com/mjqna8qi/image/upload/v1792726317/dr-medex/products/prod-massage-table-spa-bed-ro/img_1792726317746_83c6046f.png",
-          "altText": "DR.MEDEX Massage Table SPA Bed Rotating Electric Facial Synthetic Leather Treatment Bed - Photo 4",
-          "isPrimary": false,
-          "status": "active"
-        }
-      ],
-      "slug": "massage-table-spa-bed-rotating-electric-facial-synthetic-leather-treatment-bed",
-      "stockQuantity": 0,
-      "updatedBy": "admin@drmedex.com"
     },
     {
       "id": "prod-1-3-mhz-ultrasound-thera",
@@ -73511,6 +73511,1219 @@
     }
   ],
   "reviews": [],
+  "auditLogs": [
+    {
+      "id": "audit-1798792510248-qp4x1",
+      "adminId": "roshan.official0009@gmail.com",
+      "action": "LOGIN_SUCCESS",
+      "productId": null,
+      "details": {
+        "ip": "127.0.0.1"
+      },
+      "timestamp": "2027-01-01T08:35:10.248Z"
+    },
+    {
+      "id": "audit-1798719060452-lt9qq",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_INTEGRATION_SETTINGS",
+      "productId": null,
+      "details": {
+        "expiryWarningDays": 30,
+        "quotaWarningPercent": 80,
+        "supabaseMigrationTargetDate": "2027-11-20"
+      },
+      "timestamp": "2026-12-31T12:11:00.452Z"
+    },
+    {
+      "id": "audit-1798719060449-oodt9",
+      "adminId": "admin@drmedex.com",
+      "action": "TEST_SINGLE_INTEGRATION",
+      "productId": "dhl",
+      "details": {
+        "statusCode": "GREY",
+        "latencyMs": null
+      },
+      "timestamp": "2026-12-31T12:11:00.449Z"
+    },
+    {
+      "id": "audit-1798719060445-p3qa0",
+      "adminId": "admin@drmedex.com",
+      "action": "EXPORT_INTEGRATION_INCIDENTS",
+      "productId": null,
+      "details": {
+        "format": "csv",
+        "count": 1
+      },
+      "timestamp": "2026-12-31T12:11:00.445Z"
+    },
+    {
+      "id": "audit-1798716815318-l3qfj",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_PRODUCT_CONFIGURATION",
+      "productId": null,
+      "details": {
+        "defaultSortOrder": "price_asc",
+        "productsPerPage": 36,
+        "showOutOfStockProducts": false,
+        "defaultStockStatus": "IN_STOCK",
+        "outOfStockBehavior": "SHOW_BADGE",
+        "enforceSkuUniqueness": true,
+        "requireDescriptionsAndSpecs": true,
+        "enforceMediaDimensions": true,
+        "showFeaturedBadges": true,
+        "showBestsellerBadges": true,
+        "defaultProductVisibility": "ACTIVE",
+        "categoryVisibility": "ACTIVE_WITH_PRODUCTS",
+        "searchBehavior": "TITLE_SKU_MODEL_APP",
+        "seoTitleSuffix": "| DR.MEDEX Medical Equipment",
+        "defaultMetaDescription": "Clinical-grade medical, surgical, physiotherapy, and hospital equipment supplied globally by DR.MEDEX.",
+        "sitemapInclusion": "ACTIVE_AND_APPROVED_ONLY",
+        "updatedAt": "2026-12-31T11:33:35.279Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:33:35.318Z"
+    },
+    {
+      "id": "audit-1798716813755-dwraz",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_SHIPPING_UPDATED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "actualWeight": 18,
+        "packedWeight": 22,
+        "length": 100,
+        "width": 50,
+        "height": 40,
+        "weightUnit": "kg",
+        "dimensionUnit": "cm",
+        "packagingType": "Fumigated Wooden Crate",
+        "fragileHandling": false,
+        "specialHandlingInstructions": "",
+        "dispatchLeadTime": "3-5 business days",
+        "madeToOrderLeadTime": "",
+        "countryRestrictions": "",
+        "shippingAvailable": true,
+        "exportDocsRequired": "",
+        "volumetricDivisor": 5000,
+        "volumetricWeight": 40,
+        "chargeableWeight": 40,
+        "updatedAt": "2026-12-31T11:33:33.693Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:33:33.755Z"
+    },
+    {
+      "id": "audit-1798716812277-f88jv",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_WARRANTY_UPDATED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "duration": 36,
+        "unit": "Months",
+        "coverage": "Full electromechanical parts & factory calibration",
+        "exclusions": "",
+        "installationIncluded": true,
+        "installationCharges": "",
+        "trainingAvailability": "",
+        "technicalSupport": "",
+        "maintenanceAvailability": "",
+        "serviceContact": "",
+        "serviceTerms": "",
+        "published": true,
+        "modelId": null,
+        "updatedAt": "2026-12-31T11:33:32.238Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:33:32.277Z"
+    },
+    {
+      "id": "audit-1798716812237-n2etn",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_DOCUMENT_SAVED",
+      "productId": "doc_1798716812200_8d4b9a",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "documentType": "Technical Document"
+      },
+      "timestamp": "2026-12-31T11:33:32.237Z"
+    },
+    {
+      "id": "audit-1798716812199-qone7",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_DOCUMENT_SAVED",
+      "productId": "doc_1798716812160_42d153",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "documentType": "Quality Certification"
+      },
+      "timestamp": "2026-12-31T11:33:32.199Z"
+    },
+    {
+      "id": "audit-1798716812158-0ycqf",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_DOCUMENT_SAVED",
+      "productId": "doc_1798716812119_4a2d31",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "documentType": "Certificate"
+      },
+      "timestamp": "2026-12-31T11:33:32.158Z"
+    },
+    {
+      "id": "audit-1798716809222-qfsdb",
+      "adminId": "admin@drmedex.com",
+      "action": "BULK_INVENTORY_UPDATED",
+      "productId": null,
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:33:29.222Z"
+    },
+    {
+      "id": "audit-1798716805731-1tzis",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_DELETED",
+      "productId": "mdl_1798716801691_d55576",
+      "details": {},
+      "timestamp": "2026-12-31T11:33:25.731Z"
+    },
+    {
+      "id": "audit-1798716801840-n3rwz",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_UPSERTED",
+      "productId": "mdl_1798716801691_d55576",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "internalSku": "DRM-TEST-MDL-1798716801689"
+      },
+      "timestamp": "2026-12-31T11:33:21.840Z"
+    },
+    {
+      "id": "audit-1798716801683-aga6a",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_MEDICAL_ATTRIBUTES",
+      "productId": null,
+      "details": {
+        "typesCount": 17,
+        "appsCount": 125
+      },
+      "timestamp": "2026-12-31T11:33:21.683Z"
+    },
+    {
+      "id": "audit-1798716800003-wkfe2",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORY_REASSIGN_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "success": true,
+        "reassignedCount": 1,
+        "reassignedTo": "electrosurgical-units",
+        "deletedCategory": {
+          "id": "test-diagnostics-imaging-temp",
+          "slug": "test-diagnostics-imaging-temp",
+          "name": "Test Diagnostics Imaging Temp",
+          "status": "ACTIVE",
+          "active": true,
+          "shortDescription": "Test Diagnostics Imaging Temp medical equipment and clinical solutions.",
+          "icon": "Package",
+          "featuredImage": "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80",
+          "subcategories": [],
+          "displayOrder": 1
+        },
+        "message": "Primary \"Test Diagnostics Imaging Temp\" permanently deleted. 0 product(s) safely preserved."
+      },
+      "timestamp": "2026-12-31T11:33:20.003Z"
+    },
+    {
+      "id": "audit-1798716800003-zj2ak",
+      "adminId": "admin@drmedex.com",
+      "action": "TAXONOMY_CASCADE_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "type": "primary",
+        "name": "Test Diagnostics Imaging Temp",
+        "deletedProductsCount": 0,
+        "deletedSubcategoriesCount": 0,
+        "deletedEquipmentTypesCount": 0,
+        "deletedMediaCount": 0,
+        "preservedMediaCount": 0,
+        "failedMediaCount": 0
+      },
+      "timestamp": "2026-12-31T11:33:20.003Z"
+    },
+    {
+      "id": "audit-1798716797940-xul25",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCTS_REASSIGNED_CATEGORY",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:33:17.940Z"
+    },
+    {
+      "id": "audit-1798716797860-hhw1c",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORIES_REORDERED",
+      "productId": null,
+      "details": {
+        "count": 8
+      },
+      "timestamp": "2026-12-31T11:33:17.860Z"
+    },
+    {
+      "id": "audit-1798716797818-2d6bb",
+      "adminId": "admin@drmedex.com",
+      "action": "PRIMARY_CATEGORY_CREATED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "name": "Test Diagnostics Imaging Temp",
+        "code": "TDIT"
+      },
+      "timestamp": "2026-12-31T11:33:17.818Z"
+    },
+    {
+      "id": "audit-1798716793439-43in1",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_INTEGRATION_SETTINGS",
+      "productId": null,
+      "details": {
+        "expiryWarningDays": 30,
+        "quotaWarningPercent": 80,
+        "supabaseMigrationTargetDate": "2027-11-20"
+      },
+      "timestamp": "2026-12-31T11:33:13.439Z"
+    },
+    {
+      "id": "audit-1798716793434-t9d45",
+      "adminId": "admin@drmedex.com",
+      "action": "TEST_SINGLE_INTEGRATION",
+      "productId": "dhl",
+      "details": {
+        "statusCode": "GREY",
+        "latencyMs": null
+      },
+      "timestamp": "2026-12-31T11:33:13.434Z"
+    },
+    {
+      "id": "audit-1798716793428-r2796",
+      "adminId": "admin@drmedex.com",
+      "action": "EXPORT_INTEGRATION_INCIDENTS",
+      "productId": null,
+      "details": {
+        "format": "csv",
+        "count": 1
+      },
+      "timestamp": "2026-12-31T11:33:13.428Z"
+    },
+    {
+      "id": "audit-1798716780554-9xkmp",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_STATUS_TOGGLED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "title": "DR.MEDEX Surgical Cautery 400 Watts- Electrosurgical Generator",
+        "fromStatus": "INACTIVE",
+        "toStatus": "ACTIVE",
+        "preservedReviewStatus": "CORRECT"
+      },
+      "timestamp": "2026-12-31T11:33:00.554Z"
+    },
+    {
+      "id": "audit-1798716778300-a9jn0",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_STATUS_TOGGLED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "title": "DR.MEDEX Surgical Cautery 400 Watts- Electrosurgical Generator",
+        "fromStatus": "ACTIVE",
+        "toStatus": "INACTIVE",
+        "preservedReviewStatus": "CORRECT"
+      },
+      "timestamp": "2026-12-31T11:32:58.300Z"
+    },
+    {
+      "id": "audit-1798716765492-ly2f7",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_POLICY_PAGE",
+      "productId": "terms-conditions",
+      "details": {
+        "status": "published"
+      },
+      "timestamp": "2026-12-31T11:32:45.492Z"
+    },
+    {
+      "id": "audit-1798716765403-9sxeu",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_POLICY_PAGE",
+      "productId": "terms-conditions",
+      "details": {
+        "status": "draft"
+      },
+      "timestamp": "2026-12-31T11:32:45.403Z"
+    },
+    {
+      "id": "audit-1798716765279-h5mkb",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_PRODUCT_CONFIGURATION",
+      "productId": null,
+      "details": {
+        "defaultSortOrder": "price_asc",
+        "productsPerPage": 36,
+        "showOutOfStockProducts": false,
+        "defaultStockStatus": "IN_STOCK",
+        "outOfStockBehavior": "SHOW_BADGE",
+        "enforceSkuUniqueness": true,
+        "requireDescriptionsAndSpecs": true,
+        "enforceMediaDimensions": true,
+        "showFeaturedBadges": true,
+        "showBestsellerBadges": true,
+        "defaultProductVisibility": "ACTIVE",
+        "categoryVisibility": "ACTIVE_WITH_PRODUCTS",
+        "searchBehavior": "TITLE_SKU_MODEL_APP",
+        "seoTitleSuffix": "| DR.MEDEX Medical Equipment",
+        "defaultMetaDescription": "Clinical-grade medical, surgical, physiotherapy, and hospital equipment supplied globally by DR.MEDEX.",
+        "sitemapInclusion": "ACTIVE_AND_APPROVED_ONLY",
+        "updatedAt": "2026-12-31T11:32:45.240Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:32:45.279Z"
+    },
+    {
+      "id": "audit-1798716765191-ihrke",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_PRODUCT_CONFIGURATION",
+      "productId": null,
+      "details": {
+        "defaultSortOrder": "price_asc",
+        "productsPerPage": 36,
+        "showOutOfStockProducts": false,
+        "defaultStockStatus": "IN_STOCK",
+        "outOfStockBehavior": "SHOW_BADGE",
+        "enforceSkuUniqueness": true,
+        "requireDescriptionsAndSpecs": true,
+        "enforceMediaDimensions": true,
+        "showFeaturedBadges": true,
+        "showBestsellerBadges": true,
+        "defaultProductVisibility": "ACTIVE",
+        "categoryVisibility": "ACTIVE_WITH_PRODUCTS",
+        "searchBehavior": "TITLE_SKU_MODEL_APP",
+        "seoTitleSuffix": "| DR.MEDEX Medical Equipment",
+        "defaultMetaDescription": "Clinical-grade medical, surgical, physiotherapy, and hospital equipment supplied globally by DR.MEDEX.",
+        "sitemapInclusion": "ACTIVE_AND_APPROVED_ONLY",
+        "updatedAt": "2026-12-31T11:32:45.149Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:32:45.191Z"
+    },
+    {
+      "id": "audit-1798716726922-k4dnz",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_PRODUCT_CONFIGURATION",
+      "productId": null,
+      "details": {
+        "defaultSortOrder": "price_asc",
+        "productsPerPage": 36,
+        "showOutOfStockProducts": false,
+        "defaultStockStatus": "IN_STOCK",
+        "outOfStockBehavior": "SHOW_BADGE",
+        "enforceSkuUniqueness": true,
+        "requireDescriptionsAndSpecs": true,
+        "enforceMediaDimensions": true,
+        "showFeaturedBadges": true,
+        "showBestsellerBadges": true,
+        "defaultProductVisibility": "ACTIVE",
+        "categoryVisibility": "ACTIVE_WITH_PRODUCTS",
+        "searchBehavior": "TITLE_SKU_MODEL_APP",
+        "seoTitleSuffix": "| DR.MEDEX Medical Equipment",
+        "defaultMetaDescription": "Clinical-grade medical, surgical, physiotherapy, and hospital equipment supplied globally by DR.MEDEX.",
+        "sitemapInclusion": "ACTIVE_AND_APPROVED_ONLY",
+        "updatedAt": "2026-12-31T11:32:06.883Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:32:06.922Z"
+    },
+    {
+      "id": "audit-1798716725168-0hk54",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_SHIPPING_UPDATED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "actualWeight": 18,
+        "packedWeight": 22,
+        "length": 100,
+        "width": 50,
+        "height": 40,
+        "weightUnit": "kg",
+        "dimensionUnit": "cm",
+        "packagingType": "Fumigated Wooden Crate",
+        "fragileHandling": false,
+        "specialHandlingInstructions": "",
+        "dispatchLeadTime": "3-5 business days",
+        "madeToOrderLeadTime": "",
+        "countryRestrictions": "",
+        "shippingAvailable": true,
+        "exportDocsRequired": "",
+        "volumetricDivisor": 5000,
+        "volumetricWeight": 40,
+        "chargeableWeight": 40,
+        "updatedAt": "2026-12-31T11:32:05.108Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:32:05.168Z"
+    },
+    {
+      "id": "audit-1798716714558-nscnc",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_WARRANTY_UPDATED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "duration": 36,
+        "unit": "Months",
+        "coverage": "Full electromechanical parts & factory calibration",
+        "exclusions": "",
+        "installationIncluded": true,
+        "installationCharges": "",
+        "trainingAvailability": "",
+        "technicalSupport": "",
+        "maintenanceAvailability": "",
+        "serviceContact": "",
+        "serviceTerms": "",
+        "published": true,
+        "modelId": null,
+        "updatedAt": "2026-12-31T11:31:54.518Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T11:31:54.558Z"
+    },
+    {
+      "id": "audit-1798716714517-fuc1w",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_DOCUMENT_SAVED",
+      "productId": "doc_1798716714478_44f13b",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "documentType": "Technical Document"
+      },
+      "timestamp": "2026-12-31T11:31:54.517Z"
+    },
+    {
+      "id": "audit-1798716714477-pvfzh",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_DOCUMENT_SAVED",
+      "productId": "doc_1798716714439_3ede05",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "documentType": "Quality Certification"
+      },
+      "timestamp": "2026-12-31T11:31:54.477Z"
+    },
+    {
+      "id": "audit-1798716714438-f1o44",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_DOCUMENT_SAVED",
+      "productId": "doc_1798716714398_fb6c16",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "documentType": "Certificate"
+      },
+      "timestamp": "2026-12-31T11:31:54.438Z"
+    },
+    {
+      "id": "audit-1798716711005-xl1bd",
+      "adminId": "admin@drmedex.com",
+      "action": "BULK_INVENTORY_UPDATED",
+      "productId": null,
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:31:51.005Z"
+    },
+    {
+      "id": "audit-1798716683817-kuhdv",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_DELETED",
+      "productId": "mdl_1798716681491_9b5cd0",
+      "details": {},
+      "timestamp": "2026-12-31T11:31:23.817Z"
+    },
+    {
+      "id": "audit-1798716681653-z9761",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_UPSERTED",
+      "productId": "mdl_1798716681491_9b5cd0",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "internalSku": "DRM-TEST-MDL-1798716681490"
+      },
+      "timestamp": "2026-12-31T11:31:21.653Z"
+    },
+    {
+      "id": "audit-1798716681484-z4n26",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_MEDICAL_ATTRIBUTES",
+      "productId": null,
+      "details": {
+        "typesCount": 17,
+        "appsCount": 125
+      },
+      "timestamp": "2026-12-31T11:31:21.484Z"
+    },
+    {
+      "id": "audit-1798716675300-uhc50",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORY_REASSIGN_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "success": true,
+        "reassignedCount": 1,
+        "reassignedTo": "electrosurgical-units",
+        "deletedCategory": {
+          "id": "test-diagnostics-imaging-temp",
+          "slug": "test-diagnostics-imaging-temp",
+          "name": "Test Diagnostics Imaging Temp",
+          "status": "ACTIVE",
+          "active": true,
+          "shortDescription": "Test Diagnostics Imaging Temp medical equipment and clinical solutions.",
+          "icon": "Package",
+          "featuredImage": "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80",
+          "subcategories": [],
+          "displayOrder": 1
+        },
+        "message": "Primary \"Test Diagnostics Imaging Temp\" permanently deleted. 0 product(s) safely preserved."
+      },
+      "timestamp": "2026-12-31T11:31:15.300Z"
+    },
+    {
+      "id": "audit-1798716675300-059n4",
+      "adminId": "admin@drmedex.com",
+      "action": "TAXONOMY_CASCADE_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "type": "primary",
+        "name": "Test Diagnostics Imaging Temp",
+        "deletedProductsCount": 0,
+        "deletedSubcategoriesCount": 0,
+        "deletedEquipmentTypesCount": 0,
+        "deletedMediaCount": 0,
+        "preservedMediaCount": 0,
+        "failedMediaCount": 0
+      },
+      "timestamp": "2026-12-31T11:31:15.300Z"
+    },
+    {
+      "id": "audit-1798716673468-9zxby",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCTS_REASSIGNED_CATEGORY",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:31:13.468Z"
+    },
+    {
+      "id": "audit-1798716673386-3wffi",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORIES_REORDERED",
+      "productId": null,
+      "details": {
+        "count": 8
+      },
+      "timestamp": "2026-12-31T11:31:13.386Z"
+    },
+    {
+      "id": "audit-1798716673343-kdxjg",
+      "adminId": "admin@drmedex.com",
+      "action": "PRIMARY_CATEGORY_CREATED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "name": "Test Diagnostics Imaging Temp",
+        "code": "TDIT"
+      },
+      "timestamp": "2026-12-31T11:31:13.343Z"
+    },
+    {
+      "id": "audit-1798716654691-60haw",
+      "adminId": "admin@drmedex.com",
+      "action": "BULK_INVENTORY_UPDATED",
+      "productId": null,
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:30:54.691Z"
+    },
+    {
+      "id": "audit-1798716641273-b2rx0",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_DELETED",
+      "productId": "mdl_1798716639577_1c1054",
+      "details": {},
+      "timestamp": "2026-12-31T11:30:41.273Z"
+    },
+    {
+      "id": "audit-1798716639775-mdd5x",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_UPSERTED",
+      "productId": "mdl_1798716639577_1c1054",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "internalSku": "DRM-TEST-MDL-1798716639575"
+      },
+      "timestamp": "2026-12-31T11:30:39.775Z"
+    },
+    {
+      "id": "audit-1798716639571-qs3g5",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_MEDICAL_ATTRIBUTES",
+      "productId": null,
+      "details": {
+        "typesCount": 17,
+        "appsCount": 125
+      },
+      "timestamp": "2026-12-31T11:30:39.571Z"
+    },
+    {
+      "id": "audit-1798716632846-kaaua",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORY_REASSIGN_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "success": true,
+        "reassignedCount": 1,
+        "reassignedTo": "electrosurgical-units",
+        "deletedCategory": {
+          "id": "test-diagnostics-imaging-temp",
+          "slug": "test-diagnostics-imaging-temp",
+          "name": "Test Diagnostics Imaging Temp",
+          "status": "ACTIVE",
+          "active": true,
+          "shortDescription": "Test Diagnostics Imaging Temp medical equipment and clinical solutions.",
+          "icon": "Package",
+          "featuredImage": "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80",
+          "subcategories": [],
+          "displayOrder": 1
+        },
+        "message": "Primary \"Test Diagnostics Imaging Temp\" permanently deleted. 0 product(s) safely preserved."
+      },
+      "timestamp": "2026-12-31T11:30:32.846Z"
+    },
+    {
+      "id": "audit-1798716632846-dwyqs",
+      "adminId": "admin@drmedex.com",
+      "action": "TAXONOMY_CASCADE_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "type": "primary",
+        "name": "Test Diagnostics Imaging Temp",
+        "deletedProductsCount": 0,
+        "deletedSubcategoriesCount": 0,
+        "deletedEquipmentTypesCount": 0,
+        "deletedMediaCount": 0,
+        "preservedMediaCount": 0,
+        "failedMediaCount": 0
+      },
+      "timestamp": "2026-12-31T11:30:32.846Z"
+    },
+    {
+      "id": "audit-1798716631085-nsj23",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCTS_REASSIGNED_CATEGORY",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:30:31.085Z"
+    },
+    {
+      "id": "audit-1798716631004-rtwyr",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORIES_REORDERED",
+      "productId": null,
+      "details": {
+        "count": 8
+      },
+      "timestamp": "2026-12-31T11:30:31.004Z"
+    },
+    {
+      "id": "audit-1798716630961-iu15n",
+      "adminId": "admin@drmedex.com",
+      "action": "PRIMARY_CATEGORY_CREATED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "name": "Test Diagnostics Imaging Temp",
+        "code": "TDIT"
+      },
+      "timestamp": "2026-12-31T11:30:30.962Z"
+    },
+    {
+      "id": "audit-1798716617729-i2w9e",
+      "adminId": "admin@drmedex.com",
+      "action": "BULK_INVENTORY_UPDATED",
+      "productId": null,
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:30:17.729Z"
+    },
+    {
+      "id": "audit-1798716614115-0bcud",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_DELETED",
+      "productId": "mdl_1798716611869_5ac48a",
+      "details": {},
+      "timestamp": "2026-12-31T11:30:14.115Z"
+    },
+    {
+      "id": "audit-1798716612074-lciy2",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_UPSERTED",
+      "productId": "mdl_1798716611869_5ac48a",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "internalSku": "DRM-TEST-MDL-1798716611866"
+      },
+      "timestamp": "2026-12-31T11:30:12.074Z"
+    },
+    {
+      "id": "audit-1798716611860-orrst",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_MEDICAL_ATTRIBUTES",
+      "productId": null,
+      "details": {
+        "typesCount": 17,
+        "appsCount": 125
+      },
+      "timestamp": "2026-12-31T11:30:11.860Z"
+    },
+    {
+      "id": "audit-1798716610289-naj8j",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORY_REASSIGN_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "success": true,
+        "reassignedCount": 1,
+        "reassignedTo": "electrosurgical-units",
+        "deletedCategory": {
+          "id": "test-diagnostics-imaging-temp",
+          "slug": "test-diagnostics-imaging-temp",
+          "name": "Test Diagnostics Imaging Temp",
+          "status": "ACTIVE",
+          "active": true,
+          "shortDescription": "Test Diagnostics Imaging Temp medical equipment and clinical solutions.",
+          "icon": "Package",
+          "featuredImage": "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80",
+          "subcategories": [],
+          "displayOrder": 1
+        },
+        "message": "Primary \"Test Diagnostics Imaging Temp\" permanently deleted. 0 product(s) safely preserved."
+      },
+      "timestamp": "2026-12-31T11:30:10.289Z"
+    },
+    {
+      "id": "audit-1798716610289-gpnk6",
+      "adminId": "admin@drmedex.com",
+      "action": "TAXONOMY_CASCADE_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "type": "primary",
+        "name": "Test Diagnostics Imaging Temp",
+        "deletedProductsCount": 0,
+        "deletedSubcategoriesCount": 0,
+        "deletedEquipmentTypesCount": 0,
+        "deletedMediaCount": 0,
+        "preservedMediaCount": 0,
+        "failedMediaCount": 0
+      },
+      "timestamp": "2026-12-31T11:30:10.289Z"
+    },
+    {
+      "id": "audit-1798716608612-pn7hp",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCTS_REASSIGNED_CATEGORY",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:30:08.612Z"
+    },
+    {
+      "id": "audit-1798716608529-6d0iy",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORIES_REORDERED",
+      "productId": null,
+      "details": {
+        "count": 8
+      },
+      "timestamp": "2026-12-31T11:30:08.530Z"
+    },
+    {
+      "id": "audit-1798716608488-rpr77",
+      "adminId": "admin@drmedex.com",
+      "action": "PRIMARY_CATEGORY_CREATED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "name": "Test Diagnostics Imaging Temp",
+        "code": "TDIT"
+      },
+      "timestamp": "2026-12-31T11:30:08.488Z"
+    },
+    {
+      "id": "audit-1798716566308-udf6t",
+      "adminId": "admin@drmedex.com",
+      "action": "BULK_INVENTORY_UPDATED",
+      "productId": null,
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:29:26.308Z"
+    },
+    {
+      "id": "audit-1798716562054-epdkw",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_DELETED",
+      "productId": "mdl_1798716559527_c87cd8",
+      "details": {},
+      "timestamp": "2026-12-31T11:29:22.054Z"
+    },
+    {
+      "id": "audit-1798716559672-7pvbp",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_MODEL_UPSERTED",
+      "productId": "mdl_1798716559527_c87cd8",
+      "details": {
+        "productId": "prod-surgical-cautery-400-wat",
+        "internalSku": "DRM-TEST-MDL-1798716559523"
+      },
+      "timestamp": "2026-12-31T11:29:19.672Z"
+    },
+    {
+      "id": "audit-1798716559517-haidw",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_MEDICAL_ATTRIBUTES",
+      "productId": null,
+      "details": {
+        "typesCount": 17,
+        "appsCount": 125
+      },
+      "timestamp": "2026-12-31T11:29:19.517Z"
+    },
+    {
+      "id": "audit-1798716557921-lmvko",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORY_REASSIGN_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "success": true,
+        "reassignedCount": 1,
+        "reassignedTo": "electrosurgical-units",
+        "deletedCategory": {
+          "id": "test-diagnostics-imaging-temp",
+          "slug": "test-diagnostics-imaging-temp",
+          "name": "Test Diagnostics Imaging Temp",
+          "status": "ACTIVE",
+          "active": true,
+          "shortDescription": "Test Diagnostics Imaging Temp medical equipment and clinical solutions.",
+          "icon": "Package",
+          "featuredImage": "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80",
+          "subcategories": [],
+          "displayOrder": 1
+        },
+        "message": "Primary \"Test Diagnostics Imaging Temp\" permanently deleted. 0 product(s) safely preserved."
+      },
+      "timestamp": "2026-12-31T11:29:17.921Z"
+    },
+    {
+      "id": "audit-1798716557921-zjwc8",
+      "adminId": "admin@drmedex.com",
+      "action": "TAXONOMY_CASCADE_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "type": "primary",
+        "name": "Test Diagnostics Imaging Temp",
+        "deletedProductsCount": 0,
+        "deletedSubcategoriesCount": 0,
+        "deletedEquipmentTypesCount": 0,
+        "deletedMediaCount": 0,
+        "preservedMediaCount": 0,
+        "failedMediaCount": 0
+      },
+      "timestamp": "2026-12-31T11:29:17.921Z"
+    },
+    {
+      "id": "audit-1798716556162-l6qnx",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCTS_REASSIGNED_CATEGORY",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:29:16.162Z"
+    },
+    {
+      "id": "audit-1798716556079-iklb5",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORIES_REORDERED",
+      "productId": null,
+      "details": {
+        "count": 8
+      },
+      "timestamp": "2026-12-31T11:29:16.079Z"
+    },
+    {
+      "id": "audit-1798716556037-w4cdf",
+      "adminId": "admin@drmedex.com",
+      "action": "PRIMARY_CATEGORY_CREATED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "name": "Test Diagnostics Imaging Temp",
+        "code": "TDIT"
+      },
+      "timestamp": "2026-12-31T11:29:16.037Z"
+    },
+    {
+      "id": "audit-1798716540105-u83ui",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_MEDICAL_ATTRIBUTES",
+      "productId": null,
+      "details": {
+        "typesCount": 17,
+        "appsCount": 125
+      },
+      "timestamp": "2026-12-31T11:29:00.105Z"
+    },
+    {
+      "id": "audit-1798716538572-ri27e",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORY_REASSIGN_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "success": true,
+        "reassignedCount": 1,
+        "reassignedTo": "electrosurgical-units",
+        "deletedCategory": {
+          "id": "test-diagnostics-imaging-temp",
+          "slug": "test-diagnostics-imaging-temp",
+          "name": "Test Diagnostics Imaging Temp",
+          "status": "ACTIVE",
+          "active": true,
+          "shortDescription": "Test Diagnostics Imaging Temp medical equipment and clinical solutions.",
+          "icon": "Package",
+          "featuredImage": "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80",
+          "subcategories": [],
+          "displayOrder": 1
+        },
+        "message": "Primary \"Test Diagnostics Imaging Temp\" permanently deleted. 0 product(s) safely preserved."
+      },
+      "timestamp": "2026-12-31T11:28:58.572Z"
+    },
+    {
+      "id": "audit-1798716538572-06pmv",
+      "adminId": "admin@drmedex.com",
+      "action": "TAXONOMY_CASCADE_DELETED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "type": "primary",
+        "name": "Test Diagnostics Imaging Temp",
+        "deletedProductsCount": 0,
+        "deletedSubcategoriesCount": 0,
+        "deletedEquipmentTypesCount": 0,
+        "deletedMediaCount": 0,
+        "preservedMediaCount": 0,
+        "failedMediaCount": 0
+      },
+      "timestamp": "2026-12-31T11:28:58.572Z"
+    },
+    {
+      "id": "audit-1798716536972-eui01",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCTS_REASSIGNED_CATEGORY",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "updatedCount": 1
+      },
+      "timestamp": "2026-12-31T11:28:56.972Z"
+    },
+    {
+      "id": "audit-1798716536890-c49yu",
+      "adminId": "admin@drmedex.com",
+      "action": "CATEGORIES_REORDERED",
+      "productId": null,
+      "details": {
+        "count": 8
+      },
+      "timestamp": "2026-12-31T11:28:56.890Z"
+    },
+    {
+      "id": "audit-1798716536847-iocfa",
+      "adminId": "admin@drmedex.com",
+      "action": "PRIMARY_CATEGORY_CREATED",
+      "productId": "test-diagnostics-imaging-temp",
+      "details": {
+        "name": "Test Diagnostics Imaging Temp",
+        "code": "TDIT"
+      },
+      "timestamp": "2026-12-31T11:28:56.847Z"
+    },
+    {
+      "id": "audit-1798714613892-yt56t",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_INTEGRATION_SETTINGS",
+      "productId": null,
+      "details": {
+        "expiryWarningDays": 30,
+        "quotaWarningPercent": 80,
+        "supabaseMigrationTargetDate": "2027-11-20"
+      },
+      "timestamp": "2026-12-31T10:56:53.892Z"
+    },
+    {
+      "id": "audit-1798714613889-zrquv",
+      "adminId": "admin@drmedex.com",
+      "action": "TEST_SINGLE_INTEGRATION",
+      "productId": "dhl",
+      "details": {
+        "statusCode": "GREY",
+        "latencyMs": null
+      },
+      "timestamp": "2026-12-31T10:56:53.889Z"
+    },
+    {
+      "id": "audit-1798714613883-oiytw",
+      "adminId": "admin@drmedex.com",
+      "action": "EXPORT_INTEGRATION_INCIDENTS",
+      "productId": null,
+      "details": {
+        "format": "csv",
+        "count": 1
+      },
+      "timestamp": "2026-12-31T10:56:53.883Z"
+    },
+    {
+      "id": "audit-1798714610510-sg6za",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_POLICY_PAGE",
+      "productId": "terms-conditions",
+      "details": {
+        "status": "published"
+      },
+      "timestamp": "2026-12-31T10:56:50.510Z"
+    },
+    {
+      "id": "audit-1798714610414-w4xnr",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_POLICY_PAGE",
+      "productId": "terms-conditions",
+      "details": {
+        "status": "draft"
+      },
+      "timestamp": "2026-12-31T10:56:50.414Z"
+    },
+    {
+      "id": "audit-1798714610254-ywazd",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_PRODUCT_CONFIGURATION",
+      "productId": null,
+      "details": {
+        "defaultSortOrder": "price_asc",
+        "productsPerPage": 36,
+        "showOutOfStockProducts": false,
+        "defaultStockStatus": "IN_STOCK",
+        "outOfStockBehavior": "SHOW_BADGE",
+        "enforceSkuUniqueness": true,
+        "requireDescriptionsAndSpecs": true,
+        "enforceMediaDimensions": true,
+        "showFeaturedBadges": true,
+        "showBestsellerBadges": true,
+        "seoTitleSuffix": "| DR.MEDEX Medical Equipment",
+        "updatedAt": "2026-12-31T10:56:50.212Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T10:56:50.254Z"
+    },
+    {
+      "id": "audit-1798714610168-0ub5x",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_PRODUCT_CONFIGURATION",
+      "productId": null,
+      "details": {
+        "defaultSortOrder": "price_asc",
+        "productsPerPage": 36,
+        "showOutOfStockProducts": false,
+        "defaultStockStatus": "IN_STOCK",
+        "outOfStockBehavior": "SHOW_BADGE",
+        "enforceSkuUniqueness": true,
+        "requireDescriptionsAndSpecs": true,
+        "enforceMediaDimensions": true,
+        "showFeaturedBadges": true,
+        "showBestsellerBadges": true,
+        "seoTitleSuffix": "| DR.MEDEX Medical Equipment",
+        "updatedAt": "2026-12-31T10:56:50.125Z",
+        "updatedBy": "admin@drmedex.com"
+      },
+      "timestamp": "2026-12-31T10:56:50.168Z"
+    },
+    {
+      "id": "audit-1798714604088-agti8",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_STATUS_TOGGLED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "title": "DR.MEDEX Surgical Cautery 400 Watts- Electrosurgical Generator",
+        "fromStatus": "INACTIVE",
+        "toStatus": "ACTIVE",
+        "preservedReviewStatus": "CORRECT"
+      },
+      "timestamp": "2026-12-31T10:56:44.088Z"
+    },
+    {
+      "id": "audit-1798714602149-ugp64",
+      "adminId": "admin@drmedex.com",
+      "action": "PRODUCT_STATUS_TOGGLED",
+      "productId": "prod-surgical-cautery-400-wat",
+      "details": {
+        "title": "DR.MEDEX Surgical Cautery 400 Watts- Electrosurgical Generator",
+        "fromStatus": "ACTIVE",
+        "toStatus": "INACTIVE",
+        "preservedReviewStatus": "CORRECT"
+      },
+      "timestamp": "2026-12-31T10:56:42.149Z"
+    },
+    {
+      "id": "audit-1798705363411-kvdtd",
+      "adminId": "admin@drmedex.com",
+      "action": "UPDATE_INTEGRATION_SETTINGS",
+      "productId": null,
+      "details": {
+        "expiryWarningDays": 30,
+        "quotaWarningPercent": 80,
+        "supabaseMigrationTargetDate": "2027-11-20"
+      },
+      "timestamp": "2026-12-31T08:22:43.411Z"
+    },
+    {
+      "id": "audit-1798705363406-jxy7y",
+      "adminId": "admin@drmedex.com",
+      "action": "TEST_SINGLE_INTEGRATION",
+      "productId": "dhl",
+      "details": {
+        "statusCode": "GREY",
+        "latencyMs": null
+      },
+      "timestamp": "2026-12-31T08:22:43.406Z"
+    },
+    {
+      "id": "audit-1798705363400-4n56n",
+      "adminId": "admin@drmedex.com",
+      "action": "EXPORT_INTEGRATION_INCIDENTS",
+      "productId": null,
+      "details": {
+        "format": "csv",
+        "count": 1
+      },
+      "timestamp": "2026-12-31T08:22:43.400Z"
+    }
+  ],
   "policies": {
     "announcementBar": "GLOBAL AIR FREIGHT DELIVERY AVAILABLE | 24/7 BIOMEDICAL TECHNICAL SUPPORT | ISO 13485:2016 & CE CERTIFIED",
     "supportEmail": "support@drmedex.com",
